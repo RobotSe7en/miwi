@@ -1,0 +1,24 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+*.tsbuildinfo
+*.log
+*.db
+*.db-*
+*.sqlite*
+.env*
+.vscode/
+.idea/
+.pnpm-store/
+playwright-report/
+test-results/
+release/
+
+# Local release bundles and visual test output
+*.zip
+*.dmg
+*.AppImage
+*.pkg
+*.app/
+screenshots/
