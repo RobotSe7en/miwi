@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ChevronDown,
   Ellipsis,
@@ -10,12 +11,13 @@ import {
   FolderOpen,
   GitBranch,
   ListChecks,
+  MessagesSquare,
   Monitor,
   PanelLeft,
   Plus,
   Settings2,
 } from 'lucide-react'
-import type { Entry, Member, Room, Snapshot } from '../app/public'
+import { participants, type Entry, type Member, type Room, type Snapshot } from '../app/public'
 import { Avatar, type Dispatch, Mark, useAction } from './controls'
 import { Conversation } from './Conversation'
 import { Composer } from './Composer'
@@ -28,7 +30,7 @@ import type { Live } from './live'
 import { usePairing, PairDialog, PairTrigger } from './PairDialog'
 
 type Edit = { text: string; entry?: Entry; fromComposer?: boolean }
-type Popup = 'pair' | 'project' | 'member' | 'settings' | Member
+type Popup = 'pair' | 'project' | 'member' | 'lead' | 'settings' | Member
 type Draft = { text: string; to?: string }
 
 export function Workspace({
@@ -51,16 +53,36 @@ export function Workspace({
   const [popup, setPopup] = useState<Popup>()
   const [edit, setEdit] = useState<Edit>()
   const [tasksOnly, setTasksOnly] = useState(false)
+  const [sent, setSent] = useState(0)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const input = useRef<HTMLTextAreaElement>(null)
   const room = rooms.find((r) => r.id === selected) ?? rooms[0]
+  const team = useMemo(() => (room ? participants(members, room) : members), [room, members])
   const lead = members.find((m) => m.id === room?.leadId)
-  const entries = snapshot.entries.filter((e) => e.roomId === room?.id)
+  const entries = useMemo(
+    () => snapshot.entries.filter((e) => e.roomId === room?.id),
+    [snapshot.entries, room?.id],
+  )
+  const showAll = useCallback(() => setTasksOnly(false), [])
+  const busyMembers = useMemo(() => {
+    const active = entries.filter((e) => ['running', 'stopping'].includes(e.status))
+    return new Set(active.map((e) => e.memberId))
+  }, [entries])
   const draft = (room && drafts[room.id]) || { text: '' }
   const to = draft.to ? members.find((m) => m.id === draft.to) : lead
   const close = () => setPopup(undefined)
   const simulated = !to?.driver
   const firstWaiting = snapshot.entries.find((e) => live[e.id]?.permission && e.roomId !== room?.id)
+  const toggle = (
+    <button
+      className="icon"
+      title={collapsed ? '展开侧栏' : '收起侧栏'}
+      aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+      onClick={() => setCollapsed(!collapsed)}
+    >
+      {mobile ? collapsed ? <Menu size={21} /> : <X size={20} /> : <PanelLeft size={18} />}
+    </button>
+  )
 
   function select(id: string) {
     if (mobile) setCollapsed(true)
@@ -76,7 +98,8 @@ export function Workspace({
 
   function focusInput() {
     setTasksOnly(false)
-    if (mobile) setCollapsed(true)
+    // Remove inert before focusing, while the tap still has user activation on iOS.
+    if (mobile && !collapsed) flushSync(() => setCollapsed(true))
     input.current?.focus()
   }
 
@@ -95,11 +118,7 @@ export function Workspace({
           <div className="brand">
             <Mark />
             <strong>Miwi</strong>
-            {mobile && (
-              <button className="icon" aria-label="收起侧栏" onClick={() => setCollapsed(true)}>
-                <X size={20} />
-              </button>
-            )}
+            {toggle}
           </div>
           <div className="section-title">
             <h2>项目</h2>
@@ -124,7 +143,13 @@ export function Workspace({
                   title={mobile ? r.name : (r.project?.root ?? r.name)}
                   onClick={() => select(r.id)}
                 >
-                  {active ? <FolderOpen size={19} /> : <FolderClosed size={19} />}
+                  {!r.project ? (
+                    <MessagesSquare size={18} />
+                  ) : active ? (
+                    <FolderOpen size={18} />
+                  ) : (
+                    <FolderClosed size={18} />
+                  )}
                   <span className="truncate">{r.name}</span>
                 </button>
               )
@@ -144,10 +169,15 @@ export function Workspace({
             )}
           </div>
           <nav aria-label="成员" className="members">
-            {members.map((m) => {
-              const busy = entries.some(
-                (e) => e.memberId === m.id && ['running', 'stopping'].includes(e.status),
-              )
+            {team.map((m) => {
+              const role = [
+                m.id === room?.leadId && '主控',
+                m.id === room?.designerId && '设计',
+                m.id === room?.executorId && '执行',
+                m.id === room?.reviewerId && '复核',
+              ]
+                .filter(Boolean)
+                .join(' · ')
               return (
                 <div className="member-line" key={m.id}>
                   <button
@@ -155,19 +185,25 @@ export function Workspace({
                     disabled={!room}
                     title={'@' + m.name + ' · ' + m.description}
                     onClick={() => {
-                      compose(mentions(draft.text, room!, members).body, m.id)
+                      compose(mentions(draft.text, room!, team).body, m.id)
                       focusInput()
                     }}
                   >
                     <Avatar member={m} />
-                    <span className="truncate">{m.name}</span>
-                    {busy ? (
+                    <span className="member-name">
+                      <span className="truncate">{m.name}</span>
+                      <small className="truncate">
+                        {m.driver ? m.model || m.description : '模拟 · ' + m.description}
+                      </small>
+                    </span>
+                    {busyMembers.has(m.id) ? (
                       <span className="busy">忙碌</span>
-                    ) : m.id === room?.leadId ? (
-                      <span className="lead-tag">主控</span>
                     ) : (
-                      !m.driver &&
-                      members.some((person) => person.driver) && <span className="hint">模拟</span>
+                      role && (
+                        <span className="lead-tag truncate" title={role}>
+                          {role}
+                        </span>
+                      )
                     )}
                   </button>
                   {!mobile && m.driver && (
@@ -215,13 +251,7 @@ export function Workspace({
 
       <main inert={mobile && !collapsed}>
         <header>
-          <button
-            className="icon"
-            aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {mobile ? <Menu size={21} /> : <PanelLeft size={19} />}
-          </button>
+          {collapsed && toggle}
           <div className="head-title">
             <h1 className="truncate" title={room?.project?.root || room?.name}>
               {room?.name ?? 'Miwi'}
@@ -234,12 +264,35 @@ export function Workspace({
             {!mobile && room?.project && (
               <small className="branch" title={room.project.root}>
                 <GitBranch size={12} />
-                <span className="truncate">{room.project.branch || room.project.head.slice(0, 7)}</span>
+                <span className="truncate">
+                  {room.project.branch || room.project.head.slice(0, 7)}
+                </span>
               </small>
             )}
           </div>
           {room && (
             <>
+              <div className="view-picker" role="group" aria-label="项目视图">
+                <button
+                  aria-pressed={!tasksOnly}
+                  aria-label="对话"
+                  title="显示全部消息"
+                  onClick={showAll}
+                >
+                  <MessagesSquare size={15} />
+                  <span>对话</span>
+                </button>
+                <button
+                  aria-pressed={tasksOnly}
+                  aria-label="任务"
+                  title="只看任务"
+                  onClick={() => setTasksOnly(true)}
+                >
+                  <ListChecks size={16} />
+                  <span>任务</span>
+                  <small>{entries.filter((e) => e.kind === 'task').length}</small>
+                </button>
+              </div>
               {!mobile && collapsed && window.room.phone && (
                 <PairTrigger compact state={phone} onClick={() => setPopup('pair')} />
               )}
@@ -253,15 +306,6 @@ export function Workspace({
                   dispatch={dispatch}
                 />
               )}
-              <button
-                className="filter"
-                aria-pressed={tasksOnly}
-                onClick={() => setTasksOnly(!tasksOnly)}
-                title={tasksOnly ? '显示全部消息' : '只看任务'}
-              >
-                <ListChecks size={17} />
-                任务<span>{entries.filter((e) => e.kind === 'task').length}</span>
-              </button>
               {!mobile && (
                 <button
                   className="icon"
@@ -315,23 +359,30 @@ export function Workspace({
                 focusInput()
               }}
               draft={draft.text}
-              onShowAll={() => setTasksOnly(false)}
+              sent={sent}
+              onShowAll={showAll}
+              recipient={to}
+              onConnect={!mobile && !draft.to && !lead?.driver ? () => setPopup('lead') : undefined}
             />
             <Composer
               key={'composer-' + room.id}
               room={room}
               input={input}
-              members={members}
+              members={team}
               text={draft.text}
               starter={!entries.length && !tasksOnly}
               recipient={to}
               direct={Boolean(draft.to)}
               onChange={compose}
               busy={entries.some(
-                (e) => e.memberId === to?.id && ['running', 'stopping', 'queued'].includes(e.status),
+                (e) =>
+                  e.memberId === to?.id && ['running', 'stopping', 'queued'].includes(e.status),
               )}
               dispatch={dispatch}
-              onSent={() => setTasksOnly(false)}
+              onSent={() => {
+                setTasksOnly(false)
+                setSent((count) => count + 1)
+              }}
               onTask={() => setEdit({ text: draft.text, fromComposer: true })}
             />
             {edit && (
@@ -339,7 +390,7 @@ export function Workspace({
                 room={room}
                 initial={edit}
                 previous={entries.find((e) => e.id === edit.entry?.originId && e.kind === 'task')}
-                members={members}
+                members={team}
                 preferred={edit.fromComposer ? draft.to : undefined}
                 dispatch={dispatch}
                 onClose={(saved) => {
@@ -397,8 +448,16 @@ export function Workspace({
           }}
         />
       )}
-      {popup === 'member' && <AddMember dispatch={dispatch} onClose={close} />}
-      {typeof popup === 'object' && <MemberDetails member={popup} dispatch={dispatch} onClose={close} />}
+      {(popup === 'member' || popup === 'lead') && (
+        <AddMember
+          dispatch={dispatch}
+          onClose={close}
+          leadFor={popup === 'lead' ? room?.id : undefined}
+        />
+      )}
+      {typeof popup === 'object' && (
+        <MemberDetails member={popup} dispatch={dispatch} onClose={close} />
+      )}
     </div>
   )
 }
@@ -420,9 +479,8 @@ function LeadPicker({
   const [nextLead, setNextLead] = useState<Member>()
   return (
     <>
-      <label className="lead-picker">
+      <label className="lead-picker" title="切换主控">
         <span>主控</span>
-        {lead && <Avatar member={lead} />}
         <strong className="truncate">{lead?.name ?? '自行点名'}</strong>
         <ChevronDown size={14} />
         <select

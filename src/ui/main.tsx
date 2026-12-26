@@ -14,6 +14,16 @@ import './mobile.css'
 if (!window.room?.mobile && navigator.platform.startsWith('Mac')) {
   document.documentElement.classList.add('mac')
 }
+// On iOS the keyboard can resize only the visual viewport.
+if (window.room?.mobile && window.visualViewport) {
+  const viewport = window.visualViewport
+  function fitKeyboard() {
+    if (viewport.scale !== 1) return
+    document.documentElement.style.setProperty('--viewport-height', viewport.height + 'px')
+  }
+  viewport.addEventListener('resize', fitKeyboard)
+  fitKeyboard()
+}
 
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>()

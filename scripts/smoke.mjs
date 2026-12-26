@@ -39,12 +39,35 @@ try {
   assert.equal(await page.title(), 'Miwi')
   await page.setViewportSize({ width: 1180, height: 800 })
   await capture(page, 'welcome')
+  await click('任务')
+  await page.getByRole('heading', { name: '还没有任务' }).waitFor()
+  await click('对话')
+  await click('接入主控')
+  await page.getByRole('button', { name: '保存并设为主控' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await messages().fill('@')
+  await messages().press('ArrowUp')
+  await messages().press('Tab')
+  await page.getByRole('button', { name: '收件人 Forge' }).waitFor()
+  await click('恢复发给主 Agent')
   await click('制定方案')
+  assert.match(await messages().inputValue(), /实施方案/)
+  const height = (await messages().boundingBox()).height
+  await click('展开编辑器')
+  assert.ok((await messages().boundingBox()).height > height)
+  await click('收件人 Sage')
+  await messages().press('Escape')
+  await page.getByRole('listbox').waitFor({ state: 'hidden' })
+  assert.ok((await messages().boundingBox()).height > height)
+  await messages().press('Escape')
+  assert.equal((await messages().boundingBox()).height, height)
   assert.match(await messages().inputValue(), /实施方案/)
   await messages().fill('')
   await click('复核代码')
   assert.match(await messages().inputValue(), /复核/)
   await messages().fill('')
+  await click('更多指令')
   await click('试试 CSV 导出示例')
   await messages().press('Enter')
   await click('转为任务')
@@ -52,6 +75,11 @@ try {
   await click('编辑')
   await page.getByLabel('任务内容').fill('只导出筛选后的 CSV，保留中文表头，空结果仅显示表头。')
   await click('保存修改')
+  await click('任务')
+  assert.equal(await page.locator('article[data-kind=chat]').count(), 0)
+  await card('draft').waitFor()
+  await click('对话')
+  await card('done', 'chat').waitFor()
   await capture(page, 'draft')
   await click('批准并执行')
   await card('running').waitFor()
@@ -94,6 +122,68 @@ try {
   await card('done', 'chat').waitFor()
   assert.equal(await page.locator('article').count(), 1)
   assert.match(await card('done', 'chat').innerText(), /Sage/)
+  await messages().fill('用于检查滚动的长消息\n'.repeat(40))
+  await messages().press('Enter')
+  await card('done', 'chat').nth(1).waitFor()
+  await page.getByRole('log').evaluate((log) => {
+    log.scrollTop = 0
+  })
+  await page.getByRole('button', { name: '回到最新消息' }).waitFor()
+  await messages().fill('继续讨论')
+  await messages().press('Enter')
+  await card('done', 'chat').nth(2).waitFor()
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role=log]')
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 3
+  })
+  await click('新建项目')
+  await page.getByLabel('项目名称').fill('新成员主控')
+  await click('创建项目')
+  await click('接入主控')
+  await page.getByLabel('接入方式').selectOption('local')
+  await page.getByLabel('模型', { exact: true }).fill('offline-example')
+  await click('保存并设为主控')
+  await page.getByRole('button', { name: '收件人 Ollama' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '@Forge', exact: true }).count(), 0)
+  await click('@Ollama')
+  await page.getByRole('button', { name: '恢复发给主 Agent' }).waitFor()
+  await page.getByLabel('主 Agent', { exact: true }).selectOption('')
+  await click('新建项目')
+  assert.equal(await page.getByLabel('主控成员').inputValue(), '')
+  await click('取消')
+  // Open a long existing project. History should grow only on demand.
+  const last = await page.evaluate(async () => {
+    const roomId = await window.room.dispatch({
+      type: 'createRoom',
+      name: '历史对话',
+      leadId: 'sage',
+    })
+    const ids = await Promise.all(
+      Array.from({ length: 80 }, (_, i) =>
+        window.room.dispatch({
+          type: 'draft',
+          roomId,
+          memberId: 'forge',
+          text: '历史草稿 ' + i,
+        }),
+      ),
+    )
+    return ids.at(-1)
+  })
+  await click('历史对话')
+  await page.locator('[data-entry-id="' + last + '"]').waitFor()
+  const count = await page.locator('article').count()
+  assert.ok(count < 80 && count > 0)
+  await page.getByRole('log').evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await page.getByRole('button', { name: '回到最新消息' }).waitFor()
+  const anchor = page.getByText('历史草稿 ' + (80 - count), { exact: true })
+  const top = (await anchor.boundingBox()).y
+  await click('加载更早的消息')
+  assert.equal(await page.locator('article').count(), 80)
+  assert.ok(Math.abs((await anchor.boundingBox()).y - top) < 2)
+  await click('回到最新消息')
   assert.deepEqual(errors, [])
   console.log(
     'Electron passed: handoff, edit, approval, queue, reload, stop, retry, acceptance, restart, projects, routing',

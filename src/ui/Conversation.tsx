@@ -1,5 +1,8 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUpRight,
   Check,
   ClipboardList,
   CornerLeftUp,
@@ -27,6 +30,7 @@ const labels: Record<Status, string> = {
   unknown: '待核对',
 }
 
+const historyPage = 60
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 type Actions = {
   dispatch: Dispatch
@@ -41,7 +45,10 @@ export function Conversation({
   members,
   tasksOnly,
   draft,
+  sent,
   onShowAll,
+  recipient,
+  onConnect,
   dispatch,
   onEdit,
   onReply,
@@ -52,72 +59,144 @@ export function Conversation({
   members: Member[]
   tasksOnly: boolean
   draft: string
+  sent: number
+  recipient?: Member
+  onConnect?: () => void
   onShowAll: () => void
 }) {
+  // Keep the recent conversation cheap to open. The task list and pending
+  // permissions always cover the whole project, including earlier messages.
+  const [first, setFirst] = useState(() => Math.max(0, entries.length - historyPage))
+  const permission = entries.findIndex((e) => live[e.id]?.permission)
+  const start = permission < 0 ? first : Math.min(first, permission)
   const visible = tasksOnly
     ? entries.filter((e) => e.kind === 'task' || live[e.id]?.permission)
-    : entries
+    : entries.slice(start)
   const scroll = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  const last = visible.at(-1)
+  const [away, setAway] = useState(false)
+  const request = entries[permission]
+  const hasMessages = visible.length > 0
+  const showSource = useCallback(
+    (id: string) => {
+      const index = entries.findIndex((e) => e.id === id)
+      if (index < 0) return
+      onShowAll()
+      setFirst((previous) => Math.min(previous, index))
+    },
+    [entries, onShowAll],
+  )
+
+  function earlier() {
+    const el = scroll.current!
+    const distance = el.scrollHeight - el.scrollTop
+    flushSync(() => setFirst(Math.max(0, start - historyPage)))
+    el.scrollTop = el.scrollHeight - distance
+  }
 
   useLayoutEffect(() => {
-    follow.current = true
-  }, [last?.id, tasksOnly])
+    setAway(false)
+  }, [tasksOnly, sent])
+
+  // A longer draft, keyboard or incoming reply can all change the available height.
   useLayoutEffect(() => {
     const el = scroll.current!
-    if (follow.current) el.scrollTop = el.scrollHeight
-  }, [last?.id, last?.status, tasksOnly, live])
+    if (away || !el.firstElementChild || !hasMessages) return
+    const follow = () => {
+      el.scrollTop = el.scrollHeight
+      if (request) el.querySelector('.permission')?.scrollIntoView({ block: 'nearest' })
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(el)
+    observer.observe(el.firstElementChild)
+    return () => observer.disconnect()
+  }, [away, hasMessages, tasksOnly, request?.id])
 
   useLayoutEffect(() => {
-    const request = scroll.current?.querySelector('.permission')
-    if (request) request.scrollIntoView({ block: 'nearest' })
-  }, [live])
+    if (request) scroll.current?.querySelector('.permission')?.scrollIntoView({ block: 'nearest' })
+  }, [request?.id, tasksOnly])
 
   return (
-    <div
-      ref={scroll}
-      className="conversation"
-      aria-label={tasksOnly ? '任务记录' : '对话记录'}
-      role="log"
-      onScroll={(event) => {
-        const el = event.currentTarget
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
-      }}
-    >
-      {visible.length === 0 ? (
-        tasksOnly ? (
-          <div className="welcome">
-            <ClipboardList size={30} />
-            <h2>还没有任务</h2>
-            <button className="btn secondary" onClick={onShowAll}>
-              返回对话
-            </button>
-          </div>
+    <div className="feed">
+      <div
+        ref={scroll}
+        className="conversation"
+        aria-label={tasksOnly ? '任务记录' : '对话记录'}
+        role="log"
+        onScroll={(event) => {
+          const el = event.currentTarget
+          setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 64)
+        }}
+      >
+        {!hasMessages ? (
+          tasksOnly ? (
+            <div className="welcome">
+              <ClipboardList size={30} />
+              <h2>还没有任务</h2>
+              <button className="btn secondary" onClick={onShowAll}>
+                返回对话
+              </button>
+            </div>
+          ) : (
+            <div className="welcome starter">
+              <div className="motif" aria-hidden="true">
+                <span className="terminal-glyph" />
+                <span className="reply-glyph" />
+              </div>
+              <h2 className="truncate" title={recipient?.name}>
+                {recipient?.driver ? '与 ' + recipient.name + ' 协作' : '开始协作'}
+              </h2>
+              <div className="intro">
+                <span className="truncate">
+                  {!recipient
+                    ? '选择一位成员开始对话'
+                    : recipient.driver
+                      ? [recipient.description, recipient.model].filter(Boolean).join(' · ')
+                      : '当前为本机模拟'}
+                </span>
+                {onConnect && (
+                  <button onClick={onConnect} title="添加真实成员并设为项目主控">
+                    接入主控
+                    <ArrowUpRight size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )
         ) : (
-          <div className="welcome starter">
-            <div className="motif" aria-hidden="true" />
-            <h2>今天想推进什么？</h2>
+          <div className="messages">
+            {!tasksOnly && start > 0 && (
+              <button className="btn subtle earlier" onClick={earlier}>
+                加载更早的消息
+              </button>
+            )}
+            {visible.map((entry) => (
+              <EntryView
+                key={entry.id}
+                entry={entry}
+                live={live[entry.id]}
+                members={members}
+                room={room}
+                member={members.find((m) => m.id === entry.memberId)!}
+                dispatch={dispatch}
+                onEdit={onEdit}
+                onReply={entry.question && !draft ? onReply : undefined}
+                replying={entry.question && draft.startsWith('关于“' + entry.result + '”')}
+                showSource={showSource}
+              />
+            ))}
           </div>
-        )
-      ) : (
-        <div className="messages">
-          {visible.map((entry) => (
-            <EntryView
-              key={entry.id}
-              entry={entry}
-              live={live[entry.id]}
-              members={members}
-              room={room}
-              member={members.find((m) => m.id === entry.memberId)!}
-              dispatch={dispatch}
-              onEdit={onEdit}
-              onReply={entry.question && !draft ? onReply : undefined}
-              replying={entry.question && draft.startsWith('关于“' + entry.result + '”')}
-              onShowAll={onShowAll}
-            />
-          ))}
-        </div>
+        )}
+      </div>
+      {away && hasMessages && (
+        <button
+          className="jump"
+          aria-label="回到最新消息"
+          title="回到最新消息"
+          onClick={() => setAway(false)}
+        >
+          <ArrowDown size={17} />
+        </button>
       )}
     </div>
   )
@@ -133,10 +212,10 @@ const EntryView = memo(function EntryView({
   onEdit,
   onReply,
   replying,
-  onShowAll,
+  showSource,
 }: Actions & {
   replying?: boolean
-  onShowAll: () => void
+  showSource: (id: string) => void
   entry: Entry
   member: Member
   members: Member[]
@@ -154,7 +233,7 @@ const EntryView = memo(function EntryView({
   const links = [
     ...new Set([
       ...(entry.originId ? [entry.originId] : []),
-      ...(entry.reportIds ?? []).filter((source) => !source.startsWith('check-')),
+      ...(entry.reportIds ?? []).filter((source) => !/^(check|external)-/.test(source)),
     ]),
   ]
   const heading = entry.question ? '待澄清' : report ? '汇报' : entry.direct ? '直发' : ''
@@ -167,7 +246,7 @@ const EntryView = memo(function EntryView({
         title={label}
         aria-label={label}
         onClick={() => {
-          onShowAll()
+          showSource(source)
           requestAnimationFrame(() =>
             document.getElementById('entry-' + source)?.scrollIntoView({ block: 'center' }),
           )
@@ -258,6 +337,9 @@ const EntryView = memo(function EntryView({
             {entry.externalNote}
           </div>
         )}
+        {!task && entry.externalNote && entry.recovery && (
+          <div className="note wrap">{entry.recovery}</div>
+        )}
         {entry.proposal && status === 'done' && (
           <div className="proposal note wrap">
             <strong>任务建议</strong>
@@ -303,7 +385,7 @@ const EntryView = memo(function EntryView({
           </div>
         )}
         {mobile && !entry.inPlace && status === 'accepted' && !entry.applied && hasChanges && (
-          <p className="hint">可在电脑端应用已接受的变更。</p>
+          <p className="hint">请在电脑端核对变更。</p>
         )}
         {entry.changes?.blocked && <p className="note warning">{entry.changes.blocked}</p>}
         {!mobile && entry.worktree && !entry.changes && (
@@ -382,7 +464,10 @@ const EntryView = memo(function EntryView({
               重新核对
             </button>
           )}
-          {status === 'unknown' && !entry.external && (
+          {status === 'unknown' && !entry.external && mobile && entry.inPlace && (
+            <span className="hint">请在电脑端核对直接写入的状态。</span>
+          )}
+          {status === 'unknown' && !entry.external && !(mobile && entry.inPlace) && (
             <button className="btn secondary" disabled={pending} onClick={() => setResolve(true)}>
               核对状态
             </button>
@@ -413,11 +498,15 @@ const EntryView = memo(function EntryView({
                 应用变更
               </button>
             )}
-          {!mobile && !entry.inPlace && entry.applied && entry.worktree && (
-            <button className="btn subtle" onClick={() => setOperation('cleanup')}>
-              清理工作区
-            </button>
-          )}
+          {!mobile &&
+            status === 'accepted' &&
+            !entry.inPlace &&
+            entry.applied &&
+            entry.worktree && (
+              <button className="btn subtle" onClick={() => setOperation('cleanup')}>
+                清理工作区
+              </button>
+            )}
           {!member.archived && ['stopped', 'failed', 'accepted', 'review'].includes(status) && (
             <button className="btn subtle" disabled={pending} onClick={() => act('retry')}>
               {task ? '重新起草' : '重新发送'}

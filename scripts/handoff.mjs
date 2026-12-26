@@ -113,6 +113,10 @@ try {
   await page.getByRole('status').filter({ hasText: '外部程序' }).waitFor()
   await click('关闭')
   await click('新建项目')
+  assert.equal(
+    await field('主控成员').locator('option:checked').textContent(),
+    '方案设计 · 自定义 ACP · csv-lead',
+  )
   await click('选择目录')
   await button('更换目录').waitFor()
   await field('主控成员').selectOption({ label: '方案设计 · 自定义 ACP · csv-lead' })
@@ -121,6 +125,7 @@ try {
   await click('项目设置')
   await field('执行成员').selectOption({ label: '开发执行 · 自定义 ACP · csv-worker' })
   await click('保存设置')
+  await click('更多指令')
   await click('试试 CSV 导出示例')
   await field('消息').press('Enter')
   await task('draft')
@@ -179,12 +184,17 @@ try {
   assert.equal(git('status', '--porcelain'), '')
   assert.equal(await button('应用变更').count(), 0)
 
+  await page.emulateMedia({ colorScheme: 'dark' })
   await click('查看差异')
   const diff = await page.locator('pre.diff').textContent()
   assert.match(diff, /\+  const body = rows\.filter\(selected\)/)
   assert.match(diff, /diff --git a\/export\.test\.mjs/)
   await capture('git-ui')
+  await click('跳到 export.test.mjs')
+  assert.ok(await page.locator('pre.diff').evaluate((el) => el.scrollTop > 0))
+  assert.equal(await page.locator('pre.diff').textContent(), diff)
   await click('完成')
+  await page.emulateMedia({ colorScheme: 'light' })
   await click('发送复核')
   await click('附上原任务')
   await click('附上差异')
@@ -214,10 +224,14 @@ try {
   await button('清理工作区').waitFor()
 
   // Verify the applied files in the target repository, independently of any reported status.
-  const result = execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'export.test.mjs'], {
-    cwd: repo,
-    encoding: 'utf8',
-  })
+  const result = execFileSync(
+    process.execPath,
+    ['--test', '--test-reporter=tap', 'export.test.mjs'],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+    },
+  )
   for (const title of ['筛选', '中文表头', '空结果']) assert.ok(result.includes(' - ' + title))
   assert.match(result, /# pass 3\b/)
   assert.equal(git('rev-parse', 'HEAD'), head)
@@ -254,6 +268,10 @@ try {
     process.execPath,
   )
   await button('@候选成员').waitFor()
+  await field('消息').fill('@未绑定成员 请核对')
+  await field('消息').press('Enter')
+  await page.getByText('未匹配，请选择收件人').waitFor()
+  assert.equal(await button('发送').isDisabled(), true)
   await field('消息').fill('@csv-lead 保留原文')
   await field('消息').press('Enter')
   assert.equal(
@@ -281,7 +299,10 @@ try {
   await button('收件人 未指定').waitFor()
   await field('消息').fill('@Sage 后续讨论')
   await field('消息').press('Enter')
-  await page.locator('[data-kind="chat"][data-status="done"]').filter({ hasText: '后续讨论' }).waitFor()
+  await page
+    .locator('[data-kind="chat"][data-status="done"]')
+    .filter({ hasText: '后续讨论' })
+    .waitFor()
   await button('收件人 Sage').waitFor()
   await click('项目设置')
   await page.getByText('数据与隐私', { exact: true }).click()

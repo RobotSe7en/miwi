@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { FileCode2 } from 'lucide-react'
 import type { Entry, Member, Room } from '../app/public'
 import { Dialog, type Dispatch, Failure, MemberSelect, useAction } from './controls'
 
@@ -12,33 +13,60 @@ export type Operation =
   | 'returnExternal'
 
 function Diff({ entry }: { entry: Entry }) {
+  const source = useRef<HTMLPreElement>(null)
   const changes = entry.changes
   if (!changes) return null
-  return (
+  if (!changes.diff) return (
     <>
       <p className="note">{changes.files.join('、') || '没有实际变更'}</p>
       {changes.blocked && <p className="note warning">{changes.blocked}</p>}
-      {changes.diff && (
-        <pre className="diff">
-          {changes.diff.split('\n').map((line, i) => (
-            <span
-              key={i}
-              className={
-                line.startsWith('+')
-                  ? 'inserted'
-                  : line.startsWith('-')
-                    ? 'deleted'
-                    : line.startsWith('@@')
-                      ? 'hunk'
-                      : ''
-              }
+    </>
+  )
+  const files: { line: number; added: number; removed: number }[] = []
+  let inHunk = false
+  const lines = changes.diff.split('\n')
+  const patch = lines.map((line, index) => {
+    if (line.startsWith('diff --git ')) {
+      files.push({ line: index, added: 0, removed: 0 })
+      inHunk = false
+    }
+    const file = files.at(-1)
+    if (line.startsWith('@@')) inHunk = true
+    if (file && inHunk && line.startsWith('+')) file.added++
+    if (file && inHunk && line.startsWith('-')) file.removed++
+    const kind = line.startsWith('diff --git ') ? 'diff-heading'
+      : line.startsWith('@@') ? 'hunk'
+      : !inHunk ? 'diff-meta'
+      : line.startsWith('+') ? 'inserted'
+      : line.startsWith('-') ? 'deleted' : ''
+    return <span key={index} className={kind}>{line}{index + 1 < lines.length && '\n'}</span>
+  })
+  return (
+    <>
+      {changes.blocked && <p className="note warning">{changes.blocked}</p>}
+      <div className="diff-index" aria-label="变更文件">
+        {changes.files.map((name, index) => {
+          const file = files[index]
+          return (
+            <button
+              key={name}
+              disabled={!file}
+              aria-label={'跳到 ' + name}
+              title={name}
+              onClick={() => {
+                const el = source.current
+                const target = file && el?.children[file.line]
+                if (target instanceof HTMLElement) el?.scrollTo({ top: target.offsetTop, left: 0 })
+              }}
             >
-              {line}
-              {'\n'}
-            </span>
-          ))}
-        </pre>
-      )}
+              <FileCode2 size={15} />
+              <span className="truncate">{name}</span>
+              {file && <><b>+{file.added}</b><b>−{file.removed}</b></>}
+            </button>
+          )
+        })}
+      </div>
+      <pre className="diff" ref={source}>{patch}</pre>
     </>
   )
 }
@@ -182,9 +210,7 @@ export function ReviewDialog({
             {entry.worktree}
           </p>
           <p className="note warning">将执行仓库代码，可读写本机文件及访问网络。仅运行可信代码。</p>
-          {entry.reportTo && (
-            <p className="hint">将回传测试统计{entry.returnResult && '及结果正文'}。</p>
-          )}
+          {entry.reportTo && <p className="hint">将回传测试统计。</p>}
         </>
       )}
       {op === 'cleanup' && (

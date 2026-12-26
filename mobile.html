@@ -6,7 +6,9 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#f4f8ff" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fdfdfe" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1f2024" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/app.webmanifest" />
@@ -17,8 +19,8 @@
       <main id="pair">
         <img alt="" src="/icon-192.png" width="58" height="58" />
         <h1>Miwi</h1>
-        <p id="status">正在连接电脑…</p>
-        <strong id="pin"></strong>
+        <p id="status" role="status">正在连接电脑…</p>
+        <strong id="pin" aria-live="polite"></strong>
         <form hidden>
           <input
             type="password"

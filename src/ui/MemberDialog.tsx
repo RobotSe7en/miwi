@@ -22,7 +22,7 @@ const presets: Record<string, Preset> = {
 
 type Props = { dispatch: Dispatch; onClose: () => void }
 
-export function AddMember({ dispatch, onClose }: Props) {
+export function AddMember({ dispatch, onClose, leadFor }: Props & { leadFor?: string }) {
   const [key, setKey] = useState('codex')
   const preset = presets[key]!
   const { driver } = preset
@@ -49,13 +49,13 @@ export function AddMember({ dispatch, onClose }: Props) {
   const valid = local ? model.trim() : executable.trim()
 
   return (
-    <Dialog title="添加成员" onClose={onClose}>
+    <Dialog title={leadFor ? '接入主控' : '添加成员'} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
           if (!valid) return
           void run(async () => {
-            await dispatch({
+            const memberId = await dispatch({
               type: 'addMember',
               driver,
               name: name.trim() || preset.name,
@@ -72,6 +72,13 @@ export function AddMember({ dispatch, onClose }: Props) {
               model: model.trim() || undefined,
               canWrite,
             })
+            if (leadFor) {
+              try {
+                await dispatch({ type: 'setLead', roomId: leadFor, memberId })
+              } catch {
+                throw Error('成员已保存，请关闭窗口后从项目顶部切换主控。')
+              }
+            }
             onClose()
           })
         }}
@@ -212,7 +219,7 @@ export function AddMember({ dispatch, onClose }: Props) {
             取消
           </button>
           <button className="btn primary" disabled={pending || !valid}>
-            保存成员
+            {leadFor ? '保存并设为主控' : '保存成员'}
           </button>
         </div>
       </form>

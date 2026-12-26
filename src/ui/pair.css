@@ -58,3 +58,14 @@ body:has(#pair) #root { width: 100%; height: auto; }
   #pair h1 { font-size: 22px; margin-top: 7px; }
   #pair form { margin-top: 12px; }
 }
+@media (prefers-color-scheme: dark) {
+  body:has(#pair) { background: radial-gradient(ellipse at 30% 0%, #29374b, transparent 70%), #191c21; }
+  #pair {
+    color: #f2f5fb;
+    background: #262b33dc;
+    border-color: #ffffff18;
+    box-shadow: inset 0 1px 0 #ffffff0a, 0 18px 52px #0002;
+  }
+  #pair p { color: #b6c0d0; }
+  #pair input, #pair #pin:not(:empty) { color: #a9cbff; border-color: #ffffff24; background: #ffffff0d; }
+}

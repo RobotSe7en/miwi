@@ -1,6 +1,6 @@
 .workspace.mobile {
   --gutter: clamp(13px, 4vw, 28px);
-  grid-template-columns: minmax(0,1fr); height: 100dvh; overflow: hidden;
+  grid-template-columns: minmax(0,1fr); height: var(--viewport-height, 100dvh); overflow: hidden;
   padding-inline: env(safe-area-inset-left, 0) env(safe-area-inset-right, 0);
   -webkit-tap-highlight-color: transparent;
 }
@@ -9,31 +9,36 @@
 .mobile aside {
   position: fixed; z-index: 4; inset: 0 auto 0 0; width: min(84vw, 310px);
   padding: env(safe-area-inset-top, 0) 14px env(safe-area-inset-bottom, 0) max(14px,env(safe-area-inset-left));
-  border-radius: 0 24px 24px 0; background: #f0f6ffef; backdrop-filter: blur(26px) saturate(145%);
+  border-radius: 0 24px 24px 0; background: color-mix(in srgb, var(--sidebar) 87%, transparent); backdrop-filter: blur(26px) saturate(145%);
+  animation: present-aside .22s cubic-bezier(.22,.75,.27,1);
   box-shadow: 0 10px 45px #00224e24; overscroll-behavior: contain;
 }
+@keyframes present-aside { from { transform: translateX(-45px); opacity: .45; } }
 .mobile .brand { min-height: 68px; }
 .mobile .brand .icon { margin-left: auto; }
 .mobile nav button { min-height: 45px; font-size: 16px; }
-.mobile header { min-height: calc(64px + env(safe-area-inset-top,0px)); padding: env(safe-area-inset-top,0) 13px 0; gap: 9px; }
+.mobile header { min-height: calc(64px + env(safe-area-inset-top,0px)); padding: env(safe-area-inset-top,0) 13px 0; gap: 6px; }
 .mobile .icon { width: 41px; height: 41px; }
-.mobile .filter { min-height: 41px; padding: 0 12px; gap: 6px; }
+.mobile .view-picker button { min-width: 43px; height: 35px; gap: 4px; padding-inline: 9px; }
+.mobile .view-picker button span { display: none; }
+.mobile .view-picker button svg { width: 19px; height: 19px; }
 .mobile .head-title { align-items: start; flex-direction: column; gap: 2px; }
 .mobile .head-title h1 { max-width: 100%; font-size: 17px; }
 .mobile .connection { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .connection::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #2bb960; }
 .connection.down::before { background: var(--warning); }
-.mobile .offline { padding: 8px; text-align: center; background: #fff7e7; font-size: 13px; color: var(--warning); }
+.mobile .offline { padding: 8px; text-align: center; background: var(--gold-soft); font-size: 13px; color: var(--warning); }
 .mobile :is(.conversation,.mention-list,dialog) { overscroll-behavior: contain; }
 .mobile .messages { padding-top: 16px; }
 .mobile .task-card { padding: 14px; }
 .mobile .hint, .mobile .tick, .mobile .permission strong { overflow-wrap: anywhere; }
 .mobile .welcome { max-width: 100%; padding: 22px 0; }
 .mobile .welcome h2 { font-size: 25px; }
-.mobile .motif { height: 86px; width: 92px; }
+.mobile .motif { transform: scale(.83); margin-block: -12px; }
+.mobile .intro { font-size: 13px; }
 .mobile footer { padding: 8px var(--gutter) max(12px,env(safe-area-inset-bottom)); }
-.mobile .composer { padding: 13px 11px 10px; border-radius: 25px; }
-.mobile .composer textarea { font-size: 16px; min-height: 39px; max-height: min(25dvh,135px); }
+.mobile .composer { padding: 12px 10px 9px; border-radius: 22px; }
+.mobile .composer textarea { font-size: 16px; padding-inline: 5px; min-height: 35px; max-height: min(25dvh,135px); }
 .mobile .compose-actions { gap: 4px; margin-top: 4px; }
 .mobile .compose-actions .busy { display: none; }
 .mobile .create-task { padding-inline: 9px; }
@@ -44,17 +49,18 @@
 .mobile .action-row { gap: 6px; }
 .mobile .waiting { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .mobile .diff { max-height: 52dvh; }
-.mobile .starters { flex-wrap: wrap; gap: 8px; padding-top: 14px; min-height: 64px; }
-.mobile .example { padding: 10px 11px; gap: 5px; }
+.mobile .starters { gap: 1px; padding-top: 12px; }
+.mobile .example { padding: 12px 9px; gap: 5px; }
 @media (max-width: 410px) {
-  .mobile .example { padding-inline: 10px; }
+  .mobile .example { padding-inline: 7px; }
   .mobile .create-task svg, .mobile .direct-flag { display: none; }
   .mobile .recipient.direct { max-width: 38%; }
 }
 @media (max-width: 365px) {
   .mobile .starters .example svg { display: none; }
   .mobile .recipient.direct > svg:first-child { display: none; }
-  .mobile .filter span { display: none; }
+  .mobile .view-picker small { display: none; }
+  .mobile header { padding-inline: 6px; gap: 3px; }
 }
 @media (max-height: 520px) {
   .mobile .motif, .mobile .starters, .mobile .connection { display: none; }
@@ -72,3 +78,14 @@
   .mobile .recipient { max-width: 115px; }
   .mobile .create-task svg { display: none; }
 }
+
+@media (max-width: 479px) {
+  .mobile .connection { white-space: nowrap; }
+  .mobile .task-card .task-brief { line-height: 1.55; }
+  .mobile .action-row .btn { border-radius: 12px; }
+  .mobile dialog .row.task-target { gap: 7px; }
+}
+.mobile .diff-index { flex-wrap: nowrap; }
+.mobile .diff-index button { min-height: 40px; }
+.mobile .diff { font-size: 12px; }
+.mobile .diff span { padding-inline: 10px; }

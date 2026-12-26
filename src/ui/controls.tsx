@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Command, Member } from '../app/public'
 
@@ -52,15 +52,23 @@ export function Dialog({
   wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     if (!window.room.mobile)
       dialog.querySelector<HTMLElement>('textarea, input:not([type=checkbox])')?.focus()
     return () => dialog.close()
-  }, [])
+  }, [title])
   return (
-    <dialog ref={ref} aria-label={title} onCancel={onClose} className={wide ? 'wide' : undefined}>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+      className={wide ? 'wide' : undefined}
+    >
       <h2>
         {title}
         <button className="icon" onClick={onClose} aria-label="关闭">

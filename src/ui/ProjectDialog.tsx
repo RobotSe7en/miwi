@@ -33,7 +33,11 @@ export function NewProject({
   onCreated: (id: string) => void
 }) {
   const [name, setName] = useState('')
-  const [leadId, setLead] = useState(currentLead ?? members[0]?.id ?? '')
+  const [leadId, setLead] = useState(() => {
+    if (currentLead === '' || (currentLead && members.some((m) => m.id === currentLead && m.driver)))
+      return currentLead
+    return members.find((m) => m.driver)?.id ?? currentLead ?? members[0]?.id ?? ''
+  })
   const [project, setProject] = useState<ProjectInfo>()
   const { run, error, pending } = useAction()
   function choose() {

@@ -126,10 +126,31 @@ try {
     assert.ok(cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict')
     await button(desktop, '允许配对').click()
     await field(page, '消息').waitFor()
+    const previous = page
+    page = await ctx.newPage()
+    track(page)
+    await page.goto(origin)
+    await field(page, '消息').waitFor()
+    await previous.getByText(/此项目已在另一个窗口打开/).waitFor()
+    await previous.close()
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     assert.ok(await fits())
     if (process.env.MIWI_SHOTS && ios)
       await page.screenshot({ path: join(process.env.MIWI_SHOTS, 'phone-start.png') })
+    await button(page, '展开侧栏').click()
+    await button(page, '@Forge').click()
+    await button(page, '收件人 Forge').waitFor()
+    assert.ok(await field(page, '消息').evaluate((el) => document.activeElement === el))
+    await button(page, '恢复发给主 Agent').click()
+    await button(page, '收件人 Sage').waitFor()
+    await button(page, '任务').click()
+    if (ios) await button(page, '返回对话').click()
+    else {
+      await page.locator('[data-kind="task"][data-status="accepted"]').first().waitFor()
+      assert.equal(await page.locator('[data-kind="chat"]').count(), 0)
+      await button(page, '对话').click()
+    }
+    assert.ok(await fits())
     for (const command of [
       { type: 'createRoom', name: 'unexpected' },
       { type: 'chat', memberId: 'sage', roomId: 'demo', text: 'forbidden' },

@@ -1,5 +1,13 @@
+.feed { flex: 1; min-height: 0; position: relative; display: flex; }
+.jump {
+  width: 36px; height: 36px; border-radius: 50%;
+  position: absolute; bottom: 10px; left: calc(50% - 18px);
+  background: var(--surface); box-shadow: var(--float); animation: reveal .15s ease-out;
+}
+.jump:not(:disabled):hover { background: var(--panel); }
 .conversation {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   display: flex;
@@ -7,28 +15,29 @@
   padding: 0 var(--gutter);
   scroll-padding-block: 16px;
 }
-.messages { margin: 0 auto; width: min(100%, var(--measure)); padding: 26px 0 20px; }
-.messages article + article { margin-top: 24px; }
-.messages article[data-kind="task"] + article[data-kind="task"] { margin-top: 12px; }
-.body-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 15px; }
+.messages { margin: 0 auto; width: min(100%, var(--measure)); padding: 28px 0 24px; }
+.messages .earlier { display: flex; margin: 0 auto 20px; }
+.messages article + article { margin-top: 25px; }
+.messages article[data-kind="task"] + article[data-kind="task"] { margin-top: -1px; }
+.messages article:has(+ [data-kind="task"]) .task-card { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.messages [data-kind="task"] + [data-kind="task"] .task-card { border-top-left-radius: 0; border-top-right-radius: 0; }
+.body-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.72; font-size: 15px; }
 
 .question { display: flex; justify-content: flex-end; margin-bottom: 20px; }
 .question .body-text {
   max-width: min(84%, 40em);
-  padding: 9px 16px;
-  color: white;
-  background: linear-gradient(175deg, #0975e5, #0767d7);
-  border-radius: 21px 21px 7px 21px;
-  box-shadow: inset 0 1px 0 #ffffff24, 0 2px 5px #0059bb12;
+  padding: 10px 17px;
+  color: light-dark(#1c345c, #e9f0ff);
+  background: var(--mint);
+  border-radius: 18px 18px 5px 18px;
 }
-.question .body-text::selection { background: #fff; color: var(--accent-dark); }
 
 .entry-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .entry-heading strong { font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .entry-heading time, .message-kind { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.answer { padding-left: 38px; }
-.answer .entry-heading { margin-left: -38px; flex-wrap: wrap; row-gap: 4px; margin-bottom: 3px; }
-.answer .avatar { width: 29px; height: 29px; border-radius: 50%; margin-right: 1px; }
+.answer { padding-left: 42px; }
+.answer .entry-heading { margin-left: -42px; flex-wrap: wrap; row-gap: 4px; margin-bottom: 2px; }
+.answer .avatar { margin-right: 2px; }
 .answer .entry-heading > strong { max-width: calc(100% - 40px); }
 .answer > .action-row { gap: 5px; margin-top: 7px; }
 .answer > .action-row:has(.subtle:first-child) { margin-left: -8px; }
@@ -38,11 +47,11 @@
 .messages .action-row:empty { display: none; }
 
 .task-card {
-  padding: 16px 18px;
+  padding: 17px 20px;
   border: 1px solid var(--line);
-  border-radius: 20px;
-  background: #fff;
-  box-shadow: 0 1px 2px #1b305508, 0 5px 15px #1b305506;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 2px 5px #1b305506;
 }
 .task-card .entry-heading { align-items: flex-start; gap: 6px; margin-bottom: 10px; }
 .task-info { min-width: 0; flex: 1; }
@@ -69,15 +78,18 @@
   background: var(--mint);
   color: var(--accent);
 }
+[data-role="design"] .task-icon { background: light-dark(#edeaff,#9265e02e); color: light-dark(#6742bb,#bda3ff); }
+[data-role="review"] .task-icon { background: var(--green-soft); color: var(--green); }
 .task-meta { color: var(--muted); font-size: 13px; line-height: 1.6; margin-top: 8px; }
 .task-card .message-kind { line-height: 28px; }
 .task-card .body-text { font-size: 14px; }
+.task-card .task-brief { font-size: 15px; font-weight: 510; }
 .task-card .note code { display: inline-block; }
 .task-scope, .task-field {
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: 13px;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -86,14 +98,13 @@
 .task-scope svg { margin-top: 3px; }
 .task-scope:not(.warning), .task-field strong { color: var(--muted); }
 .task-field strong { flex: none; font-weight: 500; }
+.task-scope { font-size: 12px; }
 .result { margin-top: 10px; padding: 10px 13px; background: var(--panel); border-radius: 12px; }
 .files, .origins { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .files .btn { padding-inline: 8px; color: var(--accent); }
 .files > .hint { font-size: 13px; }
 .task-card > .action-row:not(:empty) {
-  padding-top: 12px;
-  margin-top: 12px;
-  border-top: 1px solid var(--line);
+  margin-top: 14px;
 }
 /* Keep a repeated approval click away from the newly available stop action. */
 :is([data-status="queued"], [data-status="running"], [data-status="accepted"]) .task-card > .action-row {
@@ -115,9 +126,9 @@
 }
 .task-card .status { margin-top: 2px; }
 .status.running, .status.review { background: var(--mint); color: var(--accent-dark); }
-.status.accepted { background: #e9f8ef; color: #167346; }
-.status.draft, .status.unknown { background: #fff4df; color: var(--warning); }
-.status.failed { background: #fff0ed; color: var(--red); }
+.status.accepted { background: var(--green-soft); color: var(--green); }
+.status.draft, .status.unknown { background: var(--gold-soft); color: var(--warning); }
+.status.failed { background: var(--red-soft); color: var(--red); }
 .spin { animation: turn 1.2s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
 
@@ -132,9 +143,9 @@
 .permission {
   padding: 13px 15px;
   margin-top: 12px;
-  border: 1px solid #f1dcb2;
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff9ee;
+  background: var(--gold-soft);
   color: var(--warning);
   overflow-wrap: anywhere;
 }

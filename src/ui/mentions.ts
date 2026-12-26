@@ -15,7 +15,8 @@ export function mentions(text: string, room: Room, members: Member[]) {
     const aliases = [member.name, ...roles, member.model || ''].filter(Boolean)
     return { member, roles, aliases }
   })
-  if (!text.startsWith('@')) return { matches: options, body: text, ambiguous: false, prefix: false }
+  if (!text.startsWith('@'))
+    return { matches: options, body: text, ambiguous: false, prefix: false }
   const rest = text.slice(1)
   const query = rest.toLowerCase()
   const aliases = options.flatMap((item) => item.aliases)
@@ -26,14 +27,17 @@ export function mentions(text: string, room: Room, members: Member[]) {
   const prefix = !match && !/\s/.test(rest)
   const matches = options.filter(({ aliases }) =>
     aliases.some((name) =>
-      match ? name.toLowerCase() === match.toLowerCase() : !prefix || name.toLowerCase().includes(query),
+      match
+        ? name.toLowerCase() === match.toLowerCase()
+        : !prefix || name.toLowerCase().includes(query),
     ),
   )
   return {
     prefix,
     matches,
-    ambiguous: matches.length > 1 && !!(prefix || match),
-    body: match ? rest.slice(match.length + 1) : prefix ? '' : text,
+    unknown: !prefix && !match,
+    ambiguous: matches.length !== 1 || (!prefix && !match),
+    body: match ? rest.slice(match.length + 1) : prefix ? '' : rest.replace(/^\S*\s+/, ''),
     pick: match && matches.length === 1 ? matches[0]!.member.id : undefined,
   }
 }
