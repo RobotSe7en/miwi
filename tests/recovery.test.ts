@@ -86,3 +86,17 @@ test('原生回合证据只在宿主保存，重启保留，成员身份不能�
     rmSync(folder, { recursive: true, force: true })
   }
 })
+
+test('讨论交给官方应用时以当下选定的分支作为起点，不把旧项目基线带入新一轮', () => {
+  const project = { root: '/repo', head: 'first', branch: 'main', dirty: false }
+  const room = apply(initialSnapshot(), { type: 'createRoom', name: '项目' }, 'repo', 1, project)
+  const chat = apply(
+    room,
+    { type: 'chat', roomId: 'repo', memberId: 'sage', text: '讨论' },
+    'talk',
+    2,
+  )
+  const done = { ...chat, entries: [{ ...chat.entries[0]!, status: 'done' as const }] }
+  const current = { ...project, head: 'second', branch: 'feature' }
+  expect(handoff(done, 'talk', current).entries[0]!.project).toEqual(current)
+})

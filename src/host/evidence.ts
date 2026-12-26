@@ -47,16 +47,23 @@ export async function verifyNode(cwd: string): Promise<string> {
   }
 }
 
-export async function checkFiles(entry: Entry, git: Workspaces) {
+type ChangeReader = Pick<Workspaces, 'currentDiff' | 'diff'>
+
+export async function checkFiles(entry: Entry, git: ChangeReader) {
   if (!entry.project) return
   if (entry.inPlace || !entry.worktree) return git.currentDiff?.(entry.project)
   return git.diff(entry.worktree, entry.project.head)
 }
 
-export async function evidence(entry: Entry, member: Member, fact: NativeFact, git: Workspaces) {
+export async function evidence(entry: Entry, member: Member, fact: NativeFact, git: ChangeReader) {
   if (entry.external) {
-    const changes = await checkFiles(entry, git)
-    return { changes, recovery: '已重新检查工作区。以下结果由用户从官方应用带回。' }
+    // The user has confirmed the external session stopped. A moved or removed
+    // worktree must not keep the whole project reserved indefinitely.
+    const changes = await checkFiles(entry, git).catch(() => undefined)
+    const recovery = changes
+      ? '已重新检查工作区。以下结果由用户从官方应用带回。'
+      : '未能核对工作区，请手动检查分支和文件。仅保留用户带回的说明。'
+    return { changes, recovery }
   }
   const native = await inspectNative(member, fact)
   let alive = false

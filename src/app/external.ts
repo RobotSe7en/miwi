@@ -1,17 +1,19 @@
-import type { Snapshot } from './public.ts'
+import type { ProjectInfo, Snapshot } from './public.ts'
 import { replaceEntry } from './commands.ts'
 import { update, requireStatus } from '../core/tasks.ts'
 
-export function handoff(state: Snapshot, entryId: string) {
+export function handoff(state: Snapshot, entryId: string, baseline?: ProjectInfo) {
   const entry = state.entries.find((e) => e.id === entryId)
   if (!entry) throw Error('找不到交接记录')
   requireStatus(entry, 'review', 'accepted', 'failed', 'stopped', 'done', 'draft')
-  const project = entry.project ?? state.rooms.find((r) => r.id === entry.roomId)?.project
+  const project =
+    baseline ?? entry.project ?? state.rooms.find((r) => r.id === entry.roomId)?.project
   if (!project) throw Error('请先关联 Git 项目')
   if (
     state.entries.some(
       (row) =>
-        row.project?.root === project.root && ['running', 'stopping', 'unknown'].includes(row.status),
+        row.project?.root === project.root &&
+        ['running', 'stopping', 'unknown'].includes(row.status),
     )
   )
     throw Error('此项目仍有任务占用，请先完成或停止后再交接')

@@ -39,7 +39,7 @@ function git(cwd: string, args: string[], input?: string, index?: string): Promi
 function blocked(patch: string) {
   if (Buffer.byteLength(patch) > maxPatch) return oversized
   if (
-    /^(?:GIT binary patch|Binary files |Submodule |(?:new file|deleted file|old|new) mode (?:120000|160000)|index [a-f0-9]+\.\.[a-f0-9]+ (?:120000|160000))/m.test(
+    /^(?:GIT binary patch|Binary files |Submodule |[-+]Subproject commit |(?:new file|deleted file|old|new) mode (?:120000|160000)|index [a-f0-9]+\.\.[a-f0-9]+ (?:120000|160000))/m.test(
       patch,
     ) ||
     patch.includes('\u0000') ||
@@ -52,7 +52,7 @@ function blocked(patch: string) {
 // ordinary text content, never Git metadata, links, or hidden rename sources.
 async function validateTargets(work: string, patch: string) {
   if (
-    /^(?:(?:copy|rename) (?:from|to) |[-+]Subproject commit |(?:new file|deleted file|old|new) mode (?!100(?:644|755)$))/m.test(
+    /^(?:(?:copy|rename) (?:from|to) |(?:new file|deleted file|old|new) mode (?!100(?:644|755)$))/m.test(
       patch,
     )
   )
@@ -113,14 +113,15 @@ export class GitWorkspaces implements Workspaces {
 
   async currentDiff(project: ProjectInfo) {
     const current = await this.inspect(project.root)
-    this.checkBase(project, current)
+    // A handoff may include commits. Compare to the approved base without authorizing a write.
+    this.checkBase(project, current, 'compare')
     return this.compare(current.root, project.head)
   }
 
-  private checkBase(project: ProjectInfo, current: ProjectInfo) {
+  private checkBase(project: ProjectInfo, current: ProjectInfo, mode: 'compare' | 'write' = 'write') {
     if (
       current.root !== project.root ||
-      current.head !== project.head ||
+      (mode === 'write' && current.head !== project.head) ||
       current.branch !== project.branch
     ) {
       throw new Error('目标分支或基线已变化，请重新核对项目。')
@@ -164,7 +165,7 @@ export class GitWorkspaces implements Workspaces {
       files.push(...names.split('\0').filter(Boolean))
       const diff = await git(
         work,
-        [...flags, '--src-prefix=a/', '--dst-prefix=b/', base, '--'],
+        [...flags, '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, '--'],
         undefined,
         index,
       )

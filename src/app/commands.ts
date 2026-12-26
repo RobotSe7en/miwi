@@ -28,7 +28,9 @@ function addMember(state: Snapshot, command: Extract<Command, { type: 'addMember
     throw new Error('请选择本机程序的绝对路径')
   }
   if (fields.home && !fields.home.startsWith('/')) throw new Error('配置目录需使用绝对路径')
-  if (fields.args?.some((arg) => /^(?:--?(?:api[-_]?key|token|password|secret)(=|$)|sk-)/i.test(arg)))
+  if (
+    fields.args?.some((arg) => /^(?:--?(?:api[-_]?key|token|password|secret)(=|$)|sk-)/i.test(arg))
+  )
     throw new Error('请通过官方程序登录，不要在参数中填写密钥')
   const member: Member = { id, ...fields, description: description || fields.driver }
   return { ...state, members: [...state.members, member] }
@@ -39,6 +41,14 @@ export type Observed = Pick<Partial<Entry>, 'capability' | 'recovery' | 'tests' 
   active?: boolean
 }
 export type Prepared = Request & { project?: ProjectInfo; facts?: Observed }
+
+// A test or an external app can edit the copy, even after a previous apply.
+function checkedChanges(entry: Entry, changes: Entry['changes']) {
+  return {
+    changes,
+    applied: entry.applied && !!changes?.diff && changes.diff === entry.changes?.diff,
+  }
+}
 
 export function apply(
   state: Snapshot,
@@ -105,7 +115,14 @@ export function apply(
     Entry,
     'memberId' | 'reportTo' | 'role' | 'criteria' | 'returnResult' | 'inPlace'
   >
-  const assignment = ({ memberId, reportTo, role, criteria, returnResult, inPlace }: Assignment) => {
+  const assignment = ({
+    memberId,
+    reportTo,
+    role,
+    criteria,
+    returnResult,
+    inPlace,
+  }: Assignment) => {
     const write = !role || role === 'execute'
     const target = recipient(state.members, memberId, write)
     if (write) authorizeTask(target, targetProject)
@@ -127,7 +144,12 @@ export function apply(
       project: write && target.driver ? targetProject : undefined,
     }
   }
-  const create = (kind: Entry['kind'], memberId: string, text: string, options: Partial<Entry> = {}) => {
+  const create = (
+    kind: Entry['kind'],
+    memberId: string,
+    text: string,
+    options: Partial<Entry> = {},
+  ) => {
     recipient(state.members, memberId)
     const row: Entry = {
       id,
@@ -161,7 +183,8 @@ export function apply(
       })
     case 'approve':
       requireStatus(entry, 'draft')
-      if (entry.reportTo && entry.reportTo !== room.leadId) throw Error('主控已更换，请先编辑汇报对象')
+      if (entry.reportTo && entry.reportTo !== room.leadId)
+        throw Error('主控已更换，请先编辑汇报对象')
       if (!entry.role || entry.role === 'execute')
         authorizeTask(recipient(state.members, entry.memberId, true), entry.project)
       else recipient(state.members, entry.memberId)
@@ -179,7 +202,7 @@ export function apply(
       const checked = {
         ...update(entry, at, 'review'),
         tests: facts.tests,
-        changes: facts.changes ?? entry.changes,
+        ...checkedChanges(entry, facts.changes),
       }
       return queueReport(
         replaceEntry(state, checked),
@@ -217,14 +240,14 @@ export function apply(
         previousStatus: undefined,
         recovery: facts.recovery,
         tests: undefined,
-        changes: facts.changes ?? entry.changes,
+        ...checkedChanges(entry, facts.changes),
       }
       return queueReport(replaceEntry(state, next), next, at, 'external-' + id)
     }
     case 'retry':
       requireStatus(entry, 'stopped', 'failed', 'done', 'review', 'accepted')
       return create(entry.kind, entry.memberId, entry.text, {
-        originId: entry.kind === 'chat' && !entry.originId && !entry.direct ? undefined : entry.id,
+        originId: entry.kind === 'chat' ? entry.originId : entry.id,
         ...(entry.kind === 'task'
           ? assignment({ memberId: entry.memberId, role: entry.role, criteria: entry.criteria })
           : { direct: entry.direct }),
