@@ -1,0 +1,7 @@
+allowBuilds:
+  electron: true
+  esbuild: true
+  koffi: false
+ignoredOptionalDependencies:
+  - '@anthropic-ai/claude-agent-sdk-*'
+  - '@microsoft/copilot-sdk-*'

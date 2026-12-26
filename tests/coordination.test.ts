@@ -1,0 +1,42 @@
+import { test, expect } from 'vitest'
+import { Permissions } from '../src/host/coordination.ts'
+import type { LiveEvent } from '../src/app/public.ts'
+import { initialSnapshot } from '../src/app/ports.ts'
+import { queueReport } from '../src/app/coordination.ts'
+import { apply } from '../src/app/commands.ts'
+import { finish } from '../src/core/tasks.ts'
+
+test('重连重放当前权限，两端只能作答一次，旧卡片不能批准后一次请求', async () => {
+  const events: LiveEvent[] = []
+  const requests = new Permissions((event) => events.push(event))
+  const abort = new AbortController()
+  const first = requests.ask('entry', 'first', abort.signal)
+  requests.replay()
+  expect(events[0]).toEqual(events[1])
+  const question = events[0]!
+  if (question.type !== 'permission') throw Error()
+  requests.answer('entry', true, question.requestId)
+  expect(await first).toBe(true)
+  const next = requests.ask('entry', 'next', abort.signal)
+  expect(() => requests.answer('entry', true, question.requestId)).toThrow()
+  abort.abort()
+  expect(await next).toBe(false)
+  expect(events.at(-1)?.type).toBe('answered')
+})
+test('主控忙时只汇合已授权的状态，不转发正文或差异', () => {
+  const state = apply(
+    initialSnapshot(),
+    { type: 'draft', roomId: 'demo', memberId: 'forge', text: 'sensitive' },
+    'one',
+    1,
+  )
+  const task = finish({ ...state.entries[0]!, status: 'running' }, 2, { result: 'sensitive' })
+  task.changes = { files: ['sensitive'], diff: 'sensitive' }
+  expect(queueReport(state, task, 2)).toBe(state)
+  task.reportTo = 'sage'
+  const a = queueReport(state, task, 2)
+  const b = queueReport(a, { ...task, id: 'two' }, 3)
+  expect(b.entries).toHaveLength(2)
+  expect(b.entries[1]?.text).not.toContain('sensitive')
+  expect(b.entries[1]?.text.match(/等待验收/g)).toHaveLength(2)
+})

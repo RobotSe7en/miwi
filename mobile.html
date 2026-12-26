@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#f4f8ff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <title>Miwi</title>
+  </head>
+  <body>
+    <div id="root">
+      <main id="pair">
+        <img alt="" src="/icon-192.png" width="58" height="58" />
+        <h1>Miwi</h1>
+        <p id="status">正在连接电脑…</p>
+        <strong id="pin"></strong>
+        <form hidden>
+          <input
+            type="password"
+            autocomplete="off"
+            placeholder="粘贴电脑端的配对链接"
+            aria-label="配对链接"
+          />
+          <button>连接电脑</button>
+        </form>
+      </main>
+    </div>
+    <script type="module" src="/src/ui/mobile.ts"></script>
+  </body>
+</html>

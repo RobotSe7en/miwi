@@ -1,0 +1,24 @@
+name: Miwi
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm smoke && pnpm handoff && pnpm orchestrate && pnpm recover
+      - if: runner.os == 'Linux'
+        run: |
+          pnpm exec playwright-core install --with-deps chromium webkit
+          MIWI_WEBKIT=1 pnpm mobile

@@ -1,0 +1,74 @@
+.workspace.mobile {
+  --gutter: clamp(13px, 4vw, 28px);
+  grid-template-columns: minmax(0,1fr); height: 100dvh; overflow: hidden;
+  padding-inline: env(safe-area-inset-left, 0) env(safe-area-inset-right, 0);
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile .overlay { position: fixed; inset: 0; z-index: 3; width: 100%; border-radius: 0; background: #101b323d; }
+.mobile .overlay:active { transform: none; }
+.mobile aside {
+  position: fixed; z-index: 4; inset: 0 auto 0 0; width: min(84vw, 310px);
+  padding: env(safe-area-inset-top, 0) 14px env(safe-area-inset-bottom, 0) max(14px,env(safe-area-inset-left));
+  border-radius: 0 24px 24px 0; background: #f0f6ffef; backdrop-filter: blur(26px) saturate(145%);
+  box-shadow: 0 10px 45px #00224e24; overscroll-behavior: contain;
+}
+.mobile .brand { min-height: 68px; }
+.mobile .brand .icon { margin-left: auto; }
+.mobile nav button { min-height: 45px; font-size: 16px; }
+.mobile header { min-height: calc(64px + env(safe-area-inset-top,0px)); padding: env(safe-area-inset-top,0) 13px 0; gap: 9px; }
+.mobile .icon { width: 41px; height: 41px; }
+.mobile .filter { min-height: 41px; padding: 0 12px; gap: 6px; }
+.mobile .head-title { align-items: start; flex-direction: column; gap: 2px; }
+.mobile .head-title h1 { max-width: 100%; font-size: 17px; }
+.mobile .connection { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.connection::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #2bb960; }
+.connection.down::before { background: var(--warning); }
+.mobile .offline { padding: 8px; text-align: center; background: #fff7e7; font-size: 13px; color: var(--warning); }
+.mobile :is(.conversation,.mention-list,dialog) { overscroll-behavior: contain; }
+.mobile .messages { padding-top: 16px; }
+.mobile .task-card { padding: 14px; }
+.mobile .hint, .mobile .tick, .mobile .permission strong { overflow-wrap: anywhere; }
+.mobile .welcome { max-width: 100%; padding: 22px 0; }
+.mobile .welcome h2 { font-size: 25px; }
+.mobile .motif { height: 86px; width: 92px; }
+.mobile footer { padding: 8px var(--gutter) max(12px,env(safe-area-inset-bottom)); }
+.mobile .composer { padding: 13px 11px 10px; border-radius: 25px; }
+.mobile .composer textarea { font-size: 16px; min-height: 39px; max-height: min(25dvh,135px); }
+.mobile .compose-actions { gap: 4px; margin-top: 4px; }
+.mobile .compose-actions .busy { display: none; }
+.mobile .create-task { padding-inline: 9px; }
+.mobile .recipient { min-height: 38px; padding-inline: 10px; max-width: 46%; }
+.mobile .send { width: 39px; height: 39px; }
+.mobile .mention-list button { min-height: 46px; }
+.mobile .btn { min-height: 39px; font-size: 14px; }
+.mobile .action-row { gap: 6px; }
+.mobile .waiting { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.mobile .diff { max-height: 52dvh; }
+.mobile .starters { flex-wrap: wrap; gap: 8px; padding-top: 14px; min-height: 64px; }
+.mobile .example { padding: 10px 11px; gap: 5px; }
+@media (max-width: 410px) {
+  .mobile .example { padding-inline: 10px; }
+  .mobile .create-task svg, .mobile .direct-flag { display: none; }
+  .mobile .recipient.direct { max-width: 38%; }
+}
+@media (max-width: 365px) {
+  .mobile .starters .example svg { display: none; }
+  .mobile .recipient.direct > svg:first-child { display: none; }
+  .mobile .filter span { display: none; }
+}
+@media (max-height: 520px) {
+  .mobile .motif, .mobile .starters, .mobile .connection { display: none; }
+  .mobile header { min-height: calc(50px + env(safe-area-inset-top,0px)); }
+  .mobile .welcome { padding: 0; gap: 5px; }
+  .mobile .welcome h2 { font-size: 20px; }
+  .mobile .messages { padding-block: 10px; }
+  .mobile .brand { min-height: 48px; }
+  .mobile .composer textarea { min-height: 34px; }
+}
+@media (min-width: 541px) and (max-height: 520px) {
+  .mobile .composer { display: flex; align-items: center; padding: 5px 8px; }
+  .mobile .composer textarea { min-width: 0; max-height: 72px; }
+  .mobile .compose-actions { flex: none; margin: 0 0 0 6px; min-width: 0; max-width: 59%; }
+  .mobile .recipient { max-width: 115px; }
+  .mobile .create-task svg { display: none; }
+}

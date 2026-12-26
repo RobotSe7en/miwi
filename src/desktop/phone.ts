@@ -1,0 +1,296 @@
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
+import { createServer as secureServer } from 'node:https'
+import { randomBytes, randomInt, X509Certificate } from 'node:crypto'
+import { isIP } from 'node:net'
+import { readFile } from 'node:fs/promises'
+import { join, extname } from 'node:path'
+import QRCode from 'qrcode'
+import {
+  requestSchema,
+  type Command,
+  type LiveEvent,
+  type PhoneAction,
+  type PhoneState,
+  type RoomUpdate,
+  type Snapshot,
+  type HostAction,
+} from '../app/public.ts'
+
+export function address(value: string) {
+  const u = new URL(value)
+  const hostname = u.hostname.replace(/^\[|\]$/g, '')
+  const loopback = ['localhost', '127.0.0.1', '::1'].includes(hostname)
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback))
+    throw Error('公网连接必须使用 HTTPS')
+  if (u.pathname !== '/' || u.username || u.password || u.search || u.hash)
+    throw Error('请只填写协议、公网 IP 和端口')
+  const port = Number(u.port || value.trim().match(/:(\d+)\/?$/)?.[1] || 41782)
+  if (port < 1024) throw Error('请选择 1024 到 65535 的端口')
+  u.port = String(port)
+  const host = loopback
+    ? hostname === '::1'
+      ? '::1'
+      : '127.0.0.1'
+    : isIP(hostname) === 6
+      ? '::'
+      : '0.0.0.0'
+  return { origin: u.origin, port, hostname, host, secure: u.protocol === 'https:' }
+}
+
+export function phoneCommand(command: Command, roomId: string) {
+  return (
+    'roomId' in command &&
+    command.roomId === roomId &&
+    !('inPlace' in command && command.inPlace) &&
+    ['chat', 'draft', 'edit', 'approve', 'stop', 'retry', 'accept', 'resolve', 'review'].includes(
+      command.type,
+    )
+  )
+}
+
+export function redact(state: RoomUpdate, roomId: string): RoomUpdate {
+  const rooms = state.rooms
+    .filter((r) => r.id === roomId)
+    .map((r) => ({ ...r, project: r.project && { ...r.project, root: r.name } }))
+  const entries = state.entries
+    .filter((e) => e.roomId === roomId)
+    .map((e) => ({
+      ...e,
+      worktree: undefined,
+      project: e.project && { ...e.project, root: '电脑上的项目' },
+    }))
+  const result = { revision: state.revision, rooms, entries }
+  if (!('members' in state)) return result
+  const members = state.members.map(({ id, name, description, canWrite, model, driver, archived }) => ({
+    id,
+    name,
+    description,
+    canWrite,
+    model,
+    driver,
+    archived,
+  }))
+  return { ...result, members }
+}
+
+type Api = (action: HostAction) => Promise<unknown>
+const token = () => randomBytes(32).toString('hex')
+const types: Record<string, string> = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.html': 'text/html; charset=utf-8',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
+}
+
+async function input(req: IncomingMessage) {
+  let data = ''
+  req.setEncoding('utf8')
+  for await (const part of req) {
+    data += part
+    if (data.length > 500000) throw Error('请求太长')
+  }
+  return JSON.parse(data)
+}
+
+// A single desktop-approved device. The QR contains an expiring invitation, not a session.
+export class PhoneServer {
+  private server?: Server
+  private info: PhoneState = { active: false }
+  private invitation = ''
+  private cookie = ''
+  private events?: ServerResponse
+  private heartbeat?: NodeJS.Timeout
+  private entries = new Set<string>()
+  constructor(
+    private dir: string,
+    private invoke: Api,
+    private changed: (state: PhoneState) => void,
+  ) {}
+
+  private send(type: string, data: unknown) {
+    this.events?.write('event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n')
+  }
+  update(state: RoomUpdate) {
+    if (this.info.active && 'members' in state && !state.rooms.some((r) => r.id === this.info.roomId)) {
+      this.stop()
+      return
+    }
+    if (!this.info.connected || !this.events) return
+    const view = redact(state, this.info.roomId!)
+    for (const row of view.entries) this.entries.add(row.id)
+    if (view.rooms.length || view.entries.length || 'members' in view) this.send('room', view)
+  }
+  live(event: LiveEvent) {
+    if (!this.entries.has(event.entryId)) return
+    this.send('live', event)
+  }
+  stop() {
+    clearInterval(this.heartbeat)
+    this.send('closed', {})
+    this.events?.end()
+    this.events = undefined
+    this.server?.close()
+    this.server?.closeAllConnections()
+    this.server = undefined
+    this.cookie = this.invitation = ''
+    this.entries.clear()
+    this.info = { active: false }
+    this.changed(this.info)
+  }
+  async control(action: PhoneAction) {
+    if (action.type === 'stop' || action.type === 'deny') this.stop()
+    if (action.type === 'allow' && this.info.pending) {
+      if (Date.now() > this.info.expiresAt!) {
+        this.stop()
+        throw Error('邀请已过期，请重新开启')
+      }
+      this.info = { active: true, roomId: this.info.roomId, connected: true }
+      this.changed(this.info)
+    }
+    if (action.type === 'start') {
+      if (this.server) throw Error('请先关闭已有连接')
+      const target = address(action.origin)
+      const { origin, port, host, hostname, secure } = target
+      const state = (await this.invoke({ type: 'snapshot' })) as Snapshot
+      if (!state.rooms.some((r) => r.id === action.roomId)) throw Error('项目不存在')
+      const handler = (req: IncomingMessage, res: ServerResponse) => {
+        this.handle(req, res, origin, secure).catch((e) => {
+          if (!res.headersSent) res.writeHead(400, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: e instanceof Error ? e.message : '请求失败' }))
+        })
+      }
+      let server: Server
+      if (secure) {
+        if (!action.certFile || !action.keyFile) throw Error('请选择对应公网地址的证书链和私钥文件')
+        const cert = await readFile(action.certFile)
+        const x509 = new X509Certificate(cert)
+        if (!(isIP(hostname) ? x509.checkIP(hostname) : x509.checkHost(hostname)))
+          throw Error('证书与当前地址不匹配')
+        if (Date.parse(x509.validTo) < Date.now() || Date.parse(x509.validFrom) > Date.now())
+          throw Error('证书不在有效期内')
+        server = secureServer(
+          { cert, key: await readFile(action.keyFile), minVersion: 'TLSv1.2' },
+          handler,
+        )
+      } else server = createServer(handler)
+      const invite = token()
+      const url = origin + '/#' + invite
+      const qr = await QRCode.toDataURL(url, { width: 260, margin: 2 })
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(port, host, () => {
+          server.off('error', reject)
+          resolve()
+        })
+      })
+      this.server = server
+      this.invitation = invite
+      this.info = { active: true, roomId: action.roomId, url, qr, expiresAt: Date.now() + 300000 }
+      this.heartbeat = setInterval(() => {
+        if (!this.info.connected && Date.now() > this.info.expiresAt!) this.stop()
+        else this.events?.write(': keepalive\n\n')
+      }, 15000)
+      this.changed(this.info)
+    }
+    return this.info
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse, origin: string, secure: boolean) {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    )
+    const route = req.url!
+    const reject = () => {
+      res.writeHead(403)
+      res.end()
+    }
+    if (req.headers.host !== new URL(origin).host) return reject()
+    if (req.method === 'GET' && !route.startsWith('/api/')) {
+      const asset = route === '/' ? 'mobile.html' : route.slice(1)
+      if (
+        !/^(?:assets\/[-.\w]+\.(?:css|js)|mobile\.html|app\.webmanifest|icon-(?:192|512)\.png|sw\.js)$/.test(
+          asset,
+        )
+      ) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      const body = await readFile(join(this.dir, asset))
+      res.setHeader('Content-Type', types[extname(asset)]!)
+      res.end(body)
+      return
+    }
+    if (
+      req.method === 'POST' &&
+      (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
+    )
+      return reject()
+    const reply = (value: unknown) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify(value))
+    }
+    const roomId = this.info.roomId!
+    if (req.method === 'POST' && route === '/api/pair') {
+      const { invite } = await input(req)
+      if (!this.invitation || invite !== this.invitation || Date.now() > this.info.expiresAt!)
+        return reject()
+      this.invitation = ''
+      this.cookie = token()
+      this.info = {
+        ...this.info,
+        pending: String(randomInt(100000, 1000000)),
+        url: undefined,
+        qr: undefined,
+      }
+      this.changed(this.info)
+      res.setHeader(
+        'Set-Cookie',
+        'rr=' + this.cookie + '; Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''),
+      )
+      return reply({ pending: this.info.pending })
+    }
+    if (!this.cookie || !req.headers.cookie?.split(/; */).includes('rr=' + this.cookie)) return reject()
+    if (req.method === 'GET' && route === '/api/status')
+      return reply({ pending: this.info.pending, connected: this.info.connected })
+    if (!this.info.connected) return reject()
+    if (req.method === 'GET' && route === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
+      res.flushHeaders()
+      this.events?.end()
+      this.events = res
+      res.on('close', () => {
+        if (this.events === res) this.events = undefined
+      })
+      const snapshot = (await this.invoke({ type: 'snapshot' })) as Snapshot
+      if (this.events !== res) return
+      this.update(snapshot)
+      await this.invoke({ type: 'permissions' })
+      return
+    }
+    if (req.method !== 'POST') return reject()
+    if (route === '/api/disconnect') {
+      reply({ ok: true })
+      this.stop()
+      return
+    }
+    if (route === '/api/dispatch') {
+      const request = requestSchema.parse(await input(req))
+      if (!this.info.connected || !phoneCommand(request.command, roomId)) return reject()
+      await this.invoke({ type: 'dispatch', request, mobile: true })
+      return reply({ ok: true })
+    }
+    if (route === '/api/answer') {
+      const { entryId, allow, requestId } = await input(req)
+      if (!this.entries.has(entryId) || typeof allow !== 'boolean') return reject()
+      await this.invoke({ type: 'answer', entryId, allow, requestId })
+      return reply({ ok: true })
+    }
+    reject()
+  }
+}

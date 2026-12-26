@@ -1,0 +1,50 @@
+{
+  "name": "miwi",
+  "productName": "Miwi",
+  "version": "0.3.0",
+  "private": true,
+  "description": "A local desktop room for agent handoffs.",
+  "type": "module",
+  "main": "dist/desktop/main.cjs",
+  "engines": {
+    "node": ">=24.15 <25"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "node scripts/build.mjs && vite build",
+    "start": "pnpm build && electron .",
+    "typecheck": "tsc --noEmit",
+    "boundaries": "node scripts/boundaries.mjs",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm boundaries && pnpm test && pnpm build",
+    "smoke": "node scripts/smoke.mjs",
+    "handoff": "node scripts/handoff.mjs",
+    "orchestrate": "node scripts/orchestrate.mjs",
+    "recover": "node scripts/recover.mjs",
+    "mobile": "node scripts/mobile.mjs",
+    "ollama": "node scripts/ollama.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.577.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zod": "4.3.6",
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
+    "@microsoft/copilot-sdk": "2.0.16"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.13",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "electron": "45.8.2",
+    "esbuild": "0.27.4",
+    "playwright-core": "1.60.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.5",
+    "vitest": "4.1.2",
+    "@electron/packager": "20.3.1",
+    "qrcode": "1.5.4",
+    "@types/qrcode": "1.5.6"
+  }
+}

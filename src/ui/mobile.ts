@@ -1,0 +1,116 @@
+import type { RoomAPI, RoomUpdate, LiveEvent } from '../app/public'
+import './pair.css'
+
+const status = document.querySelector('#status')!
+const pin = document.querySelector('#pin')!
+const form = document.querySelector('form')!
+const invite = location.hash.slice(1)
+history.replaceState(null, '', '/')
+if ('serviceWorker' in navigator)
+  void navigator.serviceWorker.register('/sw.js').catch(() => {
+    /* Installation is optional. */
+  })
+
+async function api(route: string, input?: unknown) {
+  const response = await fetch(
+    '/api/' + route,
+    input === undefined
+      ? {}
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+  )
+  if (response.status === 403) throw Error('配对已失效，请重新扫描电脑端的二维码。')
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || '操作失败')
+  return result
+}
+
+const listeners = new Set<(event: RoomUpdate) => void>()
+const streams = new Set<(event: LiveEvent) => void>()
+const online = new Set<(up: boolean) => void>()
+function listen<T>(set: Set<(event: T) => void>, cb: (event: T) => void) {
+  set.add(cb)
+  return () => {
+    set.delete(cb)
+  }
+}
+let events: EventSource
+const desktopOnly = async (): Promise<never> => {
+  throw Error('请在电脑端操作')
+}
+
+function end() {
+  events?.close()
+  document.body.replaceChildren()
+  const box = document.createElement('div')
+  box.id = 'pair'
+  box.textContent = '连接已结束。请在电脑上重新开启共享。'
+  document.body.append(box)
+}
+
+const bridge: RoomAPI = {
+  mobile: true,
+  async load() {
+    events?.close()
+    events = new EventSource('/api/events')
+    events.addEventListener('room', (e) => listeners.forEach((f) => f(JSON.parse(e.data))))
+    events.addEventListener('live', (e) => streams.forEach((f) => f(JSON.parse(e.data))))
+    events.addEventListener('closed', end)
+    events.onopen = () => online.forEach((f) => f(true))
+    events.onerror = () => online.forEach((f) => f(false))
+  },
+  subscribe: (cb) => listen(listeners, cb),
+  subscribeLive: (cb) => listen(streams, cb),
+  onConnection: (cb) => listen(online, cb),
+  async dispatch(command, requestId = crypto.randomUUID()) {
+    await api('dispatch', { command, requestId })
+    return requestId
+  },
+  async answer(entryId, allow, requestId) {
+    await api('answer', { entryId, allow, requestId })
+  },
+  async disconnect() {
+    try {
+      await api('disconnect', {})
+    } finally {
+      end()
+    }
+  },
+  inspect: desktopOnly,
+  probe: desktopOnly,
+  chooseDirectory: desktopOnly,
+  chooseExecutable: desktopOnly,
+  open: desktopOnly,
+  pickContext: desktopOnly,
+}
+
+async function pair(invite?: string) {
+  try {
+    form.hidden = true
+    const state = invite ? await api('pair', { invite }) : await api('status')
+    if (state.pending) {
+      status.textContent = '请核对电脑上的配对码，并在电脑上允许连接。'
+      pin.textContent = state.pending
+      setTimeout(() => void pair(), 1300)
+      return
+    }
+    if (!state.connected) throw Error('请在电脑上发起配对。')
+    window.room = bridge
+    await import('./main')
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : '请检查电脑上的共享状态'
+    pin.textContent = ''
+    form.hidden = false
+  }
+}
+form.onsubmit = (e) => {
+  e.preventDefault()
+  const input = form.querySelector('input')!
+  const value = input.value.trim().split('#').at(-1)
+  input.value = ''
+  void pair(value)
+}
+void pair(invite)
