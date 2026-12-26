@@ -18,7 +18,9 @@ const rpc = async (path: string, frames: object[]) => {
   })
   const output = child.stdout.setEncoding('utf8')
   const finished = once(child, 'close')
-  child.stdin.end(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''))
+  child.stdin.end(
+    frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
+  )
   let raw = ''
   for await (const part of output) raw += part
   expect((await finished)[0]).toBe(0)
@@ -104,6 +106,47 @@ test('同一主控回合允许多个 MCP 连接，关闭时收回仍在等待的
     expect((await closed)[0]).toBe(0)
   } finally {
     child.kill()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('主控回合使用持久管道，任何提案和答复均无需在磁盘上中转', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'miwi-bridge-'))
+  const lead: LeadTools = { roster: 'A', propose: vi.fn(), ask: vi.fn(), read: (id) => id! }
+  const bridge = await toolBridge(root, lead)
+  if (!bridge) throw Error('Node 不可用')
+  try {
+    const endpoint = bridge.config.args[1]!
+    const frames = Array.from({ length: 32 }, (_, i) =>
+      call(i + 1, 'read_task', { taskId: '任务' + i }),
+    )
+    const requests = await rpc(endpoint, frames)
+    expect(requests.map((r) => r.result.content[0].text)).toEqual(frames.map((_, i) => '任务' + i))
+    // Only the private connection bootstrap should exist. No per-message files.
+    expect(await readdir(endpoint)).toEqual(['endpoint'])
+  } finally {
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('没有本轮连接凭据的本机客户端无法调用主控工具', async () => {
+  const { createConnection } = await import('node:net')
+  const { readFile } = await import('node:fs/promises')
+  const root = await mkdtemp(join(tmpdir(), 'miwi-bridge-'))
+  const lead: LeadTools = { roster: 'A', propose: vi.fn(), ask: vi.fn(), read: vi.fn() }
+  const bridge = await toolBridge(root, lead)
+  if (!bridge) throw Error('Node 不可用')
+  try {
+    const path = join(bridge.config.args[1]!, 'endpoint')
+    const port = Number((await readFile(path, 'utf8')).split('\n')[0])
+    const socket = createConnection(port, '127.0.0.1')
+    const closed = once(socket, 'close')
+    socket.end('wrong-turn\n' + JSON.stringify(call(1, 'ask_user', { question: '未授权' })) + '\n')
+    await closed
+    expect(lead.ask).not.toHaveBeenCalled()
+  } finally {
+    await bridge.close()
     await rm(root, { recursive: true, force: true })
   }
 })

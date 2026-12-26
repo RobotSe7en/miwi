@@ -125,3 +125,45 @@ test('模型多填编号时不创建草稿，以工具回执说明错误供主�
     close()
   }
 })
+
+test.each(['chat', 'task'] as const)('普通 %s 也要核实本机模型别名未指向云端', async (kind) => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (String(url).endsWith('/tags')) return Response.json({ models: [{ name: 'local:latest' }] })
+    if (String(url).endsWith('/show')) return Response.json({ remote_host: 'https://example.test' })
+    return Response.json({ done: true, message: { content: 'unexpected' } })
+  })
+  await expect(harness.run({ ...job, kind, coordination: undefined }, signal)).rejects.toThrow('离线模型')
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false)
+})
+
+test('取消探测时不向本机 Ollama 发送请求', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+  await expect(harness.probe(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+test('Ollama 报告达到长度上限时不交付部分补丁', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (String(url).endsWith('/tags')) return Response.json({ models: [{ name: 'local:latest' }] })
+    if (String(url).endsWith('/show')) return Response.json({ capabilities: [] })
+    return Response.json({ done: true, done_reason: 'length', message: { content: 'partial patch' } })
+  })
+  const onNative = vi.fn()
+  await expect(harness.run({ ...job, kind: 'task', onNative }, signal)).rejects.toThrow('长度')
+  expect(onNative).toHaveBeenLastCalledWith({ state: 'failed' })
+})
+
+test('Ollama 每次探测只供紧随其后的一轮复用，独立运行重新核对', async () => {
+  const { close } = await mockOllama(['tools'], () => ({ content: 'ok' }))
+  try {
+    const agent = new OllamaHarness('local')
+    const requests = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url).split('/').at(-1))
+    await agent.probe()
+    await agent.run(job, signal)
+    expect(requests()).toEqual(['tags', 'show', 'chat'])
+    await agent.run(job, signal)
+    expect(requests().slice(3)).toEqual(['tags', 'show', 'chat'])
+  } finally {
+    close()
+  }
+})

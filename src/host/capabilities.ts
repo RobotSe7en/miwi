@@ -3,7 +3,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Member } from '../app/public.ts'
 import type { Harness, NativeFact } from '../app/ports.ts'
-import { NativeHarness } from '../harnesses/native/index.ts'
 import { codexProfile, codexTurn } from '../harnesses/native/inspection.ts'
 
 export interface Capability {
@@ -55,7 +54,11 @@ async function stamp(member: Member) {
   return [member.driver, member.model || '', ...metadata].join('|')
 }
 
-export async function inspectMember(member: Member, harness: Harness): Promise<Capability> {
+export async function inspectMember(
+  member: Member,
+  harness: Harness,
+  signal?: AbortSignal,
+): Promise<Capability> {
   const off = (summary: string, detail: string): Capability => ({
     summary,
     detail,
@@ -76,9 +79,8 @@ export async function inspectMember(member: Member, harness: Harness): Promise<C
     }
   try {
     const fingerprint = await stamp(member)
-    if (member.driver === 'codex') return await codexProfile(member, fingerprint)
-    const summary =
-      harness instanceof NativeHarness ? await harness.probe(fingerprint) : await harness.probe?.()
+    if (member.driver === 'codex') return await codexProfile(member, fingerprint, signal)
+    const summary = await harness.probe?.(signal, fingerprint)
     if (!summary) return off('未验证', '该程序没有返回连接信息。')
     if (member.driver === 'pi' && summary.endsWith('未配置模型'))
       return off(summary, '请在 Pi 中指定本机可用的模型。')

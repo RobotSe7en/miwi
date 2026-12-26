@@ -8,10 +8,11 @@ import { claude } from './claude.ts'
 import { copilot } from './copilot.ts'
 
 export class SdkHarness implements Harness {
+  private readonly copilotProfile: { account?: string } = {}
   constructor(private readonly member: Member) {}
 
-  probe() {
-    return this.request()
+  probe(signal?: AbortSignal) {
+    return this.request(undefined, signal)
   }
 
   run(job: Job, signal: AbortSignal) {
@@ -26,16 +27,19 @@ export class SdkHarness implements Harness {
     const { PATH, HOME, LANG, TMPDIR, USER } = process.env
     const env = { PATH, HOME, LANG, TMPDIR, USER }
     if (driver === 'copilot')
-      return copilot(executable, home, model, env, job, signal).catch(() => {
-        throw Error('Copilot 连接或请求失败，请检查程序路径、官方 CLI 登录和模型设置')
+      return copilot(executable, home, model, env, this.copilotProfile, job, signal).catch(() => {
+        signal?.throwIfAborted()
+        throw Error('Copilot 连接或请求失败，请检查程序路径、CLI 登录账号和模型设置')
       })
     if (driver !== 'claude') throw new Error('不支持该 SDK')
     if (!job) {
       const { stdout } = await promisify(execFile)(executable, ['--version'], {
         env: { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
         cwd: tmpdir(),
+        signal,
         timeout: 12000,
       }).catch(() => {
+        signal?.throwIfAborted()
         throw Error('无法查询 Claude Code 版本，请检查程序路径')
       })
       const version = stdout.match(/\b\d+\.\d+\.\d+\b/)?.[0]
@@ -50,6 +54,7 @@ export class SdkHarness implements Harness {
     if (!process.env.ANTHROPIC_API_KEY)
       throw new Error('Claude Agent SDK 需要在启动环境配置 ANTHROPIC_API_KEY')
     return claude(executable, home, model, env, job, signal!).catch(() => {
+      signal?.throwIfAborted()
       throw Error('Claude 请求失败，请检查模型、API 地址和账户设置')
     })
   }

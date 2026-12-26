@@ -92,3 +92,36 @@ test('拒绝比本程序更新的数据库', () => {
   db.close()
   expect(open).toThrow(/版本/)
 })
+
+test('删除早期项目时不重写其他项目的历史消息及差异', () => {
+  const store = open()
+  const base = initialSnapshot()
+  const rooms = [...base.rooms, { ...base.rooms[0]!, id: 'kept' }]
+  const entries: Entry[] = rooms.map((r) => ({
+    id: r.id,
+    roomId: r.id,
+    memberId: 'sage',
+    kind: 'chat',
+    status: 'done',
+    version: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    text: '历史',
+    result: '完成',
+    error: '',
+  }))
+  store.transact('seed', (state) => ({ ...tick(state), rooms, entries }))
+  const watch = new DatabaseSync(path)
+  try {
+    watch.exec(`CREATE TRIGGER catch_rewrites BEFORE INSERT ON entries WHEN NEW.roomId = 'kept'
+        BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END;`)
+    store.transact('remove', (state) => ({
+      ...tick(state),
+      rooms: rooms.slice(1),
+      entries: entries.slice(1),
+    }))
+    expect(watch.prepare('SELECT roomId FROM entries').all()).toEqual([{ roomId: 'kept' }])
+  } finally {
+    watch.close()
+  }
+})

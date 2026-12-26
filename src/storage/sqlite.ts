@@ -1,5 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { initialSnapshot, type Store, type NativeFact } from '../app/ports.ts'
+import { initialSnapshot, modified, type Store, type NativeFact } from '../app/ports.ts'
 import type { Command, Entry, Room, Snapshot, Member } from '../app/public.ts'
 
 // Existing 0.1 installs retain rows and request IDs. No credentials in the database.
@@ -182,7 +182,11 @@ export class SQLiteStore implements Store {
     }
     return JSON.stringify(command)
   }
-  transact(requestId: string, change: (current: Snapshot) => Snapshot, command?: Command): Snapshot {
+  transact(
+    requestId: string,
+    change: (current: Snapshot) => Snapshot,
+    command?: Command,
+  ): Snapshot {
     return this.transaction('BEGIN IMMEDIATE', () => {
       const current = this.read()
       const receipt = this.db
@@ -220,7 +224,9 @@ export class SQLiteStore implements Store {
       for (const room of previous.rooms)
         if (!next.rooms.some((r) => r.id === room.id)) {
           this.db
-            .prepare('DELETE FROM attempts WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)')
+            .prepare(
+              'DELETE FROM attempts WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)',
+            )
             .run(room.id)
           this.db.prepare('DELETE FROM sessions WHERE instr(key,?)=1').run(room.id + '_')
           this.db.prepare('UPDATE receipts SET operation=NULL WHERE roomId=?').run(room.id)
@@ -230,6 +236,8 @@ export class SQLiteStore implements Store {
     }
     for (const table of tables) {
       if (next[table] === previous?.[table]) continue
+      const rows = modified<Room | Entry | Member>(previous?.[table] ?? [], next[table])
+      if (!rows.length) continue
       const fields = (
         columns[table] +
         ' ' +
@@ -238,9 +246,11 @@ export class SQLiteStore implements Store {
       ).split(' ')
       const statement = this.db.prepare(`INSERT OR REPLACE INTO ${table} (rowid,${fields.join(',')})
         VALUES ((SELECT rowid FROM ${table} WHERE id=?),${fields.map(() => '?').join(',')})`)
-      next[table].forEach((row, index) => {
-        if (row === previous?.[table][index]) return
-        const flat: Record<string, unknown> = { ...row, ...('changes' in row ? row.changes : undefined) }
+      for (const row of rows) {
+        const flat: Record<string, unknown> = {
+          ...row,
+          ...('changes' in row ? row.changes : undefined),
+        }
         const values = fields.map((key) => {
           const value = flat[key]
           if (value == null) return null
@@ -248,7 +258,7 @@ export class SQLiteStore implements Store {
           return structured.has(key) ? JSON.stringify(value) : (value as SQLInputValue)
         })
         statement.run(row.id, ...values)
-      })
+      }
     }
   }
   close() {

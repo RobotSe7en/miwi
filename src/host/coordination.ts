@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { toolBridge } from './bridge.ts'
+import { refreshProject } from '../app/project.ts'
 import { leadTools } from '../app/lead.ts'
 import { inspectMember } from './capabilities.ts'
 import { join } from 'node:path'
@@ -77,10 +78,11 @@ export class Runtime implements Coordinator {
     this.permissions = new Permissions(live)
   }
 
-  async inspect(id: string, bind = false) {
+  async inspect(id: string, bind = false, signal?: AbortSignal, harness = this.adapter(id)) {
     const member = this.store.load().members.find((m) => m.id === id && !m.archived)
     if (!member) throw Error('请重新选择可用成员')
-    const profile = await inspectMember(member, this.adapter(id))
+    const profile = await inspectMember(member, harness, signal)
+    signal?.throwIfAborted()
     if (bind && member.driver && profile.available) this.store.bind(member.id, profile.identity)
     return profile
   }
@@ -93,7 +95,8 @@ export class Runtime implements Coordinator {
       async (change, proposal) => {
         const room = this.store.load().rooms.find((r) => r.id === entry.roomId)!
         const write = proposal && (!proposal.role || proposal.role === 'execute')
-        const project = write && room.project ? await this.git.inspect(room.project.root) : undefined
+        const project =
+          write && room.project ? await refreshProject(this.git, room.project) : undefined
         // A suggestion alone must not start a different vendor's program.
         const target = proposal && this.store.load().members.find((m) => m.id === proposal.memberId)
         signal.throwIfAborted()
@@ -110,7 +113,8 @@ export class Runtime implements Coordinator {
 
   async run(entry: Entry, signal: AbortSignal, started: (dir: string) => void): Promise<RunReport> {
     const { id, roomId, memberId } = entry
-    const profile = await this.inspect(memberId, true)
+    const harness = this.adapter(memberId)
+    const profile = await this.inspect(memberId, true, signal, harness)
     const state = this.store.load()
     const member = state.members.find((m) => m.id === memberId)!
     const task = entry.kind === 'task'
@@ -145,13 +149,12 @@ export class Runtime implements Coordinator {
       !entry.originId &&
       this.store.load().rooms.find((r) => r.id === roomId)?.leadId === memberId
     const coordination = lead && profile.coordinate ? this.tools(entry, signal) : undefined
-    const bridge =
-      coordination && (member.driver === 'acp' || member.driver === 'codex')
-        ? await toolBridge(this.root, coordination)
-        : undefined
-    const guide = coordination
-      ? '你负责协调成员和用户。对明确的委派请求，按角色分别调用 propose_task 提案，设计和复核使用只读角色。用户批准前不得宣称已执行。需要澄清时用 ask_user，只依据获准状态和证据汇报。\n'
-      : ''
+    const viaMcp = member.driver === 'acp' || member.driver === 'codex'
+    const bridge = coordination && viaMcp ? await toolBridge(this.root, coordination) : undefined
+    const guide =
+      coordination && (bridge || !viaMcp)
+        ? '你负责协调成员和用户。对明确的委派请求，按角色分别调用 propose_task 提案，设计和复核使用只读角色。用户批准前不得宣称已执行。需要澄清时用 ask_user，只依据获准状态和证据汇报。\n'
+        : ''
     const brief = entry.criteria ? entry.text + '\n\n验收条件\n' + entry.criteria : entry.text
     const instruction = !task
       ? ''
@@ -199,7 +202,7 @@ export class Runtime implements Coordinator {
     }
     try {
       signal.throwIfAborted()
-      const result = await this.adapter(memberId).run(job, signal)
+      const result = await harness.run(job, signal)
       signal.throwIfAborted()
       if (!worktree || !entry.project) return { result }
       if (!directWrite) {

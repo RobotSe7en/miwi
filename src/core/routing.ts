@@ -12,6 +12,14 @@ export function rolesOf(room: Room) {
   return [room.leadId, room.designerId, room.executorId, room.reviewerId]
 }
 
+// A real lead and the composer see the same team. Demo members can still be
+// deliberately assigned through project settings.
+export function participants(members: Member[], room: Room) {
+  const realLead = members.find((m) => m.id === room.leadId)?.driver
+  const assigned = rolesOf(room)
+  return members.filter((m) => !m.archived && (!realLead || m.driver || assigned.includes(m.id)))
+}
+
 export function retire(state: Snapshot, id: string) {
   const target = recipient(state.members, id)
   if (state.rooms.some((room) => rolesOf(room).includes(id)))
@@ -25,5 +33,8 @@ export function retire(state: Snapshot, id: string) {
   ) {
     throw new Error('成员还有待处理的消息或任务')
   }
-  return { ...state, members: state.members.map((m) => (m === target ? { ...m, archived: true } : m)) }
+  return {
+    ...state,
+    members: state.members.map((m) => (m === target ? { ...m, archived: true } : m)),
+  }
 }

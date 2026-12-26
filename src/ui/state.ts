@@ -12,12 +12,17 @@ function upsert<T extends { id: string }>(previous: T[], changes: T[]) {
 }
 
 export function receive(current: Snapshot | undefined, event: RoomUpdate): Snapshot | undefined {
-  if ('members' in event) return event
+  if (!event.delta && 'members' in event) return event
   if (!current) return current
+  const removed = event.removedRooms
+  const rooms = removed ? current.rooms.filter((r) => !removed.includes(r.id)) : current.rooms
+  const entries = removed
+    ? current.entries.filter((e) => !removed.includes(e.roomId))
+    : current.entries
   return {
-    ...current,
+    members: 'members' in event ? event.members : current.members,
     revision: event.revision,
-    rooms: upsert(current.rooms, event.rooms),
-    entries: upsert(current.entries, event.entries),
+    rooms: upsert(rooms, event.rooms),
+    entries: upsert(entries, event.entries),
   }
 }

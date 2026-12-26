@@ -80,7 +80,8 @@ export async function claude(
           job.onText?.(event.delta.text)
       }
       if (message.type === 'result') {
-        const failed = message.subtype !== 'success' || message.is_error
+        const failed =
+          message.subtype !== 'success' || message.is_error || message.stop_reason === 'max_tokens'
         job.onNative?.({ state: failed ? 'failed' : 'completed' })
         if (failed) throw new Error('Claude 请求失败，请核对 API Key、模型与账户额度')
         return message.result

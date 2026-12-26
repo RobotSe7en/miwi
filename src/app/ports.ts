@@ -1,4 +1,4 @@
-import type { ProjectInfo, ChangeSet } from './public.ts'
+import type { Snapshot, ProjectInfo, ChangeSet } from './public.ts'
 export type { ProjectInfo, ChangeSet } from './public.ts'
 export interface Workspaces {
   currentDiff?(project: ProjectInfo): Promise<ChangeSet>
@@ -9,7 +9,17 @@ export interface Workspaces {
   patch(worktree: string, patch: string): Promise<void>
   remove(root: string, worktree: string): Promise<void>
 }
-import type { Snapshot } from './public.ts'
+
+// Storage and incremental updates share the same row identity rule. A deletion shifts array
+// indexes, so only that uncommon operation needs a set of the old rows.
+export function modified<T>(previous: T[], next: T[]): T[] {
+  if (previous === next) return []
+  if (next.length < previous.length) {
+    const old = new Set(previous)
+    return next.filter((item) => !old.has(item))
+  }
+  return next.filter((item, i) => previous[i] !== item)
+}
 
 export interface Store {
   load(): Snapshot
@@ -28,7 +38,7 @@ export function initialSnapshot(): Snapshot {
       { id: 'sage', name: 'Sage', description: '规划与讨论', canWrite: false },
       { id: 'forge', name: 'Forge', description: '实施与验证', canWrite: true },
     ],
-    rooms: [{ id: 'demo', name: '示例项目', leadId: 'sage', createdAt: 0 }],
+    rooms: [{ id: 'demo', name: '我的工作区', leadId: 'sage', createdAt: 0 }],
     entries: [],
   }
 }
@@ -51,7 +61,7 @@ export interface Job {
   mcp?: { command: string; args: string[] }
 }
 export interface Harness {
-  probe?(): Promise<string>
+  probe?(signal?: AbortSignal, stamp?: string): Promise<string>
   run(job: Job, signal: AbortSignal): Promise<string>
 }
 

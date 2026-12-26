@@ -16,7 +16,7 @@ const member = {
 }
 const state = () => apply(base, member, 'user', 1)
 const draft = { type: 'draft' as const, memberId: 'user', roomId: 'demo', text: '增加筛选' }
-test('成员配置返回完整快照，绑定角色不会修改之前的消息', () => {
+test('成员配置返回成员列表，绑定角色不修改之前的消息', () => {
   const first = state()
   expect('members' in changes(base, first)).toBe(true)
   const next = apply(
@@ -72,4 +72,23 @@ test('SQLite persists profiles, project, reply target and changes', () => {
   }
   expect(db.transact('a', () => ready)).toEqual(ready)
   db.close()
+})
+
+test('成员更新和删除项目只发送必要数据，不重传其他项目的消息和补丁', async () => {
+  const { receive } = await import('../src/ui/state.ts')
+  const chat = apply(
+    base,
+    { type: 'chat', roomId: 'demo', memberId: 'sage', text: '保留的历史消息' },
+    'msg',
+    1,
+  )
+  const current = apply(chat, { type: 'createRoom', name: '另一个项目' }, 'other', 2)
+  const added = apply(current, member, 'new', 3)
+  const delta = changes(current, added)
+  expect(delta.entries).toEqual([])
+  expect(receive(current, delta)).toEqual(added)
+  const deleted = apply(added, { type: 'deleteRoom', roomId: 'other' }, 'delete', 4)
+  const removed = changes(added, deleted)
+  expect(removed.entries).toEqual([])
+  expect(receive(added, removed)).toEqual(deleted)
 })

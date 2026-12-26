@@ -3,6 +3,7 @@ import type { Frame, Protocol } from './stdio.ts'
 export const pi: Protocol = (wire, _member, job) => {
   let text = ''
   let failed = false
+  let started = false
   wire.send({ type: 'get_state', id: 'state' })
   return {
     cancel() {
@@ -12,12 +13,17 @@ export const pi: Protocol = (wire, _member, job) => {
       if (event.type === 'response') {
         if (!event.success) return wire.fail('Pi 拒绝了请求，请检查模型与登录状态')
         if (event.id === 'state') {
+          if (started) return
+          started = true
           if (!job) {
             const model = event.data.model?.id
             return wire.finish(
               'Pi RPC · 禁用工具 · ' + (model && model !== 'unknown' ? model : '未配置模型'),
             )
           }
+          if (event.data.isStreaming) return wire.fail('Pi 会话仍在运行，本轮尚未发送')
+          if (job.sessionId && job.sessionId !== event.data.sessionId)
+            return wire.fail('Pi 未恢复指定会话，本轮尚未发送')
           if (job.kind === 'chat' && event.data.sessionId) job.onSession?.(event.data.sessionId)
           job.onNative?.({ sessionId: event.data.sessionId, state: 'inProgress' })
           wire.ready()
@@ -28,7 +34,7 @@ export const pi: Protocol = (wire, _member, job) => {
         job?.onText?.(event.assistantMessageEvent.delta)
       } else if (event.type === 'message_end' && event.message?.role === 'assistant') {
         const message = event.message
-        failed = ['error', 'aborted'].includes(message.stopReason)
+        failed = ['error', 'aborted', 'length'].includes(message.stopReason)
         text = message.content
           .filter((item: Frame) => item.type === 'text')
           .map((item: Frame) => item.text)

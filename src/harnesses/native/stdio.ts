@@ -25,6 +25,23 @@ export type Protocol = (
   cancel(): void
 }
 
+// ACP and App Server issue one client request at a time. Server requests and
+// notifications are independent. Consume each reply once, before advancing.
+export function requests(send: Wire['send']) {
+  let pending: number | undefined
+  return {
+    request(id: number, method: string, params: object) {
+      pending = id
+      send({ id, method, params })
+    },
+    received(id: number) {
+      if (pending === undefined || id !== pending) return false
+      pending = undefined
+      return true
+    },
+  }
+}
+
 function environment(member: Member) {
   const { PATH, HOME, USER, LOGNAME, LANG, TMPDIR, SystemRoot } = process.env
   const env: NodeJS.ProcessEnv = { PATH, HOME, USER, LOGNAME, LANG, TMPDIR, SystemRoot }
@@ -54,6 +71,7 @@ export async function exchange(
   const scratch = job?.cwd ? undefined : await mkdtemp(join(tmpdir(), 'miwi-probe-'))
   const cwd = job?.cwd || scratch!
   try {
+    signal?.throwIfAborted()
     return await new Promise<string>((resolve, reject) => {
       const child = spawn(command, args, {
         cwd,

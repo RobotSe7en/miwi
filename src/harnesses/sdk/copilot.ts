@@ -9,9 +9,12 @@ export async function copilot(
   home: string | undefined,
   model: string | undefined,
   env: NodeJS.ProcessEnv,
+  profile: { account?: string },
   job?: Job,
   signal?: AbortSignal,
 ) {
+  const expected = profile.account
+  profile.account = undefined
   const { CopilotClient, RuntimeConnection } = await import('@microsoft/copilot-sdk')
   signal?.throwIfAborted()
   // Keep native CLI authentication. An explicit path selects spawned stdio,
@@ -35,13 +38,17 @@ export async function copilot(
     await client.start()
     const auth = await client.getAuthStatus()
     if (!auth.isAuthenticated) throw new Error('请先在官方 Copilot CLI 登录')
+    // Inspection and delivery start different CLI processes. Compare their
+    // reported identity in memory before opening any conversation.
+    const account = auth.login && [auth.host, auth.login].join('/')
     if (!job) {
-      const identity = auth.login
-        ? ' · 账号 ' +
-          createHash('sha256').update([auth.host, auth.login].join('/')).digest('hex').slice(0, 16)
+      profile.account = account
+      const identity = account
+        ? ' · 账号 ' + createHash('sha256').update(account).digest('hex').slice(0, 16)
         : ''
       return 'Copilot SDK · 已连接且已登录，未发起推理' + identity
     }
+    if (expected && expected !== account) throw new Error('Copilot 账号已变化，本轮尚未发送')
     signal?.throwIfAborted()
     const chat = job.kind === 'chat'
     const actions = chat && job.coordination ? leadActions(job.coordination) : []

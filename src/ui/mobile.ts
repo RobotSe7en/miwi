@@ -1,4 +1,5 @@
 import type { RoomAPI, RoomUpdate, LiveEvent } from '../app/public'
+import { mobileDispatch } from './mobile-dispatch'
 import './pair.css'
 
 const status = document.querySelector('#status')!
@@ -42,12 +43,12 @@ const desktopOnly = async (): Promise<never> => {
   throw Error('请在电脑端操作')
 }
 
-function end() {
+function end(message = '连接已结束。请在电脑上重新开启共享。') {
   events?.close()
   document.body.replaceChildren()
   const box = document.createElement('div')
   box.id = 'pair'
-  box.textContent = '连接已结束。请在电脑上重新开启共享。'
+  box.textContent = message
   document.body.append(box)
 }
 
@@ -55,20 +56,23 @@ const bridge: RoomAPI = {
   mobile: true,
   async load() {
     events?.close()
-    events = new EventSource('/api/events')
-    events.addEventListener('room', (e) => listeners.forEach((f) => f(JSON.parse(e.data))))
-    events.addEventListener('live', (e) => streams.forEach((f) => f(JSON.parse(e.data))))
-    events.addEventListener('closed', end)
-    events.onopen = () => online.forEach((f) => f(true))
-    events.onerror = () => online.forEach((f) => f(false))
+    const source = new EventSource('/api/events')
+    events = source
+    source.addEventListener('room', (e) => listeners.forEach((f) => f(JSON.parse(e.data))))
+    source.addEventListener('live', (e) => streams.forEach((f) => f(JSON.parse(e.data))))
+    source.addEventListener('closed', () => end())
+    source.addEventListener('replaced', () => end('此项目已在另一个窗口打开。'))
+    source.onopen = () => online.forEach((f) => f(true))
+    source.onerror = () => {
+      if (events !== source) return
+      if (source.readyState === EventSource.CLOSED) end()
+      else online.forEach((f) => f(false))
+    }
   },
   subscribe: (cb) => listen(listeners, cb),
   subscribeLive: (cb) => listen(streams, cb),
   onConnection: (cb) => listen(online, cb),
-  async dispatch(command, requestId = crypto.randomUUID()) {
-    await api('dispatch', { command, requestId })
-    return requestId
-  },
+  dispatch: mobileDispatch((request) => api('dispatch', request)),
   async answer(entryId, allow, requestId) {
     await api('answer', { entryId, allow, requestId })
   },

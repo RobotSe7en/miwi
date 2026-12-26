@@ -1,39 +1,13 @@
-// Each command reuses the original MCP line. An atomic rename publishes it to
-// the host, even when several CLI subprocesses use the same lead turn.
-import { existsSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from 'node:fs'
+// Relay MCP lines as bytes. No message files, directory watchers or polling.
+import { readFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
-import { randomUUID } from 'node:crypto'
 
-const dir = process.argv[2]!
-async function main() {
-  let reply = '',
-    ready: () => void = () => {}
-  const changes = watch(dir, (_, name) => {
-    if (!existsSync(dir)) process.exit()
-    if (name === reply || (!name && existsSync(join(dir, reply)))) ready()
-  })
-  try {
-    for await (const line of createInterface({ input: process.stdin })) {
-      const id = randomUUID()
-      const path = join(dir, id)
-      reply = id + '.reply'
-      const pending = new Promise<void>((resolve) => {
-        ready = resolve
-      })
-      writeFileSync(path, line)
-      renameSync(path, path + '.request')
-      const timeout = setTimeout(() => process.exit(1), 15000)
-      await pending
-      clearTimeout(timeout)
-      const response = readFileSync(path + '.reply', 'utf8')
-      unlinkSync(path + '.reply')
-      if (response) process.stdout.write(response + '\n')
-    }
-  } finally {
-    changes.close()
-  }
-}
-void main().catch(() => {
+const [port, key] = readFileSync(join(process.argv[2]!, 'endpoint'), 'utf8').split('\n')
+const host = createConnection(Number(port), '127.0.0.1')
+host.once('error', () => {
   process.exitCode = 1
 })
+host.once('close', () => process.stdin.destroy())
+host.write(key + '\n')
+process.stdin.pipe(host).pipe(process.stdout)

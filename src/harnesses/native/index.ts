@@ -11,8 +11,8 @@ export class NativeHarness implements Harness {
   constructor(member: Member) {
     this.member = member
   }
-  probe(stamp?: string) {
-    return this.start(undefined, undefined, stamp)
+  probe(signal?: AbortSignal, stamp?: string) {
+    return this.start(undefined, signal, stamp)
   }
   async run(job: Job, signal: AbortSignal) {
     if (!job.cwd) throw new Error('缺少独立工作目录')

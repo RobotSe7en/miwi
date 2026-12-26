@@ -4,13 +4,17 @@ import { join } from 'node:path'
 import { PhoneServer } from './phone.ts'
 import { pickContext } from './files.ts'
 import { openEntry } from './open.ts'
-import { requestSchema, type HostAction, type OpenTarget, type PhoneAction } from '../app/public.ts'
+import { requestSchema } from '../app/requests.ts'
+import type { HostAction, OpenTarget, PhoneAction } from '../app/public.ts'
 
 let window: BrowserWindow | null = null
 let host: Electron.UtilityProcess | undefined
 let seq = 0
 let closing = false
-const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>()
+const pending = new Map<
+  number,
+  { resolve: (value: unknown) => void; reject: (err: Error) => void }
+>()
 
 const phone = new PhoneServer(join(__dirname, '../ui'), post, (state) =>
   window?.webContents.send('phone:state', state),
@@ -127,11 +131,15 @@ if (!isolated && !app.requestSingleInstanceLock()) {
       const result = await dialog.showOpenDialog({ properties: [kind] })
       return result.filePaths[0]
     })
-    ipcMain.handle('room:inspect', (event, path: string) => invoke(event, { type: 'inspect', path }))
+    ipcMain.handle('room:inspect', (event, path: string) =>
+      invoke(event, { type: 'inspect', path }),
+    )
     ipcMain.handle('room:capabilities', (event, memberId: string) =>
       invoke(event, { type: 'capabilities', memberId }),
     )
-    ipcMain.handle('room:probe', (event, memberId: string) => invoke(event, { type: 'probe', memberId }))
+    ipcMain.handle('room:probe', (event, memberId: string) =>
+      invoke(event, { type: 'probe', memberId }),
+    )
     ipcMain.handle('room:answer', (event, entryId: string, allow: boolean, requestId: string) =>
       invoke(event, { type: 'answer', entryId, allow: allow === true, requestId }),
     )

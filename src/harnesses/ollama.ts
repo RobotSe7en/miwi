@@ -43,7 +43,7 @@ async function stream(response: Response, onText?: Job['onText']) {
         content += text
       }
       if (event.message?.tool_calls) calls.push(...event.message.tool_calls)
-      if (event.done) return { content, calls }
+      if (event.done) return { content, calls, truncated: event.done_reason === 'length' }
     }
     if (done) throw new Error('Ollama 连接中断')
   }
@@ -51,8 +51,10 @@ async function stream(response: Response, onText?: Job['onText']) {
 
 // Loopback only. Do not pull models or use cloud-backed entries.
 export class OllamaHarness implements Harness {
+  // Runtime owns one instance per dispatch. Consume the probe once even on cancellation.
+  private checked?: { name: string; tools: boolean }
   constructor(private model: string) {}
-  private async installed(signal?: AbortSignal) {
+  private async installed(signal: AbortSignal) {
     const response = await local('tags', { signal })
     const { models } = (await response.json()) as {
       models: { name: string; remote_host?: string; remote_model?: string; digest?: string }[]
@@ -60,35 +62,33 @@ export class OllamaHarness implements Harness {
     const match = models.find((m) => m.name === this.model || m.name === this.model + ':latest')
     if (!match || match.remote_host || match.remote_model || /cloud/i.test(match.name))
       throw new Error('请使用本机已安装的离线模型')
-    return match
+    // A local alias can refer to a remote model. Inspect it before disclosing
+    // any user text, including ordinary chats and tasks without tools.
+    const info = await (await post('show', { model: match.name }, signal)).json()
+    if (info.remote_host || info.remote_model) throw new Error('请使用本机已安装的离线模型')
+    const tools = Array.isArray(info.capabilities) && info.capabilities.includes('tools')
+    return { ...match, tools }
   }
-  private async supportsTools(model: string, signal: AbortSignal) {
-    const info = await post('show', { model }, signal)
-      .then((response) => response.json())
-      .catch(() => {
-        signal.throwIfAborted()
-        return undefined
-      })
-    if (info?.remote_host || info?.remote_model) throw new Error('请使用本机已安装的离线模型')
-    return Array.isArray(info?.capabilities) && info.capabilities.includes('tools')
-  }
-  async probe() {
-    const signal = AbortSignal.timeout(5000)
-    const item = await this.installed(signal)
-    const tools = await this.supportsTools(item.name, signal)
+  async probe(signal?: AbortSignal) {
+    this.checked = undefined
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(5000)
+    const item = await this.installed(signal ? AbortSignal.any([signal, timeout]) : timeout)
+    this.checked = item
     return (
       'Ollama · 本机已安装 ' +
       item.name +
       (item.digest ? ' · ' + item.digest.slice(0, 12) : '') +
-      (tools ? ' · 支持工具' : '')
+      (item.tools ? ' · 支持工具' : '')
     )
   }
   async run(job: Job, signal: AbortSignal) {
-    const { name: model } = await this.installed(signal)
+    const checked = this.checked
+    this.checked = undefined
+    signal.throwIfAborted()
+    const { name: model, tools: supportsTools } = checked ?? (await this.installed(signal))
     const actions =
-      job.kind === 'chat' && job.coordination && (await this.supportsTools(model, signal))
-        ? leadActions(job.coordination)
-        : []
+      job.kind === 'chat' && job.coordination && supportsTools ? leadActions(job.coordination) : []
     const tools = actions.length
       ? actions.map(({ name, description, input }) => ({
           type: 'function',
@@ -101,7 +101,11 @@ export class OllamaHarness implements Harness {
       result = ''
     while (true) {
       const response = await post('chat', { model, stream: true, messages, tools }, signal)
-      const { content, calls } = await stream(response, job.onText)
+      const { content, calls, truncated } = await stream(response, job.onText)
+      if (truncated) {
+        job.onNative?.({ state: 'failed' })
+        throw new Error('Ollama 回复达到长度上限，请缩小任务或调高模型输出上限')
+      }
       result += content
       if (!tools || !calls.length) {
         job.onNative?.({ state: 'completed' })

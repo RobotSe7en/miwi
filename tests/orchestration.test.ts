@@ -6,7 +6,7 @@ import { lane, queueReport } from '../src/app/coordination.ts'
 import { nextReady } from '../src/core/scheduling.ts'
 import { SQLiteStore } from '../src/storage/sqlite.ts'
 import { RoomEngine } from '../src/app/engine.ts'
-import { requestSchema } from '../src/app/public.ts'
+import { requestSchema } from '../src/app/requests.ts'
 
 const base = initialSnapshot()
 const discussion = apply(
@@ -119,7 +119,13 @@ test('请求 ID 不允许改动接收人或正文后重用', () => {
   expect(() =>
     engine.dispatch({
       ...request,
-      command: { ...request.command, type: 'draft', roomId: 'demo', memberId: 'forge', text: '另一份' },
+      command: {
+        ...request.command,
+        type: 'draft',
+        roomId: 'demo',
+        memberId: 'forge',
+        text: '另一份',
+      },
     }),
   ).toThrow()
   expect(engine.dispatch(request).entries).toHaveLength(1)
@@ -194,7 +200,33 @@ test('同一程序的不同账号配置先后运行，独立程序成员仍能�
   ]
   const queued = { ...parent, id: 'queued', status: 'queued' as const, memberId: 'second' }
   expect(nextReady([parent, queued], members)).toBeUndefined()
-  expect(nextReady([parent, queued], [members[0]!, { ...members[1]!, executable: '/tmp/other' }])).toBe(
-    queued,
-  )
+  expect(
+    nextReady([parent, queued], [members[0]!, { ...members[1]!, executable: '/tmp/other' }]),
+  ).toBe(queued)
+})
+
+test('接入真实的主控后，不把实施任务自动路由给内置模拟成员', async () => {
+  const state = {
+    ...demo,
+    members: demo.members.map((m) =>
+      m.id === 'sage' ? { ...m, driver: 'local' as const, model: 'test' } : m,
+    ),
+  }
+  const save = vi.fn()
+  const tools = leadTools(parent, () => state, save)
+  await expect(tools.propose({ text: '修改导出逻辑' })).rejects.toThrow(/执行/)
+  expect(save).not.toHaveBeenCalled()
+})
+
+test('重发私聊与复核时只续接原收件通道，重试不会改变会话用途', () => {
+  for (const originId of [undefined, 'assignment']) {
+    const original = { ...parent, direct: true, originId, status: 'failed' as const }
+    const retry = apply(
+      { ...demo, entries: [original] },
+      { type: 'retry', ...ref(original.id) },
+      'retry',
+      5,
+    )
+    expect(lane(retry.entries.at(-1)!)).toBe(lane(original))
+  }
 })

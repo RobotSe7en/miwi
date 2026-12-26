@@ -262,3 +262,40 @@ test.each(['claude', 'copilot'] as const)('%s 以原生会话与终态作为任�
   expect(onNative).toHaveBeenCalledWith({ sessionId: 'current', state: 'inProgress' })
   expect(onNative).toHaveBeenLastCalledWith({ state: 'completed' })
 })
+
+test('取消探测时不启动 Copilot SDK', async () => {
+  await expect(harness('copilot').probe(AbortSignal.abort())).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+  expect(stub.client).not.toHaveBeenCalled()
+})
+
+test('Claude 即使标记成功也不能把超出长度的补丁交付实施', async () => {
+  const onNative = vi.fn()
+  stub.query.mockImplementation(() => ({
+    close: stub.close,
+    async *[Symbol.asyncIterator]() {
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        stop_reason: 'max_tokens',
+        result: 'partial',
+      }
+    },
+  }))
+  await expect(
+    harness('claude').run({ ...job, kind: 'task', onNative }, new AbortController().signal),
+  ).rejects.toThrow()
+  expect(onNative).toHaveBeenLastCalledWith({ state: 'failed' })
+})
+
+test('Copilot 从检测到实际发信期间切换账号时不续接、不投递', async () => {
+  const driver = harness('copilot')
+  stub.auth.mockResolvedValueOnce({ isAuthenticated: true, login: 'expected', host: 'example.test' })
+  await driver.probe()
+  stub.auth.mockResolvedValueOnce({ isAuthenticated: true, login: 'other', host: 'example.test' })
+  await expect(driver.run(job, new AbortController().signal)).rejects.toThrow(/账号/)
+  expect(stub.resume).not.toHaveBeenCalled()
+  expect(stub.send).not.toHaveBeenCalled()
+})

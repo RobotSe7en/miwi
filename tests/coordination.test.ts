@@ -40,3 +40,28 @@ test('主控忙时只汇合已授权的状态，不转发正文或差异', () =>
   expect(b.entries[1]?.text).not.toContain('sensitive')
   expect(b.entries[1]?.text.match(/等待验收/g)).toHaveLength(2)
 })
+
+test('项目只读设计、复核和讨论重发不依赖 Git 工作目录仍然在线', async () => {
+  const { ProjectActions } = await import('../src/app/project.ts')
+  const { GitWorkspaces } = await import('../src/git/workspaces.ts')
+  const project = { root: '/offline', head: 'abc', branch: 'main', dirty: false }
+  const actions = new ProjectActions(new GitWorkspaces('/offline'))
+  const state = apply(
+    initialSnapshot(),
+    { type: 'createRoom', name: '背景资料' },
+    'docs',
+    1,
+    project,
+  )
+  const request = {
+    requestId: 'discussion',
+    command: { type: 'draft', role: 'design', roomId: 'docs', memberId: 'sage', text: '讨论方案' },
+  } as const
+  await expect(actions.prepare(request, state)).resolves.toBe(request)
+  const sent = apply(state, { ...request.command, type: 'chat' }, 'original', 2)
+  const retry = {
+    requestId: 'new',
+    command: { type: 'retry', roomId: 'docs', entryId: 'original', version: 1 },
+  } as const
+  await expect(actions.prepare(retry, sent)).resolves.toBe(retry)
+})

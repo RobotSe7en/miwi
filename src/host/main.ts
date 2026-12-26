@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { currentEntry } from '../app/commands.ts'
 import { handoff, rollbackHandoff } from '../app/external.ts'
 import { verifyNode, evidence, checkFiles } from './evidence.ts'
-import { ProjectActions } from '../app/project.ts'
+import { ProjectActions, refreshProject } from '../app/project.ts'
 import type { Harness } from '../app/ports.ts'
 import type { HostAction, Snapshot, Request } from '../app/public.ts'
 import { DemoHarness } from '../harnesses/demo.ts'
@@ -57,21 +57,12 @@ function publish(next: Snapshot) {
   previous = next
 }
 
-const busy = new Set<string>()
 async function dispatch(request: Request, mobile = false) {
   const { command: c, requestId } = request
   if (database.received(requestId, c)) return
-  const entry = 'entryId' in c ? currentEntry(previous, c) : undefined
-  if (mobile && entry?.inPlace && ['edit', 'approve'].includes(c.type))
-    throw Error('直接写入需要在电脑端确认')
-  if (entry && busy.has(entry.id)) throw Error('正在核对或更新此任务，请稍候')
-  const lock =
-    entry && ['verify', 'apply', 'cleanup', 'returnExternal', 'reconcile'].includes(c.type)
-      ? entry.id
-      : undefined
-  if (lock) busy.add(lock)
-  try {
-    const prepared = await actions.prepare(request, previous)
+  return actions.run(request, previous, async (prepared, entry) => {
+    if (mobile && entry?.inPlace && ['edit', 'approve', 'resolve'].includes(c.type))
+      throw Error('直接写入需要在电脑端确认')
     if (c.type === 'draft' || c.type === 'edit' || (c.type === 'retry' && entry?.kind === 'task')) {
       const profile = await runtime.inspect(c.type === 'retry' ? entry!.memberId : c.memberId, true)
       prepared.facts = { capability: profile.summary }
@@ -98,9 +89,7 @@ async function dispatch(request: Request, mobile = false) {
       }
     }
     publish(engine.dispatch(prepared))
-  } finally {
-    if (lock) busy.delete(lock)
-  }
+  })
 }
 
 // Reconnect to known attempts only for a status check. Never resend a prompt.
@@ -111,7 +100,12 @@ async function recover() {
     try {
       await dispatch({
         requestId: randomUUID(),
-        command: { type: 'reconcile', entryId: entry.id, version: entry.version, roomId: entry.roomId },
+        command: {
+          type: 'reconcile',
+          entryId: entry.id,
+          version: entry.version,
+          roomId: entry.roomId,
+        },
       })
     } catch {
       /* Unconfirmed attempts remain reserved and can be rechecked manually. */
@@ -155,9 +149,24 @@ async function handle(action: HostAction) {
       const current = previous.entries.find((e) => e.id === action.entryId)
       if (!current) throw new Error('该记录不存在')
       if (action.target === 'folder') return current.worktree
-      if (action.target !== 'official' || busy.has(action.entryId)) throw Error('此任务正在更新')
-      engine.record((state) => handoff(state, action.entryId))
-      return current.worktree ?? previous.rooms.find((r) => r.id === current.roomId)?.project?.root
+      if (action.target !== 'official') throw Error('未知的打开方式')
+      const project =
+        current.project ?? previous.rooms.find((r) => r.id === current.roomId)?.project
+      if (!project) throw Error('请先关联 Git 项目')
+      const baseline =
+        current.worktree || (current.kind === 'task' && current.project)
+          ? project
+          : await refreshProject(git, project)
+      actions.assertFree(current, baseline.root)
+      engine.record((state) => {
+        currentEntry(state, {
+          entryId: current.id,
+          roomId: current.roomId,
+          version: current.version,
+        })
+        return handoff(state, action.entryId, baseline)
+      })
+      return current.worktree ?? baseline.root
     }
   }
 }

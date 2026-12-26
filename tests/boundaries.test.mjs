@@ -46,7 +46,9 @@ test('拒绝跨层类型导入、内部路径、互调、系统库和循环依�
     'app/public.ts': 'import type { State } from "@/core/routing/state"',
     'app/a.ts': 'export * from "./b"',
     'app/b.ts': 'type Unwanted = import("./a").T',
-    'ui/view.tsx': 'import("@/storage/db")',
+    'app/requests.ts': 'import "zod"',
+    'desktop/main.ts': 'import "@/app/requests"',
+    'ui/view.tsx': 'import("@/storage/db"); import "@/app/requests"',
     'storage/db.ts': 'export {}',
     'harnesses/acp/worker.ts': 'import "../another/session"',
     'harnesses/another/session.ts': 'export {}',
@@ -57,6 +59,7 @@ test('拒绝跨层类型导入、内部路径、互调、系统库和循环依�
     'react',
     'core/routing/state.ts',
     'storage/db.ts',
+    'ui/view.tsx:1 → app/requests.ts',
     'harnesses/another/session.ts',
     '循环依赖 app/a.ts → app/b.ts → app/a.ts',
   ]) {

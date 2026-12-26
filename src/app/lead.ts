@@ -2,6 +2,7 @@ import type { Entry, Snapshot } from './public.ts'
 import type { LeadTools, Proposal } from './ports.ts'
 import { apply } from './commands.ts'
 import { report } from './coordination.ts'
+import { participants } from '../core/routing.ts'
 
 type Save = (change: (state: Snapshot) => Snapshot, assignment?: Proposal) => Promise<void>
 
@@ -26,7 +27,7 @@ export function leadTools(parent: Entry, load: () => Snapshot, save: Save): Lead
   function resolve(state: Snapshot, p: Proposal) {
     const room = scope(state)
     const role = p.role ?? 'execute'
-    const members = state.members.filter((m) => !m.archived)
+    const members = participants(state.members, room)
     if (p.memberId) {
       const exact =
         members.find((m) => m.id === p.memberId) ?? members.find((m) => m.name === p.memberId)
@@ -46,8 +47,7 @@ export function leadTools(parent: Entry, load: () => Snapshot, save: Save): Lead
     get roster() {
       const state = load(),
         r = scope(state)
-      return state.members
-        .filter((m) => !m.archived)
+      return participants(state.members, r)
         .map((m) => {
           const roles = [
             r.leadId === m.id && 'lead',
@@ -140,7 +140,8 @@ export function leadTools(parent: Entry, load: () => Snapshot, save: Save): Lead
           e.roomId === roomId &&
           e.kind === 'task' &&
           (!taskId || e.id === taskId) &&
-          ((e.reportTo === memberId && e.status !== 'draft') || (e.originId && own.has(e.originId))),
+          ((e.reportTo === memberId && e.status !== 'draft') ||
+            (e.originId && own.has(e.originId))),
       )
       return (
         visible

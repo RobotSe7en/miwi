@@ -65,3 +65,7 @@ it('ACP 注入本轮主控工具，拒绝未获授权的写入', async () => {
 it('Pi 的 handled 没有启动运行，不能无限等待 settled', async () => {
   await expect(run(harness('pi', 'handled'))).rejects.toThrow()
 })
+
+it('探测已取消时不启动外部 CLI', async () => {
+  await expect(harness('acp').probe(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+})

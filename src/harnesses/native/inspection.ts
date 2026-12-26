@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Member } from '../../app/public.ts'
-import { exchange, type Frame, type Protocol } from './stdio.ts'
+import { exchange, requests, type Frame, type Protocol } from './stdio.ts'
 
 // An account response can contain email and workspace names. Only an opaque,
 // non-credential comparison hint is retained. Never open an auth file.
@@ -16,6 +16,18 @@ export function codexArgs(member: Member) {
   const args = [...(member.args ?? [])]
   if (!args.includes('app-server')) args.push('app-server')
   return [...args, '-c', 'analytics.enabled=false']
+}
+
+export const approvals = { approvalPolicy: 'on-request', approvalsReviewer: 'user' }
+export function confirmedPolicy(result: Frame, write: boolean) {
+  // Older App Servers do not report the reviewer. An explicit override must
+  // never route approvals to a different reviewer than the one we requested.
+  return (
+    result.sandbox?.type === (write ? 'workspaceWrite' : 'readOnly') &&
+    result.sandbox.networkAccess !== true &&
+    (!result.approvalsReviewer || result.approvalsReviewer === approvals.approvalsReviewer) &&
+    (!result.approvalPolicy || result.approvalPolicy === approvals.approvalPolicy)
+  )
 }
 
 function toolHint(data: Frame[] = []) {
@@ -52,10 +64,14 @@ export function sameCodexModel(member: Member, model?: string) {
 
 // A short-lived, empty thread checks the negotiated policy without starting a
 // model turn. Repeat only when installation, account, model or policy changes.
-export async function codexProfile(member: Member, stamp: string): Promise<Capability> {
+export async function codexProfile(
+  member: Member,
+  stamp: string,
+  signal?: AbortSignal,
+): Promise<Capability> {
   let profile: Capability
   const check: Protocol = (wire) => {
-    const request = (id: number, method: string, params: object) => wire.send({ id, method, params })
+    const { request, received } = requests(wire.send)
     request(1, 'initialize', { clientInfo: { name: 'miwi', version: '0.3.0' } })
     let version = '',
       key = '',
@@ -70,7 +86,7 @@ export async function codexProfile(member: Member, stamp: string): Promise<Capab
     return {
       cancel() {},
       receive({ id, error, result: r, method }) {
-        if (method) return
+        if (method || !received(id)) return
         if (id === 1) {
           if (error) return wire.fail('Codex App Server 握手失败')
           version = r.userAgent?.split(' ')[0].split('/').pop() || '未知版本'
@@ -105,18 +121,13 @@ export async function codexProfile(member: Member, stamp: string): Promise<Capab
             cwd: wire.cwd,
             sandbox: member.canWrite ? 'workspace-write' : 'read-only',
             model: member.model || undefined,
-            approvalPolicy: 'on-request',
+            ...approvals,
             config: { mcp_servers: {}, web_search: 'disabled' },
           })
         }
         if (id === 3) {
-          const policy = r?.sandbox
-          if (
-            error ||
-            policy?.type !== (member.canWrite ? 'workspaceWrite' : 'readOnly') ||
-            policy.networkAccess === true
-          ) {
-            profile.detail = 'Codex 没有确认所需沙箱，请检查 CLI 版本与系统权限。'
+          if (error || !confirmedPolicy(r, member.canWrite)) {
+            profile.detail = 'Codex 没有确认所需沙箱或审批策略，请检查 CLI 版本与系统权限。'
             return wire.finish(profile.summary)
           }
           profile.available = true
@@ -137,7 +148,7 @@ export async function codexProfile(member: Member, stamp: string): Promise<Capab
       },
     }
   }
-  await exchange(member.executable!, codexArgs(member), check, member)
+  await exchange(member.executable!, codexArgs(member), check, member, undefined, signal)
   return profile!
 }
 

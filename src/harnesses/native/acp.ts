@@ -1,9 +1,9 @@
-import type { Protocol, Frame } from './stdio.ts'
+import { requests, type Protocol, type Frame } from './stdio.ts'
 
 const checked = new Map<string, string>()
 export const acp: Protocol = (wire, member, job) => {
   const rpc = (frame: Frame) => wire.send({ jsonrpc: '2.0', ...frame })
-  const request = (id: number, method: string, params: object) => rpc({ id, method, params })
+  const { request, received } = requests(rpc)
   const resume = job?.kind === 'chat' && job.sessionId
   let sessionId: string | undefined
   let canLoad = false
@@ -61,6 +61,7 @@ export const acp: Protocol = (wire, member, job) => {
         }
         return
       }
+      if (!received(id)) return
       if (error?.code === -32000) checked.delete(member.id)
       if (error)
         return wire.fail(

@@ -1,12 +1,17 @@
 import type { RoomUpdate, Snapshot } from './public.ts'
+import { modified } from './ports.ts'
 
-// The store preserves object identity for untouched rows. Only the first load
-// needs a complete history. An update carries just the affected rows.
 export function changes(previous: Snapshot, next: Snapshot): RoomUpdate {
-  if (previous.members !== next.members || next.rooms.length < previous.rooms.length) return next
+  const removed =
+    next.rooms.length < previous.rooms.length
+      ? previous.rooms.filter((r) => !next.rooms.some((room) => room.id === r.id)).map((r) => r.id)
+      : undefined
   return {
+    delta: true,
     revision: next.revision,
-    rooms: next.rooms.filter((room, i) => room !== previous.rooms[i]),
-    entries: next.entries.filter((entry, i) => entry !== previous.entries[i]),
+    ...(previous.members === next.members ? {} : { members: next.members }),
+    ...(removed ? { removedRooms: removed } : {}),
+    rooms: modified(previous.rooms, next.rooms),
+    entries: modified(previous.entries, next.entries),
   }
 }

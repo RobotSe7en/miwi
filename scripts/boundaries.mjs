@@ -48,6 +48,7 @@ function allowsSource(from, to) {
   }
   if (layer === target) return true
   if (adapters.includes(layer)) return to === 'app/public.ts' || to === 'app/ports.ts'
+  if (layer === 'desktop' && to === 'app/requests.ts') return true
   return ['ui', 'desktop'].includes(layer) && to === 'app/public.ts'
 }
 
