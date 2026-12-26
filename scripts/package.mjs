@@ -72,7 +72,7 @@ try {
     appVersion: version,
     appBundleId: 'app.miwi.desktop',
     // Linux uses BrowserWindow for its dock icon. Also expose the PNG to launchers.
-    icon: platform === 'darwin' ? join(root, 'build', 'Miwi.icns') : undefined,
+    icon: platform === 'darwin' ? join(root, 'resources', 'Miwi.icns') : undefined,
     extraResource: platform === 'linux' ? join(root, 'public', 'icon-512.png') : undefined,
     electronVersion: devDependencies.electron,
     overwrite: true,

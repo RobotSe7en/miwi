@@ -1,10 +1,14 @@
-# Miwi 0.3.0
+# Miwi
 
-在自己的电脑上协调多个编程 Agent。你可以和主 Agent 讨论，直接点名另一位成员，或者把方案转成一张需要批准的任务卡。电脑运行模型工具、维护 Git 工作区并保存历史。手机可以通过公网 IP 直接连接这个项目。
+在同一个窗口里讨论方案、分派任务、查看改动。你可以让主 Agent 协调多个编程工具，也可以直接 `@` 某个成员。电脑保存项目和历史，手机通过 HTTPS 直连电脑。
+
+![主 Agent 将设计和复核拆成两张独立的待批准任务卡](docs/images/orchestration.png)
+
+这组截图来自运行中的 Miwi，使用演示成员和临时 Git 项目。上图中，主控把 CSV 筛选需求拆成设计与复核两张草稿。每张都能单独修改、批准或放弃。
 
 ## 开始使用
 
-桌面开发包提供 macOS Apple Silicon、macOS Intel 和 Linux x64 三种架构。Mac 版从 Linux 交叉打包，尚未使用开发者身份签名或公证，系统可能阻止启动。也可以用源码在本机运行。开发环境使用 Node.js 24.15 及以上的 24.x、pnpm 11.25 和 Git。首次安装需要下载依赖与 Electron。
+仓库只提供源码。运行需要 Node.js 24.15 及以上的 24.x、pnpm 11.25 和 Git。首次安装需要下载依赖与 Electron。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,6 +16,8 @@ pnpm start
 ```
 
 打开“示例项目”，点击“CSV 导出示例”并发送。将 Sage 的回复转为任务，编辑后批准给 Forge。两者是内置模拟成员，方便在无需账号的情况下体验队列、停止和验收。要实际改代码，请通过“新建项目 → 选择目录”选一个已至少提交过一次的本地 Git 仓库。
+
+![Miwi 工作区，左侧是项目和成员，中间是当前收件人与输入区](docs/images/workspace.png)
 
 ## 让主 Agent 协调
 
@@ -22,6 +28,12 @@ pnpm start
 默认结果只留在卡片。可在批准前开启自动汇报，把状态、变更文件数与可用的测试统计送回指定主会话。结果正文需要额外勾选。执行日志和补丁不随统计自动发送。主控忙时合并等待中的汇报，不轮询模型。回传回合不开放派单工具。换主控时可以只换人，也可以先编辑交接摘要。原任务的接收人和已授予的回传对象保持不变，旧草稿涉及的授权要重新确认。
 
 ## 手机直连电脑
+
+<p align="center">
+  <img src="docs/images/mobile.png" width="324" alt="手机直连后向 Forge 发送问题并查看已验收任务" />
+</p>
+
+手机端与电脑共享同一项目。图为 WebKit 的 iPhone 尺寸测试画面。iPhone 和 Android 都通过浏览器打开。
 
 在要共享的项目点击“连接手机”。公网 IPv4 的格式如 `https://203.0.113.8:41782`，IPv6 如 `https://[2001:db8::8]:41782`。请把示例地址换成自己的公网 IP。省略端口时使用 41782，也可指定 1024 至 65535 的端口。电脑要能收到这个端口的入站 TCP 连接。若公网 IP 位于路由器，需由路由器把对应端口送到这台电脑。客户端不修改路由或防火墙，无穿透、无中继服务。运营商共享地址且没有可入站的公网 IPv6 时，当前方式无法从外网访问。
 
@@ -45,6 +57,8 @@ pnpm start
 
 若需处理未提交内容，桌面端可在建卡时明确选择 Codex 直接修改当前目录。此模式立刻影响原文件，差异也会包含原来已有的暂存、未暂存和新增内容，不能据此判断每一行的作者。没有独立的应用步骤。
 
+![在验收前核对 CSV 筛选逻辑与新增的测试文件](docs/images/diff.png)
+
 任务完成后查看差异，可发给其他成员复核。独立工作区支持在桌面确认后执行 `node --test`，卡片保留退出码和统计。测试会执行仓库代码，请先看差异，仅运行可信项目。可以手动在工作区使用其他测试工具。“接受”记录验收决定，电脑上的“应用变更 → 确认应用”才会写入原目录。应用前要求仓库干净，分支、基线与已预览差异保持一致。不会自动提交或推送。二进制、链接、子模块及超过 512 KiB 的差异需到独立工作区核对。已应用的副本可手动清理。停止、失败或待核对的工作区会保留，以便检查。
 
 窗口重载时任务进程继续运行。宿主中断时尝试重新启动，核对已记录的进程、原生回合状态和 Git 差异。缺少终态证据的操作保留“待核对”，不会自动重发。先在外部程序确认停止，再释放工作区。重试实施任务会生成新草稿，需要重新批准。
@@ -65,6 +79,8 @@ Miwi 没有自建云端或内置分析服务。开启手机共享时，应用在
 
 ## 开发、验收与打包
 
+桌面与手机共用 React 界面和任务规则。Electron 主进程负责窗口和连接，独立任务进程负责调度、SQLite 持久化和 Git 工作区。不同编程工具通过适配器接入。新增标准 ACP 程序时只需配置成员，审批与回传规则由本机统一执行。
+
 ```sh
 pnpm check
 pnpm smoke
@@ -80,7 +96,7 @@ pnpm package
 
 `pnpm ollama 模型名` 会在临时仓库对本机模型执行真实补丁验收。`node scripts/local-lead.mjs 主控模型名 复核模型名` 在临时桌面配置中测试本机模型是否能真正提出复核任务。主控模型须支持原生工具调用。`node tests/native-local.ts /path/to/pi /path/to/opencode` 和 `node tests/claude-local.mjs /path/to/claude` 使用真实 CLI、临时配置和本地模拟推理端点。虚构数据和临时目录不应换成私人仓库或生产账号。
 
-`pnpm package` 默认构建当前平台的开发包，输出在 release。也可以运行 `node scripts/package.mjs darwin arm64` 或 `node scripts/package.mjs darwin x64`。Mac 正式签名需在 macOS 上配置开发者身份 `APPLE_SIGN_IDENTITY`。启用 `MIWI_NOTARIZE=1` 时还需提供 `APPLE_ID`、`APPLE_TEAM_ID` 与 `APPLE_APP_SPECIFIC_PASSWORD`，请通过本地环境或密钥管理工具注入。
+`pnpm package` 默认构建当前平台的开发包，输出在 release。也可以运行 `node scripts/package.mjs darwin arm64` 或 `node scripts/package.mjs darwin x64`。Mac 开发包默认未签名、未公证。正式签名需在 macOS 上配置开发者身份 `APPLE_SIGN_IDENTITY`。启用 `MIWI_NOTARIZE=1` 时还需提供 `APPLE_ID`、`APPLE_TEAM_ID` 与 `APPLE_APP_SPECIFIC_PASSWORD`，请通过本地环境或密钥管理工具注入。
 
 ## 0.3.0 验证范围
 
