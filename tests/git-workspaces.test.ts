@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -196,6 +204,23 @@ test('仅含未提交修改的子模块也需人工检查', async () => {
   expect(changes.files).toEqual(['nested'])
   expect(changes.blocked).toContain('子模块')
   expect(changes.diff).toBe('')
+})
+
+test('索引与文件同一时间戳时，临时索引仍能看见等长改写', async () => {
+  git(root, 'config', 'core.checkStat', 'minimal')
+  git(root, 'config', 'core.trustctime', 'false')
+  const file = join(root, 'rows.txt')
+  const second = Math.floor(Date.now() / 1000) - 30
+  utimesSync(file, second, second)
+  git(root, 'add', 'rows.txt')
+  const project = await workspace.inspect(root)
+  utimesSync(join(root, '.git/index'), second, second)
+  write(root, 'rows.txt', 'proposed\n')
+  utimesSync(file, second, second)
+  expect(git(root, 'diff', '--name-only', 'HEAD')).toBe('rows.txt')
+  const changes = await workspace.currentDiff(project)
+  expect(changes.files).toEqual(['rows.txt'])
+  expect(changes.diff).toContain('+proposed')
 })
 
 test('当前目录按确认时的提交对比，可查看外部提交，但不能再向变化的基线应用', async () => {

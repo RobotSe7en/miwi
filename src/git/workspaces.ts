@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { ChangeSet, ProjectInfo, Workspaces } from '../app/ports.ts'
@@ -151,7 +151,12 @@ export class GitWorkspaces implements Workspaces {
     const files: string[] = []
     try {
       const origin = (await git(work, ['rev-parse', '--git-path', 'index'])).trimEnd()
-      await copyFile(resolve(work, origin), index)
+      // Git rechecks same-size edits at the index timestamp ("racy Git").
+      // Giving the copy a later timestamp can make a real edit look clean.
+      const source = resolve(work, origin)
+      const mtime = Math.floor((await stat(source)).mtimeMs) / 1000
+      await copyFile(source, index)
+      await utimes(index, mtime, mtime)
       await git(work, ['add', '-N', '--all', '--', '.'], undefined, index)
       const flags = [
         'diff',
