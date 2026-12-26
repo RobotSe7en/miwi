@@ -273,7 +273,6 @@ try {
   assert.doesNotMatch(summary, /保留原文|复核完成|测试结果|export\.mjs/)
   await field('交接摘要').fill('已核对三项 CSV 要求。')
   await click('切换并发送')
-  await page.getByText('已核对三项 CSV 要求。', { exact: true }).waitFor()
   await page
     .locator('[data-kind="chat"][data-status="done"]')
     .filter({ hasText: '已核对三项 CSV 要求。' })
