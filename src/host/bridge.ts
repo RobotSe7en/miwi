@@ -5,7 +5,8 @@ import { createServer, type Socket } from 'node:net'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { join, delimiter } from 'node:path'
-import type { LeadTools } from '../app/ports.ts'
+import type { CollaborationTools, ProjectChats } from '../app/ports.ts'
+import { isChatRead } from '../app/public.ts'
 import { leadActions } from '../harnesses/shared/lead-tools.ts'
 
 async function nodePath() {
@@ -21,7 +22,7 @@ async function nodePath() {
   }
 }
 
-async function response(line: string, actions: ReturnType<typeof leadActions>) {
+async function response(line: string, actions?: ReturnType<typeof leadActions>) {
   let frame
   try {
     frame = JSON.parse(line)
@@ -41,49 +42,81 @@ async function response(line: string, actions: ReturnType<typeof leadActions>) {
     return result({
       protocolVersion: params?.protocolVersion,
       capabilities: { tools: {} },
-      serverInfo: { name: 'miwi', version: '0.3.0' },
+      serverInfo: { name: 'wim', version: '0.3.0' },
     })
   if (method === 'ping') return result({})
   if (method === 'tools/list')
     return result({
-      tools: actions.map(({ name, description, input }) => ({
+      tools: (actions ?? []).map(({ name, description, input }) => ({
         name,
         description,
         inputSchema: input.toJSONSchema(),
+        ...(isChatRead(name) && {
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
+        }),
       })),
     })
   if (method !== 'tools/call') return error(-32601, 'Method not found')
+  if (!actions) return result({ isError: true, content: [{ type: 'text', text: '本轮已结束' }] })
   const tool = actions.find((action) => action.name === params?.name)
   if (!tool) return error(-32602, 'Unknown tool')
   try {
     const text = await tool.run(params.arguments ?? {})
     return result({ content: [{ type: 'text', text }] })
-  } catch {
+  } catch (cause) {
     return result({
       isError: true,
       content: [
         {
           type: 'text',
-          text: '请求未完成，请检查输入、当前项目成员和授权范围，或请用户手动交接。',
+          text: tool.failure(cause),
         },
       ],
     })
   }
 }
 
-// Native MCP clients launch a separate stdio process. A turn owns a single
-// loopback listener. Only its private bootstrap file contains the connection key.
-export async function toolBridge(root: string, tools: LeadTools) {
+// Native clients can cache the list of tools including their input enums.
+// Keep only the definition and discard every handler while the client is idle.
+function definition(tools?: CollaborationTools) {
+  if (!tools) return { kind: 'none', roster: '', ids: [] }
+  if ('delegate' in tools)
+    return {
+      kind: tools.sendProject ? 'assistant' : 'lead',
+      roster: tools.roster,
+      ids: tools.projectIds ?? [],
+    }
+  if ('mention' in tools && !tools.followupFrom && !tools.explore)
+    return { kind: 'group', roster: tools.roster, ids: tools.memberIds }
+}
+
+// At the end of a turn seal the listener and remove the bootstrap file.
+// Only an already authenticated stdio client may survive to the next turn.
+export async function toolBridge(root: string, tools?: CollaborationTools, chats?: ProjectChats) {
   const command = await nodePath()
   if (!command) return
-  const actions = leadActions(tools)
+  let actions: ReturnType<typeof leadActions> | undefined = leadActions(tools, chats)
+  const stable = definition(tools)
+  const scope = chats?.scope
   const dir = await mkdtemp(join(root, 'tools-')).catch(() => undefined)
   if (!dir) return
   const key = randomUUID()
   const clients = new Set<Socket>()
+  let connected: Socket | undefined
+  let busy = 0
+  let sealed: Promise<void> | undefined
   const server = createServer({ allowHalfOpen: true }, (client) => {
+    if (sealed) return client.destroy()
     clients.add(client)
-    client.once('close', () => clients.delete(client))
+    client.once('close', () => {
+      clients.delete(client)
+      if (connected === client) connected = undefined
+    })
     void serve(client).catch(() => client.destroy())
   })
   async function serve(client: Socket) {
@@ -92,18 +125,56 @@ export async function toolBridge(root: string, tools: LeadTools) {
       if (!authorized) {
         if (line !== key) return client.destroy()
         authorized = true
+        connected = client
         continue
       }
       if (client.destroyed) return
-      const answer = await response(line, actions)
-      if (answer) client.write(answer + '\n')
+      busy++
+      try {
+        const answer = await response(line, actions)
+        if (answer) client.write(answer + '\n')
+      } finally {
+        busy--
+      }
     }
     client.end()
   }
-  const close = async () => {
+  function seal() {
+    if (sealed) return sealed
     server.close()
+    return (sealed = rm(dir!, { recursive: true, force: true }))
+  }
+  const ready = () => clients.size === 1 && !busy && !!connected?.readable && connected.writable
+  const suspend = () => {
+    if (!actions || !stable || !ready()) return false
+    actions = undefined
+    connected!.unref()
+    void seal().catch(() => connected?.destroy())
+    return true
+  }
+  const attach = (next?: CollaborationTools, history?: ProjectChats) => {
+    const fresh = definition(next)
+    if (
+      !sealed ||
+      actions ||
+      !ready() ||
+      !stable ||
+      !fresh ||
+      scope !== history?.scope ||
+      stable.kind !== fresh.kind ||
+      stable.roster !== fresh.roster ||
+      stable.ids.length !== fresh.ids.length ||
+      stable.ids.some((id, i) => id !== fresh.ids[i])
+    )
+      return false
+    actions = leadActions(next, history)
+    connected!.ref()
+    return true
+  }
+  const close = async () => {
+    actions = undefined
     for (const client of clients) client.destroy()
-    await rm(dir, { recursive: true, force: true })
+    await seal()
   }
   try {
     server.listen(0, '127.0.0.1')
@@ -111,9 +182,16 @@ export async function toolBridge(root: string, tools: LeadTools) {
     const address = server.address()
     if (!address || typeof address === 'string') throw Error('无法建立本机工具连接')
     await writeFile(join(dir, 'endpoint'), address.port + '\n' + key, { mode: 0o600 })
-    return { config: { command, args: [join(__dirname, 'tools.cjs'), dir] }, close }
+    return {
+      config: { command, args: [join(__dirname, 'tools.cjs'), dir] },
+      suspend,
+      attach,
+      close,
+    }
   } catch {
     await close()
     return
   }
 }
+
+export type ToolBridge = NonNullable<Awaited<ReturnType<typeof toolBridge>>>

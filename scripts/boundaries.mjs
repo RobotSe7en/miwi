@@ -20,7 +20,7 @@ const adapters = ['storage', 'harnesses', 'git']
 const packages = {
   core: [],
   app: ['zod'],
-  ui: ['react', 'react-dom', 'lucide-react'],
+  ui: ['react', 'react-dom'],
   desktop: ['electron', 'qrcode'],
   host: ['electron'],
   storage: [],

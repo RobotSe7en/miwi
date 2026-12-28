@@ -1,148 +1,194 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import type { Command, Entry } from '../src/app/public.ts'
-import type { Harness, Job } from '../src/app/ports.ts'
-import { changes } from '../src/app/updates.ts'
-import { receive } from '../src/ui/state.ts'
+import { afterEach, test, expect, vi } from 'vitest'
+import { testRoom } from '../fixtures/agents.ts'
 import { RoomEngine } from '../src/app/engine.ts'
+import type { Command, Entry } from '../src/app/public.ts'
+import type { RunReport } from '../src/app/ports.ts'
+import { apply } from '../src/app/commands.ts'
+import { changes } from '../src/app/updates.ts'
+import { nextReady } from '../src/core/scheduling.ts'
 import { SQLiteStore } from '../src/storage/sqlite.ts'
 
-class Controlled implements Harness {
-  deliveries: {
-    job: Job
-    signal: AbortSignal
-    done: (result: string) => void
-    fail: (e: Error) => void
-  }[] = []
-  run(job: Job, signal: AbortSignal) {
-    return new Promise<string>((done, fail) => this.deliveries.push({ job, signal, done, fail }))
-  }
-}
-const tick = () => new Promise((resolve) => setImmediate(resolve))
-const ref = (entry: Entry) => ({ roomId: entry.roomId, entryId: entry.id, version: entry.version })
-const draft = { type: 'draft', memberId: 'forge', roomId: 'demo', text: '保留中文表头' } as const
-const chat = { type: 'chat', memberId: 'sage', roomId: 'demo', text: '@Forge 只讨论' } as const
+const chat = {
+  type: 'chat',
+  memberId: 'planner',
+  roomId: 'home',
+  text: '请评估 @Codex 的建议',
+} as const
+const discussion = apply(testRoom(), chat, 'original', 1)
+const parent = { ...discussion.entries[0]!, status: 'running' as const }
+const ref = (e: Entry) => ({ roomId: e.roomId, entryId: e.id, version: e.version })
 const stores: SQLiteStore[] = []
-function setup() {
-  const harness = new Controlled()
-  const store = new SQLiteStore(':memory:')
-  stores.push(store)
-  const engine = new RoomEngine(
-    store,
-    () => harness,
-    () => {},
-  )
-  engine.start()
-  const send = (command: Command, requestId = crypto.randomUUID() as string) =>
-    engine.dispatch({ requestId, command })
-  const entries = () => store.load().entries
-  function approve() {
-    const entry = send(draft).entries.at(-1)!
-    send({ type: 'approve', ...ref(entry) })
-    return entries().at(-1)!
-  }
-  return { engine, store, harness, send, entries, approve }
-}
 afterEach(() => {
   for (const store of stores.splice(0)) store.close()
 })
 
-describe('从讨论到验收', () => {
-  it('在批准前可以修改，拒绝旧版本，双击和请求重放只派发一次', () => {
-    const { send, harness } = setup()
-    const old = send(draft).entries[0]!
-    const next = send({ type: 'edit', ...ref(old), memberId: 'forge', text: '空数据也保留表头' })
-      .entries[0]!
-    expect(harness.deliveries).toHaveLength(0)
-    expect(() => send({ type: 'approve', ...ref(old) })).toThrow()
-    const id = crypto.randomUUID()
-    const approve = { type: 'approve', ...ref(next) } as const
-    send(approve, id)
-    send(approve, id)
-    expect(() => send(approve)).toThrow()
-    expect(harness.deliveries.map((d) => d.job.text)).toEqual(['空数据也保留表头'])
+function setup(project = false) {
+  const db = new SQLiteStore(':memory:')
+  stores.push(db)
+  db.transact('init', () => {
+    const state = testRoom()
+    if (project)
+      state.rooms[0]!.project = { root: '/repo', branch: 'main', dirty: false, head: 'old' }
+    return { ...state, revision: 1 }
   })
-  it('忙时排队，其他成员继续讨论，正文中的 @ 没有派发权', async () => {
-    const { send, entries, harness, approve } = setup()
-    approve()
-    send({ ...chat, memberId: 'forge' })
-    send(chat)
-    expect(entries().map((e) => e.status)).toEqual(['running', 'queued', 'running'])
-    expect(harness.deliveries.map((d) => d.job.memberId)).toEqual(['forge', 'sage'])
-    harness.deliveries[0]!.done('检查完成')
-    await tick()
-    expect(entries().map((e) => e.status)).toEqual(['review', 'running', 'running'])
-    send({ type: 'accept', ...ref(entries()[0]!) })
-    expect(entries()[0]!.status).toBe('accepted')
+  const pending = new Map<string, (value: RunReport) => void>()
+  const run = vi.fn(
+    (entry: Entry, _signal: AbortSignal) =>
+      new Promise<RunReport>((resolve) => pending.set(entry.id, resolve)),
+  )
+  const engine = new RoomEngine(db, vi.fn(), { run })
+  const send = (id: string, command: Command = chat) => engine.dispatch({ requestId: id, command })
+  async function finish(id: string, result: RunReport = { result: 'OK' }) {
+    pending.get(id)!(result)
+    await Promise.resolve()
+    return db.load().entries.find((e) => e.id === id)!
+  }
+  const entries = () => db.load().entries
+  return { db, run, send, finish, entries }
+}
+
+test('同一请求重放不重复发信，也不能更改收件人或正文', async () => {
+  const { send, run, finish } = setup()
+  send('one')
+  send('one')
+  expect(() => send('one', { ...chat, text: '改变内容' })).toThrow(/编号/)
+  expect(() => send('one', { ...chat, memberId: 'coder' })).toThrow(/编号/)
+  expect(run).toHaveBeenCalledOnce()
+  await finish('one')
+  send('one')
+  expect(run).toHaveBeenCalledOnce()
+})
+
+test('忙时同一收件人顺序执行，独立成员并行，正文中的点名无派发权', async () => {
+  const { send, run, finish } = setup()
+  send('one')
+  send('two')
+  send('three', { ...chat, memberId: 'coder' })
+  expect(run.mock.calls.map(([entry]) => [entry.id, entry.memberId])).toEqual([
+    ['one', 'planner'],
+    ['three', 'coder'],
+  ])
+  await finish('one')
+  expect(run.mock.calls[2]![0].id).toBe('two')
+  await finish('two')
+  await finish('three')
+})
+
+test('排队时可撤回，停止后隔离迟到的结果，重新发送保留原目标与引用', async () => {
+  const { send, run, finish, entries } = setup()
+  send('source')
+  const source = await finish('source')
+  const first = send('one', {
+    ...chat,
+    direct: true,
+    quote: { entryId:source.id, version:source.version, part:'result', text:'OK' },
+  }).entries[1]!
+  const second = send('two').entries[2]!
+  send('undo', { type: 'stop', ...ref(second) })
+  send('cancel', { type: 'stop', ...ref(first) })
+  expect(run.mock.calls[1]![1].aborted).toBe(true)
+  expect(() => send('stale', { type: 'stop', ...ref(first) })).toThrow(/更新/)
+  expect(entries()[1]?.status).toBe('stopping')
+  expect(entries()[2]?.status).toBe('stopped')
+  expect(entries()[2]?.startedAt).toBeUndefined()
+  const stopped = await finish('one', { result: '迟到' })
+  expect(stopped).toMatchObject({ status: 'stopped', result: '' })
+  send('retry', { type: 'retry', ...ref(stopped) })
+  expect(run.mock.calls[2]![0]).toMatchObject({
+    id: 'retry',
+    memberId: 'planner',
+    direct: true,
+    originId: 'source',
   })
-  it('停止后隔离晚到结果，重试生成新草稿，队列中的消息可以撤回', async () => {
-    const { send, entries, harness, approve } = setup()
-    const task = approve()
-    send({ ...chat, memberId: 'forge' })
-    send({ type: 'stop', ...ref(entries()[1]!) })
-    send({ type: 'stop', ...ref(task) })
-    expect(harness.deliveries[0]!.signal.aborted).toBe(true)
-    expect(entries()[0]!.status).toBe('stopping')
-    harness.deliveries[0]!.done('迟到的成功')
-    await tick()
-    expect(entries()[0]).toMatchObject({ status: 'stopped', result: '' })
-    send({ type: 'retry', ...ref(entries()[0]!) })
-    expect(entries().at(-1)).toMatchObject({ status: 'draft', originId: task.id })
-    expect(harness.deliveries).toHaveLength(1)
+  await finish('retry')
+})
+
+test('程序重启后在途写入保持占用，不重放，核对前不放行下一条', async () => {
+  const { db, send, entries } = setup(true)
+  send('one')
+  send('two', { ...chat, memberId: 'coder' })
+  const run = vi.fn(async () => ({ result: 'OK' }))
+  const restarted = new RoomEngine(db, vi.fn(), { run })
+  restarted.start()
+  expect(entries().map((e) => e.status)).toEqual(['unknown', 'queued'])
+  expect(run).not.toHaveBeenCalled()
+  const command = { type: 'resolve' as const, ...ref(entries()[0]!) }
+  expect(() =>
+    restarted.dispatch({ requestId: 'first', command, facts: { active: true } }),
+  ).toThrow(/仍在运行/)
+  restarted.dispatch({ requestId: 'resolve', command, facts: { active: false } })
+  expect(run).toHaveBeenCalledOnce()
+  await Promise.resolve()
+  expect(entries().map((e) => e.status)).toEqual(['stopped', 'done'])
+})
+
+test('项目负责人变动不改旧消息，跨项目操作被拒绝，只发布增量', async () => {
+  const { send, finish } = setup()
+  const first = send('one')
+  const changed = send('lead', { type: 'setLead', roomId: 'home', memberId: 'coder' })
+  expect(changes(first, changed).entries).toEqual([])
+  expect(changed.entries[0]?.memberId).toBe('planner')
+  send('other', { type: 'createRoom', name: '另一会话' })
+  expect(() =>
+    send('elsewhere', { type: 'stop', ...ref(first.entries[0]!), roomId: 'other' }),
+  ).toThrow()
+  await finish('one')
+})
+
+test('失败记录保留错误，不阻塞后续消息或触发复核', async () => {
+  const { send, finish, entries } = setup()
+  send('one', chat)
+  send('two')
+  expect(await finish('one', { result: '', error: '连接中断' })).toMatchObject({
+    status: 'failed',
+    error: '连接中断',
   })
-  it('不能给只读成员派写任务，换主控不会改老消息，拒绝跨项目操作', () => {
-    const { send, entries } = setup()
-    expect(() => send({ ...draft, memberId: 'sage' })).toThrow()
-    send(chat)
-    send({ type: 'setLead', roomId: 'demo', memberId: 'forge' })
-    const other = send({ type: 'createRoom', name: '另一个项目' }).rooms.at(-1)!
-    expect(entries()[0]!.memberId).toBe('sage')
-    expect(() => send({ type: 'stop', ...ref(entries()[0]!), roomId: other.id })).toThrow()
-  })
-  it('程序重启后把在途写入标为待核对，不自动重发，不放行下一笔写入', () => {
-    const { approve, store, entries } = setup()
-    approve()
-    approve()
-    const fresh = new Controlled()
-    const engine = new RoomEngine(
-      store,
-      () => fresh,
-      () => {},
-    )
-    engine.start()
-    expect(entries().map((e) => e.status)).toEqual(['unknown', 'queued'])
-    expect(fresh.deliveries).toHaveLength(0)
-    engine.dispatch({
-      requestId: crypto.randomUUID(),
-      command: { type: 'resolve', ...ref(entries()[0]!) },
-    })
-    expect(fresh.deliveries).toHaveLength(1)
-    expect(fresh.deliveries[0]!.job.id).toBe(entries()[1]!.id)
-  })
-  it('只传变化的记录，旧消息不再随任务更新发送', () => {
-    const { send, store } = setup()
-    const first = send(chat)
-    const pending = send(draft)
-    const delta = changes(first, pending)
-    expect(delta.rooms).toHaveLength(0)
-    expect(delta.entries).toEqual([pending.entries[1]])
-    expect(receive(first, delta)).toEqual(pending)
-    const current = send({
-      type: 'edit',
-      ...ref(pending.entries[1]!),
-      memberId: 'forge',
-      text: '新要求',
-    })
-    const updated = receive(pending, changes(pending, current))
-    expect(updated).toEqual(store.load())
-    expect(updated!.entries[0]).toBe(first.entries[0])
-  })
-  it('执行器失败可见且不阻塞后续对话', async () => {
-    const { send, entries, harness } = setup()
-    send(chat)
-    send(chat)
-    harness.deliveries[0]!.fail(new Error('模拟断连'))
-    await tick()
-    expect(entries()[0]).toMatchObject({ status: 'failed', error: '模拟断连' })
-    expect(harness.deliveries).toHaveLength(2)
-  })
+  expect(entries().map((e) => e.status)).toEqual(['failed', 'running'])
+  await finish('two')
+})
+
+test('换项目负责人仅送经确认的摘要，删除项目后回放快照和私有会话也清理', () => {
+  const db = new SQLiteStore(':memory:')
+  const room = apply(discussion, { type: 'createRoom', name: '保留' }, 'kept', 2)
+  const changed = apply(
+    room,
+    { type: 'handover', memberId: 'coder', roomId: 'home', text: '允许分享' },
+    'next',
+    3,
+  )
+  expect(changed.rooms[0]?.leadId).toBe('coder')
+  expect(changed.entries.at(-1)?.text).toBe('允许分享')
+  expect(() => apply(changed, { type: 'deleteRoom', roomId: 'home' }, 'delete', 4)).toThrow()
+  db.transact('seed', () => ({
+    ...changed,
+    revision: 1,
+    entries: changed.entries.map((row) => ({ ...row, status: 'done' })),
+  }))
+  db.remember('home_planner_native', 'secret')
+  db.transact('del', (state) => ({
+    ...apply(state, { type: 'deleteRoom', roomId: 'home' }, 'delete', 4),
+    revision: 2,
+  }))
+  expect(db.load().rooms).toHaveLength(1)
+  expect(db.session('home_planner_native')).toBeUndefined()
+  db.close()
+})
+
+test('同一程序的不同账号配置先后运行，独立程序成员仍能并行讨论', () => {
+  const program = {
+    name: 'home',
+    description: '',
+    driver: 'acp' as const,
+    executable: '/tmp/cli',
+    canWrite: false,
+  }
+  const members = [
+    { ...program, id: 'planner', home: '/tmp/a' },
+    { ...program, id: 'second', home: '/tmp/b' },
+  ]
+  const queued = { ...parent, id: 'queued', status: 'queued' as const, memberId: 'second' }
+  expect(nextReady([parent, queued], members)).toBeUndefined()
+  expect(
+    nextReady([parent, queued], [members[0]!, { ...members[1]!, executable: '/tmp/other' }]),
+  ).toBe(queued)
 })

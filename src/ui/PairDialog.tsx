@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Globe, Smartphone } from 'lucide-react'
-import type { PhoneAction, PhoneState, Room } from '../app/public'
-import { Dialog, Failure, useAction } from './controls'
+import { Check, ChevronRight, Copy, Globe, Smartphone } from './icons'
+import type { PhoneAction, PhoneState } from '../app/public'
+import type { Thread } from './workspace-view'
+import { SettingsPane, Failure, useAction } from './controls'
 
 const loopback = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i
 
@@ -44,18 +45,23 @@ export function PairTrigger({
       onClick={onClick}
     >
       <Smartphone size={17} />
-      {!compact && text}
+      {!compact && (
+        <>
+          {text}
+          <ChevronRight size={14} />
+        </>
+      )}
     </button>
   )
 }
 
 export function PairDialog({
-  room,
+  thread: { room, title, defaultTitle },
   state,
   onUpdate,
   onClose,
 }: {
-  room: Room
+  thread: Thread
   state: PhoneState
   onUpdate: (state: PhoneState) => void
   onClose: () => void
@@ -63,6 +69,8 @@ export function PairDialog({
   const [certFile, setCertFile] = useState('')
   const [keyFile, setKeyFile] = useState('')
   const [origin, setOrigin] = useState('')
+  const [includeContacts, setIncludeContacts] = useState(false)
+  useEffect(() => setIncludeContacts(false), [state.pending])
   const local = loopback.test(origin.trim())
   const [copied, setCopied] = useState(false)
   const { run, pending, error } = useAction()
@@ -99,14 +107,15 @@ export function PairDialog({
     )
   }
   return (
-    <Dialog title="连接手机" onClose={onClose}>
+    <SettingsPane title="连接手机" onClose={onClose}>
       <div className="identity">
         <span className="symbol">
           <Smartphone size={21} />
         </span>
         <div>
-          <strong>{room.name}</strong>
-          <span>配对手机可查看消息和差异、派发任务及处理授权</span>
+          <strong>{title}</strong>
+          {title !== room.name && <span title={room.project?.root}>{room.name}</span>}
+          {defaultTitle && defaultTitle !== title && <span>手机端 · {defaultTitle}</span>}
         </div>
       </div>
       {!state.active ? (
@@ -125,7 +134,7 @@ export function PairDialog({
             />
           </label>
           {local ? (
-            <p className="note warning">本机调试地址，手机无法访问。</p>
+            <p className="warning">仅限本机</p>
           ) : (
             <>
               <div className="preferences">
@@ -137,10 +146,14 @@ export function PairDialog({
                   <Globe size={16} />
                   公网直连要求
                 </summary>
-                <p className="hint">
-                  使用可入站的公网 IP 或域名。默认端口 41782，可选 1024–65535。
-                  证书须匹配地址且受手机信任，私钥仅留本机。
-                </p>
+                <dl className="metadata">
+                  <dt>地址</dt>
+                  <dd>公网 IP 或域名</dd>
+                  <dt>端口</dt>
+                  <dd>1024–65535 · 默认 41782</dd>
+                  <dt>证书</dt>
+                  <dd>地址匹配且手机信任</dd>
+                </dl>
               </details>
             </>
           )}
@@ -169,11 +182,19 @@ export function PairDialog({
         <>
           {state.pending ? (
             <div className="pair-body">
-              <p>核对手机配对码</p>
+              <strong>两端配对码一致吗？</strong>
               <div className="pair-code" aria-label="配对码">
                 {state.pending}
               </div>
-              <p className="hint">仅在两端号码一致时允许自己的手机连接。</p>
+              <p>手机可查看这条聊天、让成员修改项目，并允许或拒绝操作。</p>
+              <label className="tick">
+                同时共享成员单聊
+                <input
+                  type="checkbox"
+                  checked={includeContacts}
+                  onChange={(event) => setIncludeContacts(event.target.checked)}
+                />
+              </label>
               <div className="row">
                 <button
                   className="btn secondary"
@@ -185,7 +206,7 @@ export function PairDialog({
                 <button
                   className="btn primary"
                   disabled={pending}
-                  onClick={() => request({ type: 'allow' })}
+                  onClick={() => request({ type: 'allow', includeContacts })}
                 >
                   允许配对
                 </button>
@@ -197,7 +218,7 @@ export function PairDialog({
                 <Check size={26} />
               </span>
               <strong>手机已连接</strong>
-              <p className="hint">关闭窗口仍会共享，停止共享后撤销配对。</p>
+              <span>{state.includeContacts ? '当前聊天和成员单聊' : '仅当前聊天'}</span>
             </div>
           ) : state.url ? (
             <div className="pair-body">
@@ -211,11 +232,9 @@ export function PairDialog({
                     ? '用手机扫描二维码'
                     : '用手机浏览器打开链接'}
               </strong>
-              <p className="hint">
-                链接仅限本人使用。
-                {state.expiresAt &&
-                  '链接于 ' + new Date(state.expiresAt).toLocaleTimeString('zh-CN') + ' 失效。'}
-              </p>
+              {state.expiresAt && (
+                <time>{new Date(state.expiresAt).toLocaleTimeString('zh-CN')} 失效</time>
+              )}
               <div className="row pair-link">
                 <input
                   aria-label="手机连接地址"
@@ -239,16 +258,20 @@ export function PairDialog({
               </div>
             </div>
           ) : (
-            <p className="hint">链接过期时请重新开启共享。</p>
+            <p role="status">链接已失效</p>
           )}
           <div className="action-row">
-            <button className="btn danger" disabled={pending} onClick={() => request({ type: 'stop' })}>
+            <button
+              className="btn danger"
+              disabled={pending}
+              onClick={() => request({ type: 'stop' })}
+            >
               停止共享
             </button>
           </div>
         </>
       )}
       <Failure error={error} />
-    </Dialog>
+    </SettingsPane>
   )
 }

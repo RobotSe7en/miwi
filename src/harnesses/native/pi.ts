@@ -1,13 +1,25 @@
 import type { Frame, Protocol } from './stdio.ts'
+import { publicNotes, publicReply } from '../shared/notes.ts'
+import { stepsFor } from '../shared/steps.ts'
 
 export const pi: Protocol = (wire, _member, job) => {
   let text = ''
   let failed = false
   let started = false
+  const step = stepsFor(job)
+  const notes = publicNotes(step)
+  const reply = publicReply(job, notes)
+  let summary = 0
   wire.send({ type: 'get_state', id: 'state' })
   return {
     cancel() {
+      if (!started || !job) return
       wire.send({ type: 'abort', id: 'cancel' })
+      return (event) => {
+        if (event.type !== 'agent_settled' || !event.aborted) return false
+        job.onNative?.({ state: 'interrupted' })
+        return true
+      }
     },
     receive(event) {
       if (event.type === 'response') {
@@ -21,18 +33,53 @@ export const pi: Protocol = (wire, _member, job) => {
               'Pi RPC · 禁用工具 · ' + (model && model !== 'unknown' ? model : '未配置模型'),
             )
           }
-          if (event.data.isStreaming) return wire.fail('Pi 会话仍在运行，本轮尚未发送')
+          if (event.data.model?.id) job.onModel?.(event.data.model.id)
+          if (event.data.isStreaming) return wire.fail('Pi 会话仍在运行，消息未发送')
           if (job.sessionId && job.sessionId !== event.data.sessionId)
-            return wire.fail('Pi 未恢复指定会话，本轮尚未发送')
-          if (job.kind === 'chat' && event.data.sessionId) job.onSession?.(event.data.sessionId)
+            return wire.fail('Pi 未恢复指定会话，消息未发送')
+          if (event.data.sessionId) job.onSession?.(event.data.sessionId)
           job.onNative?.({ sessionId: event.data.sessionId, state: 'inProgress' })
           wire.ready()
-          wire.send({ type: 'prompt', id: 'prompt', message: job.text })
-        } else if (event.data?.disposition === 'handled') wire.fail('Pi 已处理这条指令，未启动模型回合')
-      } else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
+          wire.send({ type: 'prompt', id: 'prompt', message: reply.prompt })
+        } else if (event.data?.disposition === 'handled')
+          wire.fail('Pi 已处理这条指令，未启动模型回合')
+      } else if (
+        started &&
+        (event.type === 'tool_execution_start' ||
+          event.type === 'tool_execution_update' || event.type === 'tool_execution_end')
+      ) {
+        reply.boundary()
+        const result = event.partialResult ?? event.result
+        step({
+          id: event.toolCallId,
+          name: event.toolName,
+          input: event.args,
+          output: typeof result === 'string' ? result : result?.content,
+          structured: result?.structuredContent,
+          message: result?.progressMessage,
+          exitCode: result?.exitCode ?? result?.details?.exitCode,
+          durationMs: result?.durationMs,
+          state:
+            event.type !== 'tool_execution_end' ? 'running' : event.isError ? 'failed' : 'done',
+        })
+      } else if (started && event.type === 'message_update' &&
+          event.assistantMessageEvent?.type === 'thinking_delta') {
+        job?.onActivity?.('正在思考')
+        // Generic thinking deltas are not a public summary.
+        if (job?.publicActivity) notes.push('summary:' + summary, event.assistantMessageEvent.summary)
+      } else if (started && event.type === 'message_update' &&
+          event.assistantMessageEvent?.type === 'thinking_end') {
+        if (job?.publicActivity) notes.finish('summary:' + summary++, event.assistantMessageEvent.summary)
+      } else if (
+        event.type === 'message_update' &&
+        event.assistantMessageEvent?.type === 'text_delta'
+      ) {
         text += event.assistantMessageEvent.delta
-        job?.onText?.(event.assistantMessageEvent.delta)
+        job?.onActivity?.('正在回复')
+        reply.push(event.assistantMessageEvent.delta)
       } else if (event.type === 'message_end' && event.message?.role === 'assistant') {
+        notes.flush()
+        summary++
         const message = event.message
         failed = ['error', 'aborted', 'length'].includes(message.stopReason)
         text = message.content
@@ -40,10 +87,11 @@ export const pi: Protocol = (wire, _member, job) => {
           .map((item: Frame) => item.text)
           .join('')
       } else if (event.type === 'agent_settled') {
+        notes.flush()
         // agent_end may be followed by an automatic retry or compaction.
         job?.onNative?.({ state: event.aborted ? 'interrupted' : failed ? 'failed' : 'completed' })
         if (event.aborted || failed) return wire.fail('Pi 回合未完成，请检查账号与模型设置')
-        wire.finish(text)
+        wire.finish(reply.finish(text))
       }
     },
   }

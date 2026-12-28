@@ -1,5 +1,10 @@
 import type { RoomUpdate, Snapshot } from './public.ts'
 import { modified } from './ports.ts'
+import { publicEntry } from '../core/chat.ts'
+
+export function publicSnapshot(state: Snapshot): Snapshot {
+  return { ...state, entries: state.entries.map(publicEntry) }
+}
 
 export function changes(previous: Snapshot, next: Snapshot): RoomUpdate {
   const removed =
@@ -12,6 +17,6 @@ export function changes(previous: Snapshot, next: Snapshot): RoomUpdate {
     ...(previous.members === next.members ? {} : { members: next.members }),
     ...(removed ? { removedRooms: removed } : {}),
     rooms: modified(previous.rooms, next.rooms),
-    entries: modified(previous.entries, next.entries),
+    entries: modified(previous.entries, next.entries).map(publicEntry),
   }
 }

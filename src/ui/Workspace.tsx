@@ -1,44 +1,95 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { Activity, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ChevronDown,
-  Ellipsis,
-  X,
-  Menu,
-  Unplug,
-  FlaskConical,
-  FolderClosed,
-  FolderOpen,
-  GitBranch,
-  ListChecks,
-  MessagesSquare,
-  Monitor,
+  ArrowLeft,
+  FolderSearch,
+  Gear,
+  PanelRight,
+  PencilLine,
+  RefreshCw,
   PanelLeft,
-  Plus,
-  Settings2,
-} from 'lucide-react'
-import { participants, type Entry, type Member, type Room, type Snapshot } from '../app/public'
-import { Avatar, type Dispatch, Mark, useAction } from './controls'
-import { Conversation } from './Conversation'
+  Sliders,
+  UsersRound,
+  X,
+} from './icons'
+import {
+  compactDistinct, canDelegate, contactMemberId, isCoordinator, leavesContact, relaySummaries, projectKey,
+  projectLeadId, DEFAULT_COORDINATOR_ID, authorName,
+  sameTeam, needsHelpReply, replacedDelivery, discussionId, visibleReply,
+  messageBlocker, messageProject, projectUnavailable,
+  queuedBlockers,
+  affectedHandoffs,
+  type AgentPreset,
+  type ChatSource,
+  type Entry,
+  type Quotation,
+  type Member,
+  type Room,
+  type Snapshot,
+} from '../app/public'
+import { ChatMembers, ChatTrigger } from './ChatMembers'
+import { permissionRows, rememberPermission, type PermissionMemory } from './permissions'
+import { ChangePanel } from './ChangePanel'
+import { Avatar, MemberNames, useMemberName, NameLabel, Dialog, type Dispatch, Failure, useAction } from './controls'
+import { FileNavigation } from './Reply'
+import { ChatNavigation } from './ExecutionDetails'
+import type { Passage } from './selection'
+import { Conversation, type Reading } from './Conversation'
 import { Composer } from './Composer'
 import { Handover } from './Handover'
-import { mentions } from './mentions'
-import { TaskDialog } from './TaskDialog'
-import { MemberDetails, AddMember } from './MemberDialog'
-import { NewProject, ProjectSettings } from './ProjectDialog'
+import { insertMention, mentionedMembers } from './mentions'
 import type { Live } from './live'
-import { usePairing, PairDialog, PairTrigger } from './PairDialog'
+import { usePairing, PairTrigger } from './PairDialog'
+import { assistantActivity } from './assistant-activity'
+import { Settings } from './Settings'
+import { Sidebar, type Popup } from './Sidebar'
+import { useWorkspaceShortcuts } from './shortcuts'
+import { useDrafts } from './useDrafts'
+import {
+  destination,
+  draftKey, draftIndicators,
+  draftProblem,
+  confirmDraftVersions,
+  draftBlocker,
+  resumeDraft,
+  updateDraft,
+  hasDraft,
+  pickRecipient,
+  clearSubmitted,
+  type Draft, type Address, reconcileAddress,
+} from './drafts'
+import {
+  sidebarProjects,
+  prunePreferences,
+  defaultLead,
+  projectFor,
+  projectMembers,
+  threadGroups, visibleEntries, topic,
+} from './workspace-view'
 
-type Edit = { text: string; entry?: Entry; fromComposer?: boolean }
-type Popup = 'pair' | 'project' | 'member' | 'lead' | 'settings' | Member
-type Draft = { text: string; to?: string }
+function stored(key: string) {
+  if (!window.room.mobile) {
+    try { return JSON.parse(localStorage.getItem(key) ?? 'null') as unknown }
+    catch { return null }
+  }
+}
+
+const defaultAddress: Address = {}
+const emptyDraft: Draft = { text: '' }
 
 export function Workspace({
   snapshot,
+  catalog,
+  onScan,
+  scanError,
   dispatch,
   live,
 }: {
   snapshot: Snapshot
+  catalog: AgentPreset[]
+  onScan: () => Promise<AgentPreset[] | undefined>
+  scanError: string
   dispatch: Dispatch
   live: Record<string, Live>
 }) {
@@ -46,66 +97,553 @@ export function Workspace({
   const { state: phone, setState: setPhone, online } = usePairing()
   const mobile = !!window.room.mobile
   const members = useMemo(() => snapshot.members.filter((m) => !m.archived), [snapshot.members])
-  const [selected, setSelected] = useState<string>(() =>
-    mobile ? '' : (localStorage.getItem('lastRoom') ?? ''),
+  const memberNames = useMemo(() => {
+    const labels = members.map(m => ({id:m.id, label:m.name}))
+    return { narrow: compactDistinct(labels), wide: compactDistinct(labels, 34) }
+  }, [members])
+  // Selecting the same room again must also reveal it after a fold or a search.
+  const [selection, setSelection] = useState(() => ({
+    id: mobile ? '' : (localStorage.getItem('lastRoom') ?? ''),
+  }))
+  const [memory, setRememberedThread] = useState<Record<string, string>>(() => {
+    const value = stored('rememberedThread')
+    return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
+      .filter(([, id]) => typeof id === 'string')) : {}
+  })
+  const [transientOpen, setTransientOpen] = useState<string>()
+  const [storedExpanded, setPinnedExpanded] = useState(() => {
+    const value = stored('expandedProjects')
+    return new Set<string>(Array.isArray(value) ? value.filter(k => typeof k === 'string')
+      : [])
+  })
+  const { expandedProjects: pinnedExpanded, rememberedThread } = useMemo(
+    () => prunePreferences(rooms, storedExpanded, memory), [rooms, storedExpanded, memory],
   )
+  useLayoutEffect(() => {
+    if (mobile) return
+    if (pinnedExpanded !== storedExpanded) setPinnedExpanded(pinnedExpanded)
+    if (rememberedThread !== memory) setRememberedThread(rememberedThread)
+  }, [pinnedExpanded, storedExpanded, rememberedThread, memory, mobile])
+  useLayoutEffect(() => {
+    if (!mobile) localStorage.setItem('expandedProjects', JSON.stringify([...pinnedExpanded]))
+  }, [pinnedExpanded, mobile])
+  useLayoutEffect(() => {
+    if (!mobile) localStorage.setItem('rememberedThread', JSON.stringify(rememberedThread))
+  }, [rememberedThread, mobile])
+  const expand = useCallback((key: string, open: boolean) => {
+    if (!open) setTransientOpen(old => old === key ? undefined : old)
+    setPinnedExpanded(old => {
+      if (old.has(key) === open) return old
+      const next = new Set(old)
+      if (open) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [])
+  const [places] = useState(() => new Map<string, Reading>())
+  const [back, setBack] = useState<{ room: Room; address: Address }>()
   const [collapsed, setCollapsed] = useState(mobile)
   const [popup, setPopup] = useState<Popup>()
-  const [edit, setEdit] = useState<Edit>()
-  const [tasksOnly, setTasksOnly] = useState(false)
-  const [sent, setSent] = useState(0)
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const settingsOpener = useRef<HTMLElement | null>(null)
+  const settings = !mobile && popup && popup !== 'group' && popup !== 'rename' ? popup : undefined
+  const dismissPopup = useCallback(() => setPopup(undefined), [])
+  const [inspection, setInspection] = useState<{ id: string; file?: string }>()
+  const { run, pending, error } = useAction()
+  const creating = useAction()
+  const navigationVersion = useRef(0)
+  const [scanResult, setScanResult] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const [sent, setSent] = useState<Record<string, number>>({})
+  const [permissions,setPermissions] = useState<PermissionMemory>(()=>new Map())
+  const { drafts, addresses, draftRooms, slots, setCompose, focusMember, draftLoadFailed, retryDraftLoad } = useDrafts(rooms, members, snapshot.entries)
   const input = useRef<HTMLTextAreaElement>(null)
-  const room = rooms.find((r) => r.id === selected) ?? rooms[0]
-  const team = useMemo(() => (room ? participants(members, room) : members), [room, members])
-  const lead = members.find((m) => m.id === room?.leadId)
+  const focusEntry = useRef<(entryId: string, details?: boolean, passage?: Passage) => void>(null)
+  const grouped = useMemo(
+    () => threadGroups(rooms, snapshot.entries, snapshot.members),
+    [rooms, snapshot.entries, snapshot.members],
+  )
+  const room = rooms.find((r) => r.id === selection.id) ?? rooms.find(isCoordinator) ?? rooms[0]
+  const selectedKey = room && !isCoordinator(room) && room.id === selection.id ? projectKey(room) : undefined
+  const initialSelection = useRef(selection)
+  useLayoutEffect(() => {
+    if (mobile) return
+    setTransientOpen(selection === initialSelection.current ? undefined : selectedKey)
+    if (!selectedKey) return
+    setRememberedThread(old =>
+      old[selectedKey] === selection.id ? old : { ...old, [selectedKey]: selection.id },
+    )
+  }, [selection, selectedKey, mobile])
+  const master = room && isCoordinator(room)
+  const [projectError, setProjectError] = useState('')
+  const retryProject = useRef<() => void>(null)
+  const watched = room?.project && !inspection ? room.id : undefined
+  useEffect(() => {
+    setProjectError('')
+    const check = window.room.refresh
+    if (!watched || !check) return
+    let latest = 0
+    const refresh = () => {
+      const id = ++latest
+      void check(watched).then(
+        () => {
+          if (id === latest) setProjectError('')
+        },
+        () => {
+          if (id === latest) setProjectError(projectUnavailable)
+        },
+      )
+    }
+    retryProject.current = refresh
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      latest++
+      retryProject.current = null
+      window.removeEventListener('focus', refresh)
+    }
+  }, [watched])
+  const navigation = useMemo(
+    () =>
+      room?.project && room.project.kind !== 'folder' && !mobile
+        ? {
+          root: room.project.root,
+          inspect: (file: string) => setInspection({ id: room.id, file }),
+        }
+        : undefined,
+    [room, mobile],
+  )
+  const title = room?.title
+  function threadFor(id: string) {
+    for (const group of grouped) {
+      const found = group.threads.find((t) => t.room.id === id)
+      if (found) return found
+    }
+  }
+  const thread = room && threadFor(room.id)
+  const previous = back && threadFor(back.room.id)
+  const returnPerson = back?.address.focus && snapshot.members.find(m => m.id === back.address.focus)
+  const returnName = returnPerson ? returnPerson.name : previous?.title
+  const team = useMemo(() => projectMembers(members, room), [members, room])
+  const lead = members.find(m => m.id === room?.leadId && (!master || canDelegate(m)))
   const entries = useMemo(
     () => snapshot.entries.filter((e) => e.roomId === room?.id),
     [snapshot.entries, room?.id],
   )
-  const showAll = useCallback(() => setTasksOnly(false), [])
-  const busyMembers = useMemo(() => {
-    const active = entries.filter((e) => ['running', 'stopping'].includes(e.status))
-    return new Set(active.map((e) => e.memberId))
-  }, [entries])
-  const draft = (room && drafts[room.id]) || { text: '' }
-  const to = draft.to ? members.find((m) => m.id === draft.to) : lead
-  const close = () => setPopup(undefined)
-  const simulated = !to?.driver
+  const roomRuns = useMemo(
+    () =>
+      entries
+        .filter((e) => e.status === 'running' || e.status === 'stopping')
+        .map((entry) => ({
+          entry,
+          member: snapshot.members.find((m) => m.id === entry.memberId)!,
+        })),
+    [entries, snapshot.members],
+  )
+  const busyMembers = useMemo(() => new Set(roomRuns.map(({ member }) => member.id)), [roomRuns])
+  // Re-read only after an edit in the open repository or a terminal turn.
+  // A stream of message text must not drive a stream of Git processes.
+  const projectRuns = useMemo(
+    () =>
+      inspection &&
+      snapshot.entries.filter((e) => e.project?.root === room?.project?.root && e.startedAt),
+    [inspection, snapshot.entries, room?.project?.root],
+  )
+  const latestWrite = projectRuns?.find((e) => e.status === 'running' || e.status === 'stopping')
+  const lastEdit =
+    latestWrite &&
+    live[latestWrite.id]?.steps?.findLast(
+      (step) => step.state !== 'running' && ['edit', 'move', 'delete'].includes(step.kind),
+    )
+  const address = (!master && room ? addresses[room.id] : undefined) ?? defaultAddress
+  const target = room && destination(room, address)
+  const key = target?.key ?? ''
+  const marks = useMemo(() => draftIndicators(slots, key), [slots, key])
+  const draft = drafts[key] ?? emptyDraft
+  const to = master ? lead : snapshot.members.find(m => m.id === target?.id)
+  const mentioned = useMemo(() => mentionedMembers(draft,team),[draft,team])
+  const recipients = useMemo(() => mentioned.length ? mentioned : to ? [to] : [], [mentioned,to])
+  const focus = address.focus
+  // The private draft stays put until it is sent. The displayed permissions
+  // always belong to the conversation that will receive this message.
+  const toGroup = leavesContact(focus, draft.mentions)
+  const group = !!room?.chat?.participants && (!focus || toGroup)
+  const owner = group ? team.find(m=>m.id===room!.chat!.memberId)
+    : mentioned.some(m=>m.id!==to?.id) ? to : undefined
+  const permissionKey = room && toGroup ? draftKey(room.id, '') : key
+  const permissionMenu = useMemo(() => mobile ? [] : permissionRows(permissionKey,recipients,owner,permissions),
+    [mobile,permissionKey,recipients,owner,permissions])
+  const problem = room && (target?.id || draft.mentions?.length) && (!master || lead)
+    ? draftProblem(draft, room, to, team, !!focus) : undefined
+  const readingKey = room ? draftKey(room.id, focus ?? '') : ''
+  const person = focus ? snapshot.members.find(m => m.id === focus) : undefined
+  const visible = useMemo(() => room ? visibleEntries(entries, room, focus) : entries, [entries, room, focus])
+  const active = useMemo(() => {
+    if (!roomRuns.length) return roomRuns
+    const runs = visible === entries ? roomRuns : roomRuns.filter(({entry}) => visible.includes(entry))
+    if (runs.length < 2 || !runs.some(({entry}) => discussionId(entry))) return runs
+    const roots = new Map(visible.filter(e => e.role === 'arrange').map(e => [e.id,e]))
+    return runs.map(run => {
+      const id = discussionId(run.entry)
+      const root = id && roots.get(id)
+      if (!root) return run
+      const owner = members.find(member => member.id === root.memberId)
+      return { ...run, member: owner ?? run.member, subject: topic(root) }
+    })
+  }, [roomRuns,visible,entries,members])
+  const hiddenAlerts = useMemo(() => {
+    if (visible === entries) return []
+    const shown = new Set(visible)
+    const priority = { 待授权: 0, 待回复: 1, 待核对: 2, 失败: 3 }
+    const alerts = []
+    for (const e of entries) {
+      if (shown.has(e)) continue
+      const reason = live[e.id]?.permission ? '待授权' : needsHelpReply(e) ? '待回复'
+        : e.status === 'unknown' ? '待核对' : e.status === 'failed' && !replacedDelivery(e,entries) ? '失败' : ''
+      if (reason) alerts.push({entry:e, reason, priority:priority[reason]})
+    }
+    return alerts.sort((a,b) => a.priority - b.priority || b.entry.updatedAt - a.entry.updatedAt)
+  }, [visible, entries, live])
+  const projects = useMemo(() => sidebarProjects(grouped, members, '', marks.contacts), [grouped, members, marks])
+  const byRoom = useMemo(() => {
+    const index = new Map<string, typeof projects[number]>()
+    for (const group of projects) for (const t of group.threads) index.set(t.room.id, group)
+    return index
+  }, [projects])
+  const current = room && byRoom.get(room.id)
+  const label = mobile ? room?.name : current?.label
+  const qualifier = current?.threads.find(t => t.room === room)?.qualifier
+  const heading = master ? room.name : current && !current.showThreads
+    ? current.label : thread?.title || room?.name || 'wim'
+  const scope = (room?.coordinated ?? []).flatMap(id => {
+    const group = byRoom.get(id)
+    return group ? [group.label] : []
+  })
+  const branch = room?.project && room.project.kind !== 'folder'
+    ? room.project.branch || room.project.head.slice(0, 7) : ''
+  const allProjects = master && room.id === DEFAULT_COORDINATOR_ID
+  const delegated = scope.length ? '可委托 ' + scope.join('、') : '未选择委托项目'
+  const subtitle = master
+    ? !lead ? '未指定角色' : lead.name + ' · ' + (allProjects ? '可查阅全部项目' : scope.length
+      ? scope.slice(0, 2).join('、') + (scope.length > 2 ? ' 等' : '') : '未选项目')
+    : [person || label !== heading ? label : undefined, person && title !== label && title, qualifier, branch]
+        .filter(Boolean).join(' · ')
+  const waits = useMemo(
+    () =>
+      entries.some((e) => e.status === 'queued')
+        ? queuedBlockers(snapshot.entries, snapshot.members)
+        : undefined,
+    [entries, snapshot.entries, snapshot.members],
+  )
+  const blocker = useMemo(() => room && to
+    ? messageBlocker(snapshot.entries,members,room,to,mentioned,!!focus && !toGroup)
+    : undefined, [snapshot.entries,members,room,to,mentioned,focus,toGroup])
+  const directoryBlocked = !!projectError && !!room?.project &&
+    recipients.some(member => !!messageProject(member,room))
+  const quoteSource = draft.quote && entries.find(e=>e.id===draft.quote!.entryId)
   const firstWaiting = snapshot.entries.find((e) => live[e.id]?.permission && e.roomId !== room?.id)
+  const waitingName = firstWaiting && (byRoom.get(firstWaiting.roomId)?.label ?? rooms.find(r=>r.id===firstWaiting.roomId)?.name ?? '其他聊天')
+  const waitingMember = firstWaiting && (firstWaiting.actor?.name || snapshot.members.find(m => m.id === firstWaiting.memberId)?.name)
+  const waitingSource = [waitingName, waitingMember].filter(Boolean).join(' · ')
+  const waitingLabel = waitingSource + ' 请求授权'
+  const summaries = useMemo(() => relaySummaries(snapshot.entries, live), [snapshot.entries, live])
+  const {permissionRooms,permissionTargets} = useMemo(() => {
+    const permissionRooms = new Set<string>()
+    const permissionTargets = new Set<string>()
+    for (const e of snapshot.entries) if (live[e.id]?.permission) {
+      permissionRooms.add(e.roomId)
+      permissionTargets.add(draftKey(e.roomId,contactMemberId(e) ?? ''))
+    }
+    return {permissionRooms,permissionTargets}
+  },[snapshot.entries,live])
+  const activity = useMemo(()=>assistantActivity(
+    grouped.flatMap(group=>group.threads).filter(t=>isCoordinator(t.room)),
+    summaries.values(), permissionRooms,
+  ),[grouped,summaries,permissionRooms])
+  const sideLabel = collapsed ? '展开侧栏' : '收起侧栏'
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const restoreToggle = useRef(false)
+  useLayoutEffect(() => {
+    if (restoreToggle.current) toggleRef.current?.focus()
+    restoreToggle.current = false
+  }, [collapsed])
   const toggle = (
     <button
-      className="icon"
-      title={collapsed ? '展开侧栏' : '收起侧栏'}
-      aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-      onClick={() => setCollapsed(!collapsed)}
+      ref={toggleRef}
+      className="icon sidebar-toggle"
+      title={sideLabel}
+      aria-label={sideLabel}
+      aria-expanded={!collapsed}
+      autoFocus={mobile && !collapsed}
+      onClick={() => { restoreToggle.current = !mobile; setCollapsed(!collapsed) }}
     >
-      {mobile ? collapsed ? <Menu size={21} /> : <X size={20} /> : <PanelLeft size={18} />}
+      {!mobile ? <PanelLeft size={18} /> : collapsed ? <UsersRound size={22} /> : <X size={20} />}
     </button>
   )
-
-  function select(id: string) {
-    if (mobile) setCollapsed(true)
-    else localStorage.setItem('lastRoom', id)
-    setSelected(id)
-    setTasksOnly(false)
+  const leadPicker =
+    !mobile && !master && !person && room && (members.length > 1 || (!lead && members.length > 0)) ? (
+      <LeadPicker
+        key={room.id}
+        threadOnly={(current?.threads.length ?? 0) > 1 || projectLeadId(room) !== room.leadId}
+        room={room}
+        entries={snapshot.entries}
+        lead={lead}
+        members={
+          room.team
+            ? members.filter((m) => room.team!.some((row) => row.memberId === m.id))
+            : members
+        }
+        dispatch={dispatch}
+        configure={() => setPopup('settings')}
+      />
+    ) : null
+  function scan() {
+    void run(async () => {
+      setScanResult('')
+      const found = await onScan()
+      if (!found) return
+      const count = found.filter((p) => p.executable).length
+      setScanResult(count ? '发现 ' + count + ' 个本机程序' : '未找到可执行程序')
+    })
   }
 
-  function compose(text: string, recipient?: string) {
-    if (!room) return
-    setDrafts((old) => ({ ...old, [room.id]: { text, to: recipient } }))
+  async function openProject({ stay = false } = {}): Promise<string | undefined> {
+    const path = await window.room.chooseDirectory()
+    if (!path) return
+    const repo = await window.room.inspect(path)
+    const existing = rooms.find(r => r.id === rememberedThread[repo.root] && r.project?.root === repo.root)
+      ?? projectFor(rooms, repo, snapshot.entries)
+    const id =
+      existing?.id ??
+      (await dispatch({
+        type: 'createRoom',
+        name: (repo.root.split('/').at(-1) || '新项目').slice(0, 56),
+        path: repo.root,
+        leadId: defaultLead(members, master && !lead ? undefined : room?.leadId),
+      }))
+    if (!stay) select(id)
+    return repo.root
   }
 
-  function focusInput() {
-    setTasksOnly(false)
-    // Remove inert before focusing, while the tap still has user activation on iOS.
-    if (mobile && !collapsed) flushSync(() => setCollapsed(true))
+  function enterProject() {
+    void run(async () => { await openProject() })
+  }
+
+  function newThread(room: Room | undefined) {
+    if (!room || isCoordinator(room)) return
+    void creating.run(async () => {
+      const origin = navigationVersion.current
+      const empty = rooms.find(
+        (r) =>
+          projectKey(r) === projectKey(room) && !!r.chat && !r.chat.participants &&
+          r.chat.memberId === room.leadId &&
+          !snapshot.entries.some((e) => e.roomId === r.id) &&
+          !draftRooms.includes(r.id) &&
+          !r.title &&
+          sameTeam(room, r),
+      )
+      const id =
+        empty?.id ??
+        (await dispatch({
+          type: 'createRoom',
+          name: room.name,
+          path: room.project?.root,
+          fromRoomId: room.id,
+        }))
+      if (origin !== navigationVersion.current) return
+      if (empty) focusMember(empty)
+      expand(projectKey(room),true)
+      select(id)
+      requestAnimationFrame(() => input.current?.focus())
+    })
+  }
+
+  const focusInput = useCallback(() => {
+    // Remove inert while iOS still has user activation.
+    flushSync(() => {
+      if (mobile) setCollapsed(true)
+    })
     input.current?.focus()
+  }, [mobile])
+
+  useWorkspaceShortcuts({
+    search: () => {
+      if (collapsed) flushSync(() => setCollapsed(false))
+      search.current?.focus()
+      search.current?.select()
+    },
+    settings: () => { if (!mobile) setPopup('preferences') },
+    compose: focusInput,
+    newProject: () => setPopup('project'),
+    newThread: () => newThread(room),
+    openProject: enterProject,
+  })
+
+  const select = useCallback((id: string) => {
+    navigationVersion.current++
+    setBack(undefined)
+    if (mobile) setCollapsed(true)
+    else if (id) localStorage.setItem('lastRoom', id)
+    else localStorage.removeItem('lastRoom')
+    if (id !== room?.id) setInspection(undefined)
+    setSelection({ id })
+  }, [mobile, room?.id])
+
+  const locate = useCallback((roomId: string, entryId: string, details = false, passage?: Passage) => {
+    const target = rooms.find(r => r.id === roomId)
+    if (!room || !target) return
+    const crossing = roomId !== room.id || !visible.some(e => e.id === entryId)
+    if (crossing) {
+      const source = snapshot.entries.find(e => e.roomId === roomId && e.id === entryId)
+      if (!source) return
+      const contactId = contactMemberId(source)
+      const contact = contactId ? snapshot.members.find(m => m.id === contactId) : undefined
+      flushSync(() => {
+        if (!isCoordinator(target)) focusMember(target,contact)
+        select(roomId)
+        setBack({ room, address })
+      })
+    }
+    focusEntry.current?.(entryId, details, passage)
+  }, [rooms, room, snapshot.entries, snapshot.members, visible, focusMember, select, address])
+
+  const chatReference = useCallback((source: ChatSource) => {
+    const row = snapshot.entries.find(e => e.id === source.entryId)
+    if (!row || row.version < source.version) return
+    const target = threadFor(row.roomId)
+    if (!target || isCoordinator(target.room)) return
+    const { part, start, end } = source
+    if (part === 'result' && (row.status !== 'done' || row.version !== source.version)) return
+    const text = part === 'quote' ? row.post?.quote?.text : row[part]
+    if (!text || start < 0 || end > text.length || start >= end) return
+    const contact = contactMemberId(row)
+    const person = contact && snapshot.members.find(m => m.id === contact)
+    const label = room?.id === row.roomId && contact === focus ? '当前聊天'
+      : person ? '与 ' + person.name + ' 的单聊' : target.title
+    const snippet = text.slice(Math.max(0, start - 24), Math.min(start + 100, end + 40))
+    const speaker = part === 'quote' ? '引用' : part === 'text'
+      ? row.post?.sender?.name ?? (row.cooperation ? '委托' : row.relay ? '助理' : '我')
+      : authorName(snapshot.members.find(m => m.id === row.memberId)!, row)
+    return {
+      title: master ? target.room.name + ' · ' + label : label,
+      excerpt: speaker + ' · ' + (part === 'result' ? visibleReply(snippet) : snippet).replace(/\s+/gu,' ').trim(),
+      open() {
+        const segment = text.slice(start, end)
+        locate(row.roomId, row.id, false, {
+          part, text: part === 'result' ? visibleReply(segment) : segment,
+        })
+      },
+    }
+  }, [snapshot.entries, snapshot.members, grouped, master, locate, room?.id, focus])
+
+  function goBack() {
+    if (!previous || !back) return
+    if (!isCoordinator(previous.room)) {
+      setCompose(state => ({
+        ...state,
+        addresses: { ...state.addresses,
+          [previous.room.id]: reconcileAddress(back.room, previous.room, members, state.drafts, back.address) },
+      }))
+    }
+    select(previous.room.id)
   }
+
+  const changeDraft = useCallback((next: Draft) => {
+    if (!room) return
+    setCompose(state => updateDraft(state, room, key, to, next), key)
+  }, [key, room, to, setCompose])
+
+  const quoteReply = useCallback((quote: Quotation) => {
+    if (!room) return
+    setCompose(state => updateDraft(state,room,key,to,{
+      ...(state.drafts[key] ?? emptyDraft), quote, staleQuote:undefined,
+    }),key)
+    focusInput()
+  }, [room,key,to,setCompose,focusInput])
+
+  function pick(member: Member) {
+    if (!room) return
+    setCompose(state => pickRecipient(state,room,member))
+    if (room.chat && !room.chat.participants && !mobile && !focus && member.id !== room.chat.memberId)
+      void run(async () => {
+        await dispatch({type:'setChat',roomId:room.id,memberId:member.id,version:room.chat!.version})
+      })
+  }
+
+  function resume(id: string, next: Draft, contact = false) {
+    const member = members.find(m => m.id === id)
+    if (!room || !member || (master && member !== lead)) return
+    setCompose(state => resumeDraft(state, room, member, next, contact))
+    focusInput()
+  }
+
+  function answerQuestion(question: Entry) {
+    resume(question.memberId, { text: '关于“' + question.result + '”\n' }, !!contactMemberId(question))
+  }
+
+  // Text edits do not change sidebar navigation or its draft indicators.
+  const sidebar = useMemo(() => !collapsed && (
+    <Sidebar
+      search={search}
+      toggle={toggle}
+      activity={activity}
+      rooms={rooms}
+      grouped={grouped}
+      groups={projects}
+      marks={marks}
+      selection={selection}
+      focus={focus}
+      rememberedThread={rememberedThread}
+      permissionRooms={permissionRooms}
+      permissionTargets={permissionTargets}
+      pinnedExpanded={pinnedExpanded}
+      transientOpen={transientOpen}
+      expand={expand}
+      newThread={newThread}
+      openProject={enterProject}
+      room={room}
+      team={team}
+      busy={busyMembers}
+      phone={phone}
+      open={page => {
+        if (page === 'project' && document.activeElement instanceof HTMLButtonElement)
+          settingsOpener.current = document.activeElement
+        setPopup(page)
+      }}
+      select={(id, member) => {
+        const thread = threadFor(id)
+        if (!thread) return
+        flushSync(() => {
+          if (mobile && !window.room.includeContacts && member) {
+            const target=thread.room
+            if(target.chat?.participants) {
+              // With private contacts hidden, a member tap binds an explicit @
+              // in this draft and never redirects a subsequent group message.
+              const slot=draftKey(id,'')
+              const lead=team.find(m=>m.id===target.chat!.memberId)
+              setCompose(state=>{
+                const current=state.drafts[slot] ?? emptyDraft
+                const {text,mentions}=insertMention(current,{start:0,end:0},member)
+                return updateDraft(state,target,slot,lead,{...current,text,mentions})
+              },slot)
+            } else setCompose(state => pickRecipient(state,target,member))
+          }
+          else if (!isCoordinator(thread.room)) focusMember(thread.room, member)
+          select(id)
+        })
+        const inbox = member ? thread.contactsById?.get(member.id) : thread.main
+        if (inbox?.needsReply) focusEntry.current?.(inbox.needsReply)
+        else input.current?.focus({ preventScroll: true })
+      }}
+    />
+  ), [collapsed, activity, snapshot, grouped, projects, marks, draftRooms, selection, focus,
+    pinnedExpanded, transientOpen, permissionRooms, permissionTargets, rememberedThread, room, team, busyMembers, phone, dispatch, select, focusMember])
 
   return (
+    <MemberNames value={memberNames}>
+    <Activity mode={settings ? 'hidden' : 'visible'}>
     <div
       className={'workspace' + (collapsed ? ' collapsed' : '') + (mobile ? ' mobile' : '')}
+      data-inspecting={(!!inspection && inspection.id === room?.id) || undefined}
       onKeyDown={(event) => {
         if (mobile && event.key === 'Escape') setCollapsed(true)
       }}
@@ -113,219 +651,90 @@ export function Workspace({
       {mobile && !collapsed && (
         <button className="overlay" aria-label="关闭菜单" onClick={() => setCollapsed(true)} />
       )}
-      {!collapsed && (
-        <aside>
-          <div className="brand">
-            <Mark />
-            <strong>Miwi</strong>
-            {toggle}
-          </div>
-          <div className="section-title">
-            <h2>项目</h2>
-            {!mobile && (
-              <button
-                className="icon"
-                title="新建项目"
-                aria-label="新建项目"
-                onClick={() => setPopup('project')}
-              >
-                <Plus size={18} />
-              </button>
-            )}
-          </div>
-          <nav aria-label="项目" className="projects">
-            {rooms.map((r) => {
-              const active = r.id === room?.id
-              return (
-                <button
-                  key={r.id}
-                  aria-current={active || undefined}
-                  title={mobile ? r.name : (r.project?.root ?? r.name)}
-                  onClick={() => select(r.id)}
-                >
-                  {!r.project ? (
-                    <MessagesSquare size={18} />
-                  ) : active ? (
-                    <FolderOpen size={18} />
-                  ) : (
-                    <FolderClosed size={18} />
-                  )}
-                  <span className="truncate">{r.name}</span>
-                </button>
-              )
-            })}
-          </nav>
-          <div className="section-title">
-            <h2>成员</h2>
-            {!mobile && (
-              <button
-                className="icon"
-                title="添加成员"
-                aria-label="添加成员"
-                onClick={() => setPopup('member')}
-              >
-                <Plus size={18} />
-              </button>
-            )}
-          </div>
-          <nav aria-label="成员" className="members">
-            {team.map((m) => {
-              const role = [
-                m.id === room?.leadId && '主控',
-                m.id === room?.designerId && '设计',
-                m.id === room?.executorId && '执行',
-                m.id === room?.reviewerId && '复核',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-              return (
-                <div className="member-line" key={m.id}>
-                  <button
-                    aria-label={'@' + m.name}
-                    disabled={!room}
-                    title={'@' + m.name + ' · ' + m.description}
-                    onClick={() => {
-                      compose(mentions(draft.text, room!, team).body, m.id)
-                      focusInput()
-                    }}
-                  >
-                    <Avatar member={m} />
-                    <span className="member-name">
-                      <span className="truncate">{m.name}</span>
-                      <small className="truncate">
-                        {m.driver ? m.model || m.description : '模拟 · ' + m.description}
-                      </small>
-                    </span>
-                    {busyMembers.has(m.id) ? (
-                      <span className="busy">忙碌</span>
-                    ) : (
-                      role && (
-                        <span className="lead-tag truncate" title={role}>
-                          {role}
-                        </span>
-                      )
-                    )}
-                  </button>
-                  {!mobile && m.driver && (
-                    <button
-                      className="icon"
-                      aria-label={m.name + ' 成员信息'}
-                      title="成员信息与检测"
-                      onClick={() => setPopup(m)}
-                    >
-                      <Ellipsis size={18} />
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </nav>
-          {!mobile && room && window.room.phone && (
-            <PairTrigger state={phone} onClick={() => setPopup('pair')} />
-          )}
-          <div
-            className="local-note"
-            title={
-              !to
-                ? '选择一名收件人'
-                : simulated
-                  ? '仅供体验，不调用模型或改动文件'
-                  : to.driver === 'local'
-                    ? '通过本机 Ollama 运行'
-                    : '仅向当前成员发送，内容可能由对应提供方处理'
-            }
-          >
-            {simulated && to ? <FlaskConical size={16} /> : <Monitor size={16} />}
-            <span className="truncate">
-              {!to
-                ? '自行点名'
-                : simulated
-                  ? '本机模拟'
-                  : to.driver === 'local'
-                    ? '本机模型'
-                    : to.description}
-            </span>
-          </div>
-        </aside>
-      )}
-
-      <main inert={mobile && !collapsed}>
+      {sidebar}
+      <main
+        inert={mobile && !collapsed}
+        data-starter={(!!team.length && !visible.length) || undefined}
+      >
         <header>
-          {collapsed && toggle}
           <div className="head-title">
-            <h1 className="truncate" title={room?.project?.root || room?.name}>
-              {room?.name ?? 'Miwi'}
-            </h1>
-            {mobile && (
-              <small className={'connection' + (online ? '' : ' down')} role="status">
-                {online ? '已连接电脑' : '连接中断'}
-              </small>
+            {collapsed && toggle}
+            {previous && (
+              <button
+                className={previous.room.kind || returnPerson ? 'back-master' : 'icon'}
+                title={'返回 ' + returnName}
+                aria-label={'返回 ' + returnName}
+                onClick={goBack}
+              >
+                <ArrowLeft size={17} />
+                {(previous.room.kind || returnPerson) && <span className="truncate">返回 {returnName}</span>}
+              </button>
             )}
-            {!mobile && room?.project && (
-              <small className="branch" title={room.project.root}>
-                <GitBranch size={12} />
-                <span className="truncate">
-                  {room.project.branch || room.project.head.slice(0, 7)}
-                </span>
-              </small>
-            )}
-          </div>
-          {room && (
-            <>
-              <div className="view-picker" role="group" aria-label="项目视图">
-                <button
-                  aria-pressed={!tasksOnly}
-                  aria-label="对话"
-                  title="显示全部消息"
-                  onClick={showAll}
-                >
-                  <MessagesSquare size={15} />
-                  <span>对话</span>
-                </button>
-                <button
-                  aria-pressed={tasksOnly}
-                  aria-label="任务"
-                  title="只看任务"
-                  onClick={() => setTasksOnly(true)}
-                >
-                  <ListChecks size={16} />
-                  <span>任务</span>
-                  <small>{entries.filter((e) => e.kind === 'task').length}</small>
-                </button>
+            <div className="headline" hidden={!room}>
+              <div className="title-row">
+                <h1 className="truncate" title={person?.name ?? heading}>
+                  {person ? memberNames.wide.get(person.id) ?? person.name : heading}
+                </h1>
+                {!master && !person && !mobile && room && (entries.length > 0 || title) && (
+                  <button
+                    className="rename"
+                    title="重命名聊天"
+                    aria-label="重命名聊天"
+                    onClick={() => setPopup('rename')}
+                  >
+                    <PencilLine size={14} />
+                  </button>
+                )}
               </div>
-              {!mobile && collapsed && window.room.phone && (
+              {mobile && (
+                <small className={'connection' + (online ? '' : ' down')} role="status">
+                  {online ? '已连接电脑' : '连接中断'}
+                  {(person || (!!entries.length && room?.project)) && (
+                    <span className="truncate">· {person ? subtitle : room?.name}</span>
+                  )}
+                </small>
+              )}
+              {!mobile && subtitle && (
+                <small className={'truncate' + (branch ? ' branch' : '')} title={master && lead ? [subtitle,delegated].join('\n') : subtitle}>
+                  {subtitle}
+                </small>
+              )}
+            </div>
+          </div>
+          {room?.project && room.project.kind !== 'folder' && !mobile && (
+            <button
+              className="icon diff-trigger"
+              aria-label="查看改动"
+              title="查看改动"
+              aria-pressed={inspection?.id === room.id}
+              onClick={() =>
+                setInspection(inspection?.id === room.id ? undefined : { id: room.id })
+              }
+            >
+              <PanelRight size={18} />
+            </button>
+          )}
+          {room && !mobile && (
+            <div className="project-controls">
+              {collapsed && (!master || phone.active) && window.room.phone && (
                 <PairTrigger compact state={phone} onClick={() => setPopup('pair')} />
               )}
-              {!mobile && (
-                <LeadPicker
-                  key={room.id}
-                  room={room}
-                  entries={entries}
-                  lead={lead}
-                  members={members}
-                  dispatch={dispatch}
-                />
-              )}
-              {!mobile && (
-                <button
-                  className="icon"
-                  title="项目设置"
-                  aria-label="项目设置"
-                  onClick={() => setPopup('settings')}
-                >
-                  <Settings2 size={18} />
-                </button>
-              )}
-            </>
+              {!room.chat && leadPicker}
+              {!master && !focus && team.length>1 &&
+                <ChatTrigger room={room} members={team} open={()=>setPopup('group')}/>}
+              <button
+                className={master ? 'scope-trigger' : 'icon team-settings'}
+                title={master ? room.name + "设置" : "项目设置"}
+                aria-label={master ? room.name + "设置" : "项目设置"}
+                onClick={() => setPopup('settings')}
+              >
+                <Sliders size={18} />{master && <span>助理设置</span>}
+              </button>
+            </div>
           )}
-          {mobile && (
-            <button
-              className="icon"
-              aria-label="断开连接"
-              title="断开连接"
-              onClick={() => window.room.disconnect?.()}
-            >
-              <Unplug size={18} />
+          {!mobile && collapsed && (
+            <button className="icon" title="设置" aria-label="设置" onClick={() => setPopup('preferences')}>
+              <Gear size={18} />
             </button>
           )}
         </header>
@@ -335,134 +744,268 @@ export function Workspace({
             手机请求连接，请核对配对码
           </button>
         )}
-        {firstWaiting && (
-          <button className="waiting" onClick={() => select(firstWaiting.roomId)}>
-            {rooms.find((r) => r.id === firstWaiting.roomId)?.name} 有待处理的权限请求，点击查看
+        {!!hiddenAlerts.length && (
+          <div className="hidden-alerts">
+            {hiddenAlerts.map(({entry, reason}) => (
+              <button key={entry.id} className="waiting" onClick={() => locate(entry.roomId, entry.id)}>
+                {reason} · {snapshot.members.find(m => m.id === entry.memberId)?.name}
+              </button>
+            ))}
+          </div>
+        )}
+        {firstWaiting && waitingName && (
+          <button className="waiting" title={waitingLabel} aria-label={waitingLabel}
+            onClick={() => locate(firstWaiting.roomId, firstWaiting.id)}>
+            <span className="pending-permission">
+              <span className="truncate">{waitingName}</span>
+              {waitingMember && <> · <span className="truncate">{waitingMember}</span></>}
+              <span> 请求授权</span>
+            </span>
           </button>
         )}
-        {room ? (
+        {scanError && (
+          <button className="waiting" onClick={scan} disabled={pending} aria-label="重试扫描">
+            <span>{scanError}</span> · 重试扫描
+          </button>
+        )}
+        <Failure error={error || creating.error} />
+        {draftLoadFailed && <p className="failure" role="alert">
+          无法读取草稿。退出 wim 后，本次编辑的内容可能会丢失。
+          <button className="confirm-version" onClick={retryDraftLoad}>重试恢复</button>
+        </p>}
+        {projectError && <p className="failure" role="alert">
+          {projectError}
+          <button className="confirm-version" onClick={() => retryProject.current?.()}>重试</button>
+        </p>}
+        {room && master && team.length > 0 && !lead && !entries.length && !hasDraft(draft) ? (
+          <div className="setup">
+            {team.some(canDelegate) ? (
+              <button className="btn primary" onClick={() => setPopup('settings')}
+                title={'为' + room.name + '选择角色'} aria-label={'为' + room.name + '选择角色'}>
+                <NameLabel prefix="为" name={room.name} suffix="选择角色" />
+              </button>
+            ) : (
+              <>
+                <Avatar member={team[0]!} />
+                <h2>在项目中使用 {team[0]!.description || team[0]!.name}</h2>
+                <div className="action-row">
+                  <button className="btn primary" onClick={enterProject}>选择项目文件夹</button>
+                  <button className="btn secondary" onClick={() => setPopup('lead')}>接入供应商</button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : room && !team.length && !entries.length && !hasDraft(draft) ? (
+          <div className="setup">
+            <FolderSearch size={28} />
+            <h2>未找到本机编程工具</h2>
+            {!mobile && (
+              <div className="action-row">
+                {!scanError && <button className="btn primary" onClick={scan} disabled={pending}>
+                  <RefreshCw size={15} />
+                  {pending ? '扫描中…' : '重新扫描'}
+                </button>}
+                <button className="btn secondary" onClick={() => setPopup('lead')}>
+                  接入供应商
+                </button>
+              </div>
+            )}
+            {scanResult && (
+              <p role="status" className="hint">
+                {scanResult}
+              </p>
+            )}
+          </div>
+        ) : room ? (
           <>
-            <Conversation
-              key={room.id}
-              room={room}
-              entries={entries}
-              members={snapshot.members}
-              live={live}
-              tasksOnly={tasksOnly}
-              dispatch={dispatch}
-              onEdit={setEdit}
-              onReply={(question) => {
-                compose(
-                  '关于“' + question.result + '”\n',
-                  question.memberId === room.leadId ? undefined : question.memberId,
-                )
-                focusInput()
-              }}
-              draft={draft.text}
-              sent={sent}
-              onShowAll={showAll}
-              recipient={to}
-              onConnect={!mobile && !draft.to && !lead?.driver ? () => setPopup('lead') : undefined}
-            />
-            <Composer
-              key={'composer-' + room.id}
+            <FileNavigation.Provider value={navigation}>
+              <ChatNavigation.Provider value={mobile ? undefined : chatReference}>
+              <Conversation
+                key={readingKey}
+                readingKey={readingKey}
+                focus={focus}
+                ref={focusEntry}
+                snapshot={snapshot}
+                summaries={summaries}
+                waits={waits}
+                locate={locate}
+                places={places}
+                room={room}
+                entries={visible}
+                allEntries={entries}
+                members={snapshot.members}
+                live={live}
+                onQuote={quoteReply}
+                onEdit={
+                  hasDraft(draft)
+                    ? undefined
+                    : (entry) => {
+                      resume(entry.memberId, {
+                        text: entry.text,
+                        quote: entry.post?.quote,
+                      }, entry.post?.contact || (!!entry.direct && !room.chat))
+                    }
+                }
+                dispatch={dispatch}
+                onReply={hasDraft(draft) ? undefined : answerQuestion}
+                draft={draft.text}
+                sent={sent[readingKey] ?? 0}
+              />
+              </ChatNavigation.Provider>
+            </FileNavigation.Provider>
+            {person?.archived && !hasDraft(draft) ? <div className="archived-contact">角色已归档</div> : <Composer
+              key={'composer-' + key}
+              switching={creating.pending}
               room={room}
               input={input}
               members={team}
-              text={draft.text}
-              starter={!entries.length && !tasksOnly}
+              draft={draft}
+              quoteSource={quoteSource}
+              onDirectoryError={watched && window.room.refresh ? () => retryProject.current?.() : undefined}
+              directoryBlocked={directoryBlocked}
+              removeQuote={() => changeDraft({ ...draft, quote:undefined, staleQuote:undefined })}
+              onOpen={!master && !mobile && collapsed && !room.project ? enterProject : undefined}
+              onSettings={() => setPopup('settings')}
               recipient={to}
-              direct={Boolean(draft.to)}
-              onChange={compose}
-              busy={entries.some(
-                (e) =>
-                  e.memberId === to?.id && ['running', 'stopping', 'queued'].includes(e.status),
-              )}
+              mentioned={mentioned[0]}
+              groupOwner={owner}
+              permissions={permissionMenu}
+              onPermission={(row,option)=>setPermissions(previous=>rememberPermission(previous,row,option))}
+              direct={!!target?.direct}
+              contact={!!focus}
+              toGroup={toGroup}
+              problem={problem}
+              onConfirm={problem && !draftBlocker(draft, room, to, team, !!focus)
+                ? () => changeDraft(confirmDraftVersions(draft, room, to, team, !!focus))
+                : undefined}
+              onChange={changeDraft}
+              onPick={pick}
+              active={active}
+              blocker={blocker}
               dispatch={dispatch}
-              onSent={() => {
-                setTasksOnly(false)
-                setSent((count) => count + 1)
+              onSent={(toGroup, stillHere) => {
+                const cleared = setCompose(state => clearSubmitted(state, room, address, draft))
+                if (!cleared || !stillHere) return false
+                if (toGroup) {
+                  const groupKey = draftKey(room.id, '')
+                  const prior = places.get(groupKey)
+                  if (prior) places.set(groupKey, { ...prior, top: undefined })
+                  focusMember(room)
+                } else setSent(old => ({ ...old, [readingKey]: (old[readingKey] ?? 0) + 1 }))
+                return true
               }}
-              onTask={() => setEdit({ text: draft.text, fromComposer: true })}
-            />
-            {edit && (
-              <TaskDialog
-                room={room}
-                initial={edit}
-                previous={entries.find((e) => e.id === edit.entry?.originId && e.kind === 'task')}
-                members={team}
-                preferred={edit.fromComposer ? draft.to : undefined}
-                dispatch={dispatch}
-                onClose={(saved) => {
-                  if (saved && edit.fromComposer) compose('', lead ? undefined : draft.to)
-                  setEdit(undefined)
-                }}
-              />
-            )}
+            />}
           </>
         ) : (
           <div className="launch">
             {mobile ? (
               <p className="hint">请在电脑端创建项目</p>
             ) : (
-              <button className="btn primary" onClick={() => setPopup('project')}>
-                创建第一个项目
-              </button>
+              <div className="row">
+                <button className="btn secondary" onClick={() => setPopup('newAssistant')}>创建助理</button>
+                <button className="btn primary" onClick={() => setPopup('project')}>创建第一个项目</button>
+              </div>
             )}
           </div>
         )}
       </main>
-      {popup === 'pair' && room && !mobile && (
-        <PairDialog
-          room={rooms.find((r) => r.id === phone.roomId) ?? room}
-          state={phone}
-          onUpdate={setPhone}
-          onClose={close}
+      {room && room.project?.kind !== 'folder' && inspection?.id === room.id && (
+        <ChangePanel
+          target={inspection}
+          key={room.id}
+          roomId={room.id}
+          completed={(projectRuns?.length ?? 0) - Number(!!latestWrite)}
+          lastEdit={lastEdit}
+          onClose={() => setInspection(undefined)}
         />
       )}
-      {popup === 'project' && (
-        <NewProject
-          members={members}
-          currentLead={room?.leadId}
-          dispatch={dispatch}
-          onClose={close}
-          onCreated={select}
-        />
+      {popup === 'group' && room && !master && (
+        <ChatMembers room={room} current={to} members={team} close={dismissPopup} dispatch={dispatch}
+          saved={member=>{
+            setCompose(state=>pickRecipient(state,room,member))
+            dismissPopup()
+            requestAnimationFrame(()=>input.current?.focus())
+          }} />
       )}
-      {popup === 'settings' && room && (
-        <ProjectSettings
+      {popup === 'rename' && room && (
+        <Dialog title="重命名聊天" onClose={dismissPopup}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const value = String(new FormData(e.currentTarget).get('title') || '').trim()
+              void run(async () => {
+                await dispatch({ type: 'renameChat', roomId: room.id, from: room.title ?? '', title: value })
+                dismissPopup()
+              })
+            }}
+          >
+            <label className="field">
+              聊天名称
+              <input
+                name="title"
+                maxLength={70}
+                defaultValue={title || thread?.title}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+            <div className="action-row">
+              <button className="btn subtle" type="button" onClick={dismissPopup}>
+                取消
+              </button>
+              <button className="btn primary" disabled={pending}>保存</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </div>
+    </Activity>
+    {settings && (
+        <Settings
+          launch={settings}
           room={room}
+          snapshot={snapshot}
           members={members}
+          grouped={grouped}
+          projects={projects}
+          remembered={rememberedThread}
+          phone={phone}
+          setPhone={setPhone}
+          catalog={catalog}
+          scan={scan}
+          scanning={pending}
+          result={scanError || scanResult}
+          openProject={() => openProject({ stay: true })}
           dispatch={dispatch}
-          onClose={close}
-          canDelete={rooms.length > 1 && phone.roomId !== room.id}
-          onDeleted={() => {
-            setDrafts((current) => {
-              const rest = { ...current }
-              delete rest[room.id]
-              return rest
-            })
-            const next = rooms.find((r) => r.id !== room.id)
-            if (next) select(next.id)
-            close()
+          close={() => {
+            const trigger = settingsOpener.current
+            settingsOpener.current = null
+            flushSync(dismissPopup)
+            const target = trigger?.isConnected ? trigger : input.current
+            target?.focus({ preventScroll: true })
+          }}
+          created={id => {
+            settingsOpener.current = null
+            select(id)
+            dismissPopup()
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+          removed={id => {
+            const prefix = draftKey(id, '')
+            for (const key of places.keys()) if (key.startsWith(prefix)) places.delete(key)
+            if (selection.id === id || room?.id === id) {
+              const next = rooms.find(r => r.id !== id && isCoordinator(r)) ?? rooms.find(r => r.id !== id)
+              select(next?.id ?? '')
+            }
           }}
         />
       )}
-      {(popup === 'member' || popup === 'lead') && (
-        <AddMember
-          dispatch={dispatch}
-          onClose={close}
-          leadFor={popup === 'lead' ? room?.id : undefined}
-        />
-      )}
-      {typeof popup === 'object' && (
-        <MemberDetails member={popup} dispatch={dispatch} onClose={close} />
-      )}
-    </div>
+    </MemberNames>
   )
 }
 
 function LeadPicker({
+  threadOnly,
+  configure,
   room,
   entries,
   lead,
@@ -472,25 +1015,41 @@ function LeadPicker({
   room: Room
   entries: Entry[]
   lead?: Member
+  threadOnly: boolean
+  configure: () => void
   members: Member[]
   dispatch: Dispatch
 }) {
   const { pending, run, error } = useAction()
-  const [nextLead, setNextLead] = useState<Member>()
+  const short = useMemberName()
+  const [nextLead, setNextLead] = useState<Member | null>()
+  const role = threadOnly ? '聊天负责人' : '项目负责人'
   return (
     <>
-      <label className="lead-picker" title="切换主控">
-        <span>主控</span>
-        <strong className="truncate">{lead?.name ?? '自行点名'}</strong>
-        <ChevronDown size={14} />
+      <label
+        className="lead-picker"
+        title={lead ? '更换' + role + ' · ' + lead.name : '指定' + role}
+      >
+        <span>{lead ? role : '手动选择成员'}</span>
+        {lead && <strong className="truncate" aria-label={lead.name}>{short(lead)}</strong>}
+        <ChevronDown size={12} />
         <select
-          aria-label="主 Agent"
+          aria-label={role}
           disabled={pending}
           value={lead?.id ?? ''}
           onChange={(e) => {
             const memberId = e.target.value
+            if (memberId === ':settings') return configure()
+            if (
+              !memberId &&
+              room.leadId &&
+              affectedHandoffs(entries, [room], { ...room, leadId: '' }) > 0
+            ) {
+              setNextLead(null)
+              return
+            }
             const candidate = members.find((m) => m.id === memberId)
-            if (entries.length && candidate && candidate.id !== room.leadId) {
+            if (entries.some(e => e.roomId === room.id) && candidate && candidate.id !== room.leadId) {
               setNextLead(candidate)
               return
             }
@@ -499,20 +1058,22 @@ function LeadPicker({
             })
           }}
         >
-          <option value="">自行点名</option>
+          <option value="">手动选择成员</option>
           {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-              {!m.driver ? ' · 模拟' : ''}
+            <option key={m.id} value={m.id} title={m.name} aria-label={m.name}>
+              {short(m)}
             </option>
           ))}
+          {room.team && <option value=":settings">管理项目成员…</option>}
         </select>
       </label>
-      {nextLead && (
+      {nextLead !== undefined && (
         <Handover
           room={room}
           entries={entries}
           to={nextLead}
+          threadOnly={threadOnly}
+          lead={lead}
           dispatch={dispatch}
           onClose={() => setNextLead(undefined)}
         />

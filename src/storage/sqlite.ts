@@ -1,46 +1,26 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { initialSnapshot, modified, type Store, type NativeFact } from '../app/ports.ts'
-import type { Command, Entry, Room, Snapshot, Member } from '../app/public.ts'
+import type { Command, Entry, Room, Snapshot, Member, ExecutionStep } from '../app/public.ts'
 
-// Existing 0.1 installs retain rows and request IDs. No credentials in the database.
-const baseSchema = `
-  CREATE TABLE state (revision INTEGER NOT NULL);
-  INSERT INTO state VALUES (0);
-  CREATE TABLE receipts (id TEXT PRIMARY KEY);
-  CREATE TABLE members (id TEXT PRIMARY KEY, name TEXT, description TEXT, canWrite INTEGER);
-  CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT, leadId TEXT, createdAt INTEGER);
-  CREATE TABLE entries (
-    id TEXT PRIMARY KEY, roomId TEXT, memberId TEXT, kind TEXT, text TEXT, status TEXT,
-    version INTEGER, createdAt INTEGER, updatedAt INTEGER, result TEXT, error TEXT, originId TEXT
-  );`
-
-const extra = {
-  members: 'driver executable args home model archived',
-  rooms: 'project designerId executorId reviewerId',
-  entries: 'direct project worktree diff files blocked applied reportTo proposal',
-}
-
-const taskFields =
-  'role criteria returnResult tests recovery external externalNote question capability inPlace reportIds previousStatus startedAt'
-
-const columns = {
-  members: 'id name description canWrite',
-  rooms: 'id name leadId createdAt',
-  entries: 'id roomId memberId kind text status version createdAt updatedAt result error originId',
-}
+import { columns, tables, boolean, setup, setupChats, schemaVersion } from './schema.ts'
 type Table = keyof typeof columns
-const tables = Object.keys(columns) as Table[]
-const boolean = new Set([
-  'canWrite',
-  'archived',
-  'direct',
-  'applied',
-  'returnResult',
-  'question',
-  'inPlace',
-  'external',
+const structured = new Set([
+  'args',
+  'project',
+  'reportIds',
+  'persona',
+  'actor',
+  'cooperation',
+  'team',
+  'coordinated',
+  'relay',
+  'authority',
+  'grant',
+  'chat',
+  'post',
+  'plan',
+  'inference',
 ])
-const structured = new Set(['args', 'files', 'project', 'reportIds'])
 
 function decode(row: Record<string, unknown>) {
   const record: Record<string, unknown> = {}
@@ -48,10 +28,9 @@ function decode(row: Record<string, unknown>) {
     if (v === null) continue
     record[k] = boolean.has(k) ? Boolean(v) : structured.has(k) ? JSON.parse(String(v)) : v
   }
-  if (record.files) {
-    const { files, diff, blocked, ...entry } = record
-    return { ...entry, changes: { files, diff, blocked } }
-  }
+  // Previous versions stored automatic reviewers in team JSON. Leave prior
+  // transcripts intact and keep obsolete fields out of editable assignments.
+  if (Array.isArray(record.team)) for (const row of record.team) delete row.reviewerId
   return record
 }
 
@@ -62,53 +41,51 @@ export class SQLiteStore implements Store {
     this.db = new DatabaseSync(filename)
     try {
       const version = Number(this.db.prepare('PRAGMA user_version').get()!.user_version)
-      if (version > 3) throw new Error('数据库版本较新，请升级 Miwi')
-      this.db.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=WAL;')
-      if (version > 0 && version < 3 && filename !== ':memory:')
-        this.db.prepare('VACUUM INTO ?').run(filename + '.v' + version + '-' + Date.now() + '.bak')
-      if (version < 3)
+      if (version !== schemaVersion) {
+        if (version !== 0 || this.db.prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' LIMIT 1",
+        ).get()) throw Error('数据库格式不受支持，仅支持版本 ' + schemaVersion)
         this.transaction('BEGIN IMMEDIATE', () => {
-          if (version < 2) {
-            if (!version) this.db.exec(baseSchema)
-            for (const table of tables)
-              for (const field of extra[table].split(' ')) {
-                this.db.exec(
-                  `ALTER TABLE ${table} ADD COLUMN ${field} ${boolean.has(field) ? 'INTEGER' : 'TEXT'}`,
-                )
-              }
-            this.db.exec(
-              'CREATE TABLE sessions (key TEXT PRIMARY KEY, handle TEXT NOT NULL); PRAGMA user_version=2',
-            )
-          }
-          for (const field of taskFields.split(' '))
-            this.db.exec(
-              'ALTER TABLE entries ADD COLUMN ' +
-                field +
-                (boolean.has(field) || field === 'startedAt' ? ' INTEGER' : ' TEXT'),
-            )
-          this.db.exec(`
-            ALTER TABLE receipts ADD COLUMN operation TEXT;
-            ALTER TABLE receipts ADD COLUMN roomId TEXT;
-            CREATE TABLE attempts (entryId TEXT PRIMARY KEY,pid INTEGER,sessionId TEXT,turnId TEXT,state TEXT,tests TEXT);
-            CREATE TABLE identities (memberId TEXT PRIMARY KEY,identity TEXT NOT NULL);
-            PRAGMA user_version=3;
-          `)
-          if (version) return this.read()
+          setup(this.db)
           const seed = initialSnapshot()
           this.save(seed)
           return seed
         })
+      }
+      this.db.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=WAL;')
+      setupChats(this.db)
     } catch (error) {
       this.db.close()
       throw error
     }
   }
 
-  // Native handles are private to the task process and are not part of a snapshot.
+  saveStep(entryId: string, step: ExecutionStep) {
+    // Older clients can still open this history as an ordinary progress note.
+    const record = step.kind === 'thinking' ? { ...step, kind: 'update', noteKind: step.kind } : step
+    this.db
+      .prepare('INSERT OR REPLACE INTO execution_steps VALUES (?,?,?)')
+      .run(entryId, step.index, JSON.stringify(record))
+  }
+
+  steps(entryId: string): ExecutionStep[] {
+    return this.db
+      .prepare('SELECT data FROM execution_steps WHERE entryId=? ORDER BY position')
+      .all(entryId)
+      .map((row) => {
+        const step = JSON.parse(String(row.data))
+        if (step.kind === 'update' && step.noteKind === 'thinking') {
+          step.kind = step.noteKind
+          delete step.noteKind
+        }
+        return step
+      })
+  }
+
+  // Native handles are private to the agent process and are not part of a snapshot.
   session(key: string): string | undefined {
     return this.db.prepare('SELECT handle FROM sessions WHERE key=?').get(key)?.handle as
-      | string
-      | undefined
+      string | undefined
   }
   remember(key: string, handle: string) {
     this.db.prepare('INSERT OR REPLACE INTO sessions VALUES (?,?)').run(key, handle)
@@ -116,22 +93,15 @@ export class SQLiteStore implements Store {
 
   fact(id: string): NativeFact {
     const row = this.db
-      .prepare('SELECT pid,sessionId,turnId,state,tests FROM attempts WHERE entryId=?')
+      .prepare('SELECT pid,sessionId,turnId,state FROM attempts WHERE entryId=?')
       .get(id)
     return row ? Object.fromEntries(Object.entries(row).filter(([, v]) => v != null)) : {}
   }
   observe(id: string, update: NativeFact) {
     const row = { ...this.fact(id), ...update }
     this.db
-      .prepare('INSERT OR REPLACE INTO attempts VALUES (?,?,?,?,?,?)')
-      .run(
-        id,
-        row.pid ?? null,
-        row.sessionId ?? null,
-        row.turnId ?? null,
-        row.state ?? null,
-        row.tests ?? null,
-      )
+      .prepare('INSERT OR REPLACE INTO attempts VALUES (?,?,?,?,?)')
+      .run(id, row.pid ?? null, row.sessionId ?? null, row.turnId ?? null, row.state ?? null)
   }
   identity(memberId: string) {
     return this.db.prepare('SELECT identity FROM identities WHERE memberId=?').get(memberId)
@@ -149,8 +119,17 @@ export class SQLiteStore implements Store {
   private read(): Snapshot {
     const revision = Number(this.db.prepare('SELECT revision FROM state').get()!.revision)
     if (this.cached?.revision === revision) return this.cached
-    const rows = (table: Table) =>
-      this.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(decode)
+    const rows = (table: Table) => {
+      const detail = table === 'entries'
+        ? `, (SELECT max(position)+1 FROM execution_steps WHERE entryId=entries.id) AS stepCount,
+              (SELECT data FROM group_plans WHERE entryId=entries.id) AS plan,
+              (SELECT data FROM inference WHERE entryId=entries.id) AS inference,
+              (SELECT data FROM deliveries JOIN posts ON postId = posts.id WHERE entryId=entries.id) AS post`
+        : table === 'rooms'
+          ? `, (SELECT data FROM chats WHERE roomId=rooms.id) AS chat,
+               (SELECT title FROM chat_titles WHERE roomId=rooms.id) AS title` : ''
+      return this.db.prepare(`SELECT *${detail} FROM ${table} ORDER BY rowid`).all().map(decode)
+    }
     return {
       revision,
       members: rows('members') as unknown as Member[],
@@ -165,20 +144,30 @@ export class SQLiteStore implements Store {
     if (!existing) return false
     if (existing.operation && existing.operation !== this.operation(command))
       throw Error('此请求编号对应的内容不同')
-    if (
-      existing.operation &&
-      ['chat', 'review', 'handover'].includes(command.type) &&
-      'text' in command &&
-      this.db.prepare('SELECT text FROM entries WHERE id=?').get(id)?.text !== command.text
-    )
+    const text = command.type === 'chat' || command.type === 'handover' ? command.text :
+      command.type === 'setScope' ? command.handoverText : undefined
+    if (existing.operation && text !== undefined &&
+      this.db.prepare('SELECT text FROM entries WHERE id=?').get(id)?.text !== text)
+      throw Error('此请求编号对应的内容不同')
+    if (existing.operation && command.type === 'chat' && command.quote &&
+      this.db.prepare("SELECT json_extract(data,'$.quote.text') AS text FROM posts WHERE id=?")
+        .get(id)?.text !== command.quote.text)
       throw Error('此请求编号对应的内容不同')
     return true
   }
   private operation(command: Command) {
-    // Immutable message text already has its own row. Only mutable card edits need their original input.
-    if (command.type === 'chat' || command.type === 'review' || command.type === 'handover') {
+    // Check large immutable bodies from their original rows only on a duplicate.
+    if (command.type === 'chat' && command.quote) {
+      const { text, quote, ...fields } = command
+      return JSON.stringify({ ...fields, quote:[quote.entryId,quote.version,quote.part] })
+    }
+    if (command.type === 'chat' || command.type === 'handover') {
       const { text, ...fields } = command
       return JSON.stringify(fields)
+    }
+    if (command.type === 'setScope' && command.handoverText !== undefined) {
+      const { handoverText, ...fields } = command
+      return JSON.stringify({ ...fields, handover: true })
     }
     return JSON.stringify(command)
   }
@@ -230,27 +219,52 @@ export class SQLiteStore implements Store {
             .run(room.id)
           this.db.prepare('DELETE FROM sessions WHERE instr(key,?)=1').run(room.id + '_')
           this.db.prepare('UPDATE receipts SET operation=NULL WHERE roomId=?').run(room.id)
+          this.db
+            .prepare(
+              'DELETE FROM execution_steps WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)',
+            )
+            .run(room.id)
+          this.db.prepare('DELETE FROM group_plans WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
+          this.db.prepare('DELETE FROM inference WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
+          this.db.prepare('DELETE FROM deliveries WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
+          this.db.prepare('DELETE FROM posts WHERE roomId=?').run(room.id)
+          this.db.prepare('DELETE FROM chats WHERE roomId=?').run(room.id)
+          this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
           this.db.prepare('DELETE FROM entries WHERE roomId=?').run(room.id)
           this.db.prepare('DELETE FROM rooms WHERE id=?').run(room.id)
         }
+    }
+    if (next.rooms !== previous?.rooms) {
+      for (const room of modified(previous?.rooms ?? [], next.rooms)) {
+        const old = previous?.rooms.find(r => r.id === room.id)
+        if (room.title !== old?.title) {
+          if (room.title) this.db.prepare('INSERT OR REPLACE INTO chat_titles VALUES (?,?)').run(room.id, room.title)
+          else this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
+        }
+        if (room.chat && room.chat !== old?.chat)
+          this.db.prepare('INSERT OR REPLACE INTO chats VALUES (?,?)').run(room.id, JSON.stringify(room.chat))
+      }
+    }
+    for (let i = previous?.entries.length ?? 0; i < next.entries.length; i++) {
+      const { post, id, roomId } = next.entries[i]!
+      if (!post) continue
+      if (post.id === id)
+        this.db.prepare('INSERT INTO posts VALUES (?,?,?)').run(id, roomId, JSON.stringify(post))
+      this.db.prepare('INSERT INTO deliveries VALUES (?,?)').run(id, post.id)
     }
     for (const table of tables) {
       if (next[table] === previous?.[table]) continue
       const rows = modified<Room | Entry | Member>(previous?.[table] ?? [], next[table])
       if (!rows.length) continue
-      const fields = (
-        columns[table] +
-        ' ' +
-        extra[table] +
-        (table === 'entries' ? ' ' + taskFields : '')
-      ).split(' ')
+      const fields = columns[table]
       const statement = this.db.prepare(`INSERT OR REPLACE INTO ${table} (rowid,${fields.join(',')})
         VALUES ((SELECT rowid FROM ${table} WHERE id=?),${fields.map(() => '?').join(',')})`)
       for (const row of rows) {
-        const flat: Record<string, unknown> = {
-          ...row,
-          ...('changes' in row ? row.changes : undefined),
-        }
+        if ('plan' in row && row.plan)
+          this.db.prepare('INSERT OR REPLACE INTO group_plans VALUES (?,?)').run(row.id, JSON.stringify(row.plan))
+        if ('inference' in row && row.inference)
+          this.db.prepare('INSERT OR REPLACE INTO inference VALUES (?,?)').run(row.id, JSON.stringify(row.inference))
+        const flat: Record<string, unknown> = { ...row }
         const values = fields.map((key) => {
           const value = flat[key]
           if (value == null) return null

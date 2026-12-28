@@ -5,10 +5,13 @@ import { isIP } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import { join, extname } from 'node:path'
 import QRCode from 'qrcode'
-import { requestSchema } from '../app/requests.ts'
+import { parseRequest } from '../app/requests.ts'
 import {
+  contactMemberId,
+  withoutPaths,
   type Command,
   type LiveEvent,
+  type ExecutionStep,
   type PhoneAction,
   type PhoneState,
   type RoomUpdate,
@@ -37,32 +40,58 @@ export function address(value: string) {
   return { origin: u.origin, port, hostname, host, secure: u.protocol === 'https:' }
 }
 
-export function phoneCommand(command: Command, roomId: string) {
+export function phoneCommand(command: Command, roomId: string, includeContacts = false, shared?: ReadonlySet<string>) {
+  if (command.type === 'chat') {
+    if (command.contact && !includeContacts) return false
+    if (command.quote && shared && !shared.has(command.quote.entryId)) return false
+  }
+  if ('entryId' in command && shared && !shared.has(command.entryId)) return false
   return (
     'roomId' in command &&
     command.roomId === roomId &&
-    !('inPlace' in command && command.inPlace) &&
-    ['chat', 'draft', 'edit', 'approve', 'stop', 'retry', 'accept', 'resolve', 'review'].includes(
-      command.type,
-    )
+    !(command.type === 'chat' && command.approvals) &&
+    !(command.type === 'retry' && command.confirmAccess) &&
+    ['chat', 'stop', 'retry', 'resolve', 'answerHelp'].includes(command.type)
   )
 }
 
-export function redact(state: RoomUpdate, roomId: string): RoomUpdate {
+export function redact(state: RoomUpdate, roomId: string, includeContacts = false): RoomUpdate {
+  // A pairing contains one room. Its opaque worktree ID must survive entry-only updates.
+  const root = '电脑上的项目'
+  const projectRoot = state.rooms.find(r => r.id === roomId)?.project?.root
+  const assistant = state.rooms.some(r=>r.id===roomId && r.kind==='coordinator')
   const rooms = state.rooms
-    .filter((r) => r.id === roomId)
-    .map((r) => ({ ...r, project: r.project && { ...r.project, root: r.name } }))
+    .filter(r => r.id === roomId && !r.kind)
+    .map(({ coordinated, ...r }) => ({ ...r, project: r.project && { ...r.project, root } }))
   const entries = state.entries
-    .filter((e) => e.roomId === roomId)
-    .map((e) => ({
-      ...e,
-      worktree: undefined,
-      project: e.project && { ...e.project, root: '电脑上的项目' },
-    }))
+    .filter(e => !assistant && e.roomId === roomId && (includeContacts || !contactMemberId(e)))
+    .map(({ relay, ...e }) => {
+      const base = e.project?.root ?? relay?.targetRoot ?? projectRoot
+      const clean = (value: string) => withoutPaths(value, base, 'phone')
+      const c = e.cooperation
+      const text = clean(e.text)
+      return {
+        ...e,
+        text, result: clean(e.result), error: clean(e.error),
+        plan: undefined,
+        post: e.post && {
+          ...e.post,
+          approvals: undefined,
+          mentions: text === e.text ? e.post.mentions : undefined,
+          quote: e.post.quote && { ...e.post.quote, text:clean(e.post.quote.text) },
+        },
+        recovery: e.recovery && clean(e.recovery),
+        cooperation: c && {
+          ...c, progress: c.progress && clean(c.progress),
+          answer: c.answer && clean(c.answer), question: c.question && clean(c.question)
+        },
+        project: e.project && { ...e.project, root },
+      }
+    })
   const result = { revision: state.revision, rooms, entries, delta: state.delta }
   if (!('members' in state)) return result
   const members = state.members.map(
-    ({ id, name, description, canWrite, model, driver, archived }) => ({
+    ({ id, name, description, canWrite, model, driver, archived, persona }) => ({
       id,
       name,
       description,
@@ -70,9 +99,24 @@ export function redact(state: RoomUpdate, roomId: string): RoomUpdate {
       model,
       driver,
       archived,
+      ...(persona && {
+        persona: { originalName: persona.originalName, version: persona.version, instructions: '' },
+      }),
     }),
   )
   return { ...result, members }
+}
+
+function phoneStep(step: ExecutionStep) {
+  if (!step.sources && step.matches === undefined) return step
+  const { sources, matches, ...visible } = step
+  return visible
+}
+
+export function phoneLive(event: LiveEvent): LiveEvent {
+  if (event.type === 'step') return { ...event, step: phoneStep(event.step) }
+  if (event.type === 'resume') return { ...event, steps: event.steps.map(phoneStep) }
+  return event
 }
 
 type Api = (action: HostAction) => Promise<unknown>
@@ -103,13 +147,17 @@ export class PhoneServer {
   private cookie = ''
   private events?: ServerResponse
   private heartbeat?: NodeJS.Timeout
-  private entries = new Map<string, boolean>()
+  private entries = new Set<string>()
   private opening?: AbortController
-  constructor(
-    private dir: string,
-    private invoke: Api,
-    private changed: (state: PhoneState) => void,
-  ) {}
+  private readonly dir: string
+  private readonly invoke: Api
+  private readonly changed: (state: PhoneState) => void
+
+  constructor(dir: string, invoke: Api, changed: (state: PhoneState) => void) {
+    this.dir = dir
+    this.invoke = invoke
+    this.changed = changed
+  }
 
   private send(type: string, data: unknown) {
     this.events?.write('event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n')
@@ -124,17 +172,13 @@ export class PhoneServer {
       return
     }
     if (!this.info.connected || !this.events) return
-    const view = redact(state, this.info.roomId!)
-    for (const row of view.entries) this.entries.set(row.id, !row.inPlace)
+    const view = redact(state, this.info.roomId!, this.info.includeContacts)
+    for (const row of view.entries) this.entries.add(row.id)
     if (view.rooms.length || view.entries.length || 'members' in view) this.send('room', view)
   }
   live(event: LiveEvent) {
-    if (
-      !this.entries.has(event.entryId) ||
-      (event.type === 'permission' && !this.entries.get(event.entryId))
-    )
-      return
-    this.send('live', event)
+    if (!this.entries.has(event.entryId)) return
+    this.send('live', phoneLive(event))
   }
   stop() {
     this.opening?.abort()
@@ -157,7 +201,7 @@ export class PhoneServer {
         this.stop()
         throw Error('邀请已过期，请重新开启')
       }
-      this.info = { active: true, roomId: this.info.roomId, connected: true }
+      this.info = { active: true, roomId: this.info.roomId, connected: true, includeContacts: action.includeContacts === true }
       this.changed(this.info)
     }
     if (action.type === 'start') {
@@ -177,6 +221,7 @@ export class PhoneServer {
     const { origin, port, host, hostname, secure } = target
     const state = (await this.invoke({ type: 'snapshot' })) as Snapshot
     signal.throwIfAborted()
+    if (state.rooms.some(r => r.id === action.roomId && r.kind === 'coordinator')) throw Error('手机暂不支持跨项目助理，请先选择一个项目聊天')
     if (!state.rooms.some((r) => r.id === action.roomId)) throw Error('项目不存在')
     const handler = (req: IncomingMessage, res: ServerResponse) => {
       this.handle(req, res, origin, secure).catch((e) => {
@@ -278,14 +323,14 @@ export class PhoneServer {
       this.changed(this.info)
       res.setHeader(
         'Set-Cookie',
-        'rr=' + this.cookie + '; Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''),
+        'wim=' + this.cookie + '; Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''),
       )
       return reply({ pending: this.info.pending })
     }
-    if (!this.cookie || !req.headers.cookie?.split(/; */).includes('rr=' + this.cookie))
-      return reject()
+    const cookie = this.cookie
+    if (!cookie || !req.headers.cookie?.split(/; */).includes('wim=' + cookie)) return reject()
     if (req.method === 'GET' && route === '/api/status')
-      return reply({ pending: this.info.pending, connected: this.info.connected })
+      return reply({ pending: this.info.pending, connected: this.info.connected, includeContacts: this.info.includeContacts })
     if (!this.info.connected) return reject()
     if (req.method === 'GET' && route === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
@@ -299,7 +344,7 @@ export class PhoneServer {
       const snapshot = (await this.invoke({ type: 'snapshot' })) as Snapshot
       if (this.events !== res) return
       this.update(snapshot)
-      await this.invoke({ type: 'permissions' })
+      await this.invoke({ type: 'replay' })
       return
     }
     if (req.method !== 'POST') return reject()
@@ -308,15 +353,23 @@ export class PhoneServer {
       this.stop()
       return
     }
+    const paired = () => this.info.connected && this.cookie === cookie
     if (route === '/api/dispatch') {
-      const request = requestSchema.parse(await input(req))
-      if (!this.info.connected || !phoneCommand(request.command, roomId)) return reject()
-      await this.invoke({ type: 'dispatch', request, mobile: true })
+      const request = parseRequest(await input(req))
+      if (!paired() || !phoneCommand(request.command, roomId, this.info.includeContacts, this.entries)) return reject()
+      if (request.command.type === 'chat' || request.command.type === 'retry') request.command.paired = true
+      await this.invoke({ type: 'dispatch', request })
       return reply({ ok: true })
+    }
+    if (route === '/api/steps') {
+      const { entryId } = await input(req)
+      if (!paired() || !this.entries.has(entryId)) return reject()
+      const steps = await this.invoke({ type: 'steps', entryId }) as ExecutionStep[]
+      return reply(steps.map(phoneStep))
     }
     if (route === '/api/answer') {
       const { entryId, allow, requestId } = await input(req)
-      if (!this.entries.get(entryId) || typeof allow !== 'boolean') return reject()
+      if (!paired() || !this.entries.has(entryId) || typeof allow !== 'boolean') return reject()
       await this.invoke({ type: 'answer', entryId, allow, requestId })
       return reply({ ok: true })
     }

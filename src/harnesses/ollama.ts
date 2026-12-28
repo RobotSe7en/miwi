@@ -1,5 +1,7 @@
 import type { Harness, Job } from '../app/ports.ts'
 import { leadActions } from './shared/lead-tools.ts'
+import { publicNotes, publicReply } from './shared/notes.ts'
+import { stepsFor } from './shared/steps.ts'
 
 const api = 'http://127.0.0.1:11434/api/'
 async function local(method: string, init: RequestInit) {
@@ -22,7 +24,9 @@ interface ToolCall {
   function: { name: string; arguments: unknown }
 }
 
-async function stream(response: Response, onText?: Job['onText']) {
+async function stream(response: Response, job: Job, round: number) {
+  let { onText, onModel } = job
+  const notes = publicNotes(stepsFor(job))
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
   const calls: ToolCall[] = []
@@ -37,13 +41,25 @@ async function stream(response: Response, onText?: Job['onText']) {
       if (!line.trim()) continue
       const event = JSON.parse(line)
       if (event.error) throw new Error(String(event.error))
+      if (onModel && typeof event.model === 'string' && event.model) {
+        onModel(event.model)
+        onModel = undefined
+      }
+      // The standard thinking field is private. Accept only explicit summaries.
+      if (event.message?.thinking) job.onActivity?.('正在思考')
+      if (job.publicActivity)
+        notes.push('summary:' + round, event.message?.thinking_summary ?? event.message?.reasoning_summary)
       const text = event.message?.content
       if (text) {
+        job.onActivity?.('正在回复')
         onText?.(text)
         content += text
       }
       if (event.message?.tool_calls) calls.push(...event.message.tool_calls)
-      if (event.done) return { content, calls, truncated: event.done_reason === 'length' }
+      if (event.done) {
+        notes.flush()
+        return { content, calls, truncated: event.done_reason === 'length' }
+      }
     }
     if (done) throw new Error('Ollama 连接中断')
   }
@@ -63,7 +79,7 @@ export class OllamaHarness implements Harness {
     if (!match || match.remote_host || match.remote_model || /cloud/i.test(match.name))
       throw new Error('请使用本机已安装的离线模型')
     // A local alias can refer to a remote model. Inspect it before disclosing
-    // any user text, including ordinary chats and tasks without tools.
+    // any user text.
     const info = await (await post('show', { model: match.name }, signal)).json()
     if (info.remote_host || info.remote_model) throw new Error('请使用本机已安装的离线模型')
     const tools = Array.isArray(info.capabilities) && info.capabilities.includes('tools')
@@ -87,8 +103,8 @@ export class OllamaHarness implements Harness {
     this.checked = undefined
     signal.throwIfAborted()
     const { name: model, tools: supportsTools } = checked ?? (await this.installed(signal))
-    const actions =
-      job.kind === 'chat' && job.coordination && supportsTools ? leadActions(job.coordination) : []
+    const coordination = job.coordination ?? job.participation ?? job.group
+    const actions = supportsTools ? leadActions(coordination, job.projectChats) : []
     const tools = actions.length
       ? actions.map(({ name, description, input }) => ({
           type: 'function',
@@ -96,12 +112,14 @@ export class OllamaHarness implements Harness {
         }))
       : undefined
     job.onNative?.({ state: 'inProgress' })
-    const messages: object[] = [...(job.history ?? []), { role: 'user', content: job.text }]
+    const step = stepsFor(job)
+    const reply = publicReply(job, publicNotes(step))
+    const messages: object[] = [...(job.history ?? []), { role: 'user', content: reply.prompt }]
     let remaining = 8,
       result = ''
     while (true) {
       const response = await post('chat', { model, stream: true, messages, tools }, signal)
-      const { content, calls, truncated } = await stream(response, job.onText)
+      const { content, calls, truncated } = await stream(response, { ...job, onText: reply.push }, messages.length)
       if (truncated) {
         job.onNative?.({ state: 'failed' })
         throw new Error('Ollama 回复达到长度上限，请缩小任务或调高模型输出上限')
@@ -109,8 +127,9 @@ export class OllamaHarness implements Harness {
       result += content
       if (!tools || !calls.length) {
         job.onNative?.({ state: 'completed' })
-        return result
+        return reply.finish(result)
       }
+      reply.boundary()
       remaining -= calls.length
       if (remaining < 0) throw new Error('Ollama 本轮协调调用已达上限')
       messages.push({ role: 'assistant', content, tool_calls: calls })
@@ -118,10 +137,19 @@ export class OllamaHarness implements Harness {
         signal.throwIfAborted()
         const action = actions.find((a) => a.name === call.function.name)
         if (!action) throw new Error('Ollama 请求的工具不可用')
-        const answer = await action.run(call.function.arguments).catch((error) => {
-          if (error?.name !== 'ZodError') throw error
-          return '工具参数不符合定义，未执行。请只使用该工具声明的字段，提案编号由宿主分配。'
-        })
+        const id = String(messages.length)
+        step({ id, name: action.name, state: 'running', input: call.function.arguments })
+        const answer = await action.run(call.function.arguments).then(
+          (value) => {
+            step({ id, state: 'done', output: value })
+            return value
+          },
+          (error) => {
+            step({ id, state: 'failed' })
+            signal.throwIfAborted()
+            return action.failure(error)
+          },
+        )
         messages.push({ role: 'tool', tool_name: action.name, content: answer })
       }
     }

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import type { Harness, Job } from '../../app/ports.ts'
-import type { Member } from '../../app/public.ts'
-import { claude } from './claude.ts'
-import { copilot } from './copilot.ts'
+import { staticApprovals, type Member, type ModelCatalog } from '../../app/public.ts'
+import { claude, ClaudeSessionError } from './claude.ts'
+import { copilot, CopilotSessionError } from './copilot.ts'
 
 export class SdkHarness implements Harness {
   private readonly copilotProfile: { account?: string } = {}
@@ -13,6 +13,14 @@ export class SdkHarness implements Harness {
 
   probe(signal?: AbortSignal) {
     return this.request(undefined, signal)
+  }
+  async models(): Promise<ModelCatalog> {
+    const efforts =
+      this.member.driver === 'claude'
+        ? ['low', 'medium', 'high', 'xhigh', 'max']
+        : ['low', 'medium', 'high', 'xhigh']
+    const approvals = staticApprovals(this.member.driver)
+    return { models: [], efforts, ...(approvals && { approvals }) }
   }
 
   run(job: Job, signal: AbortSignal) {
@@ -23,14 +31,16 @@ export class SdkHarness implements Harness {
     signal?.throwIfAborted()
     const { driver, executable, model, home } = this.member
     if (!executable || !isAbsolute(executable)) throw new Error('请选择官方程序的绝对路径')
-    if (job && !job.cwd) throw new Error('需要独立工作目录')
+    if (job && !job.cwd) throw new Error('缺少工作目录')
     const { PATH, HOME, LANG, TMPDIR, USER } = process.env
     const env = { PATH, HOME, LANG, TMPDIR, USER }
-    if (driver === 'copilot')
-      return copilot(executable, home, model, env, this.copilotProfile, job, signal).catch(() => {
+    if (driver === 'copilot') {
+      return copilot(executable, home, model, env, this.copilotProfile, job, signal).catch(cause => {
         signal?.throwIfAborted()
+        if (cause instanceof CopilotSessionError) throw cause
         throw Error('Copilot 连接或请求失败，请检查程序路径、CLI 登录账号和模型设置')
       })
+    }
     if (driver !== 'claude') throw new Error('不支持该 SDK')
     if (!job) {
       const { stdout } = await promisify(execFile)(executable, ['--version'], {
@@ -47,15 +57,14 @@ export class SdkHarness implements Harness {
         'Claude Code ' +
         (version || '版本未知') +
         (process.env.ANTHROPIC_API_KEY
-          ? ' · 已配置 API Key，未发起推理'
-          : ' · 请在启动环境配置 ANTHROPIC_API_KEY')
+          ? ' · 已配置 API Key，未向模型发送消息'
+          : ' · 沿用 CLI 登录，未向模型发送消息')
       )
     }
-    if (!process.env.ANTHROPIC_API_KEY)
-      throw new Error('Claude Agent SDK 需要在启动环境配置 ANTHROPIC_API_KEY')
-    return claude(executable, home, model, env, job, signal!).catch(() => {
+    return claude(executable, home, model, env, job, signal!).catch((error) => {
       signal?.throwIfAborted()
-      throw Error('Claude 请求失败，请检查模型、API 地址和账户设置')
+      if (error instanceof ClaudeSessionError) throw error
+      throw Error('Claude 请求失败，请检查模型、API 地址和账号设置')
     })
   }
 }

@@ -1,13 +1,9 @@
-import type { Snapshot, ProjectInfo, ChangeSet } from './public.ts'
+import { DEFAULT_COORDINATOR_ID, DEFAULT_COORDINATOR_NAME } from '../core/relay.ts'
+import type { Snapshot, ProjectInfo, ExecutionStep, CheckCounts, ChangeSet, Inference } from './public.ts'
 export type { ProjectInfo, ChangeSet } from './public.ts'
 export interface Workspaces {
-  currentDiff?(project: ProjectInfo): Promise<ChangeSet>
   inspect(directory: string): Promise<ProjectInfo>
-  create(project: ProjectInfo, taskId: string): Promise<string>
-  diff(worktree: string, base: string): Promise<ChangeSet>
-  apply(project: ProjectInfo, worktree: string, changes: ChangeSet): Promise<void>
-  patch(worktree: string, patch: string): Promise<void>
-  remove(root: string, worktree: string): Promise<void>
+  diffSnapshot(project: ProjectInfo, file?: string): Promise<ChangeSet>
 }
 
 // Storage and incremental updates share the same row identity rule. A deletion shifts array
@@ -34,13 +30,26 @@ export interface Store {
 export function initialSnapshot(): Snapshot {
   return {
     revision: 0,
-    members: [
-      { id: 'sage', name: 'Sage', description: '规划与讨论', canWrite: false },
-      { id: 'forge', name: 'Forge', description: '实施与验证', canWrite: true },
-    ],
-    rooms: [{ id: 'demo', name: '我的工作区', leadId: 'sage', createdAt: 0 }],
+    members: [],
+    rooms: [{ id: DEFAULT_COORDINATOR_ID, kind: 'coordinator', name: DEFAULT_COORDINATOR_NAME, leadId: '', createdAt: 0 }],
     entries: [],
   }
+}
+
+export type StepUpdate = {
+  id: string
+  state: ExecutionStep['state']
+  outputDelta?: string
+  counts?: CheckCounts[]
+} & Partial<Omit<ExecutionStep, 'index' | 'at' | 'endedAt' | 'outputOffset'>>
+
+// A single-use reference to a quiet native connection, scoped to one session.
+// No protocol frames, child processes, or session handles go to the UI.
+export interface LiveSession {
+  readonly sessionId: string
+  readonly available: boolean
+  append(job: Job, signal: AbortSignal): Promise<string>
+  close(): void
 }
 
 // The adapter receives one addressed message, never an entire room transcript.
@@ -49,19 +58,32 @@ export interface Job {
   roomId: string
   memberId: string
   text: string
-  kind: 'chat' | 'task'
+  effort?: string
+  approval?: string
   cwd?: string
   history?: { role: string; content: string }[]
   sessionId?: string
   onSession?: (id: string) => void
-  onText?: (delta: string) => void
-  onPermission?: (description: string) => Promise<boolean>
+  onIdle?: (session: LiveSession) => void
+  onText?: (delta: string, replace?: boolean) => void
+  onPermission?: (description: string, revoked?: AbortSignal) => Promise<boolean>
   coordination?: LeadTools
+  projectChats?: ProjectChats
+  participation?: ParticipantTools
+  group?: GroupTools
+  // Extra display data belongs to the public turn, never a private routing plan.
+  publicActivity?: boolean
+  onActivity?: (text: string) => void
+  onStep?: (step: StepUpdate) => void
+  onModel?: (model: string) => void
+  onUsage?: (usage: NonNullable<Inference['usage']>) => void
+  onIdentity?: (identity: string) => void
   onNative?: (fact: NativeFact) => void
   mcp?: { command: string; args: string[] }
 }
 export interface Harness {
-  probe?(signal?: AbortSignal, stamp?: string): Promise<string>
+  probe?(signal?: AbortSignal): Promise<string>
+  models?(): Promise<import('./public.ts').ModelCatalog>
   run(job: Job, signal: AbortSignal): Promise<string>
 }
 
@@ -71,37 +93,70 @@ export interface SessionMemory {
 }
 
 export interface Coordinator {
-  run(
-    entry: import('./public.ts').Entry,
-    signal: AbortSignal,
-    started: (worktree: string) => void,
-  ): Promise<RunReport>
+  synchronize?(state: Snapshot): void
+  run(entry: import('./public.ts').Entry, signal: AbortSignal): Promise<RunReport>
 }
 export interface RunReport {
+  plan?: import('../core/model.ts').GroupPlan
+  inference?: Inference
+  followup?: import('../core/discussion.ts').Followup
+  checks?: CheckCounts[]
+  stepCount?: number
+  model?: string
   result: string
-  tests?: string
   uncertain?: boolean
-  changes?: ChangeSet
-  proposal?: string
   error?: string
 }
 
-export interface Proposal {
+export class UnknownRecipient extends Error {}
+// Only fixed, public instructions may cross the harness boundary. Never
+// include a rejected argument, provider exception, project path or excerpt.
+export class ToolInputError extends Error {}
+export interface Delegation {
   text: string
+  memberId: string
+  criteria?: string
+}
+export interface ProjectDelegation {
+  projectId: string
   memberId?: string
-  role?: 'design' | 'execute' | 'review'
+  text: string
   criteria?: string
 }
 export interface LeadTools {
+  describeCall?(name: string, input: unknown): string | undefined
+  projectIds?: string[]
+  sendProject?(input: ProjectDelegation): Promise<string>
   roster: string
-  propose(p: Proposal): Promise<string>
+  delegate(p: Delegation): Promise<string>
   ask(question: string): Promise<string>
-  read(taskId?: string): string
+  read(workId?: string): string
 }
+export interface ProjectChats {
+  scope: '全部项目' | '当前项目' | '已勾选项目'
+  title?(chatId: string): string | undefined
+  list(input: { project?: string; offset?: number }): string
+  search(input: { query: string; project?: string; chatId?: string; offset?: number }): string
+  read(input: { chatId: string; at?: number }): string
+}
+export interface ParticipantTools {
+  read(workId?: string): string
+  publish(summary: string): Promise<string>
+  requestHelp?(question: string): Promise<string>
+  answerHelp?(answer: string): Promise<string>
+}
+export interface GroupTools {
+  roster: string
+  memberIds: string[]
+  followupFrom?: 'discussion' | 'response'
+  explore?(memberId: string): Promise<string>
+  describeCall(name: string, input: unknown): string | undefined
+  mention(message: { memberId: string; text: string; quote?: string }): Promise<string>
+}
+export type CollaborationTools = LeadTools | ParticipantTools | GroupTools
 export interface NativeFact {
   pid?: number
   sessionId?: string
   turnId?: string
   state?: string
-  tests?: string
 }

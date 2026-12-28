@@ -7,6 +7,11 @@ const pin = document.querySelector('#pin')!
 const form = document.querySelector('form')!
 const invite = location.hash.slice(1)
 history.replaceState(null, '', '/')
+// Scanning the next QR code in a tab that just disconnected can change only
+// the fragment. Start clean so the previous pairing cannot retain its scope.
+window.addEventListener('hashchange', () => {
+  if (location.hash && document.body.classList.contains('pairing')) location.reload()
+})
 if ('serviceWorker' in navigator)
   void navigator.serviceWorker.register('/sw.js').catch(() => {
     /* Installation is optional. */
@@ -45,6 +50,7 @@ const desktopOnly = async (): Promise<never> => {
 
 function end(message = '连接已结束。请在电脑上重新开启共享。') {
   events?.close()
+  document.body.classList.add('pairing')
   document.body.replaceChildren()
   const box = document.createElement('div')
   box.id = 'pair'
@@ -52,13 +58,19 @@ function end(message = '连接已结束。请在电脑上重新开启共享。')
   document.body.append(box)
 }
 
+const dispatch = mobileDispatch((request) => api('dispatch', request))
 const bridge: RoomAPI = {
   mobile: true,
   async load() {
     events?.close()
     const source = new EventSource('/api/events')
     events = source
-    source.addEventListener('room', (e) => listeners.forEach((f) => f(JSON.parse(e.data))))
+    source.addEventListener('room', (e) => {
+      if (source !== events) return
+      const update: RoomUpdate = JSON.parse(e.data)
+      dispatch.observe(update.entries)
+      listeners.forEach((receive) => receive(update))
+    })
     source.addEventListener('live', (e) => streams.forEach((f) => f(JSON.parse(e.data))))
     source.addEventListener('closed', () => end())
     source.addEventListener('replaced', () => end('此项目已在另一个窗口打开。'))
@@ -71,23 +83,24 @@ const bridge: RoomAPI = {
   },
   subscribe: (cb) => listen(listeners, cb),
   subscribeLive: (cb) => listen(streams, cb),
+  steps: (entryId) => api('steps', { entryId }),
   onConnection: (cb) => listen(online, cb),
-  dispatch: mobileDispatch((request) => api('dispatch', request)),
+  dispatch,
   async answer(entryId, allow, requestId) {
     await api('answer', { entryId, allow, requestId })
   },
   async disconnect() {
     try {
       await api('disconnect', {})
-    } finally {
-      end()
+    } catch {
+      throw Error('未能断开，请检查连接后重试。')
     }
+    end()
   },
   inspect: desktopOnly,
   probe: desktopOnly,
   chooseDirectory: desktopOnly,
   chooseExecutable: desktopOnly,
-  open: desktopOnly,
   pickContext: desktopOnly,
 }
 
@@ -102,8 +115,10 @@ async function pair(invite?: string) {
       return
     }
     if (!state.connected) throw Error('请在电脑上发起配对。')
+    bridge.includeContacts = state.includeContacts === true
     window.room = bridge
     await import('./main')
+    document.body.classList.remove('pairing')
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : '请检查电脑上的共享状态'
     pin.textContent = ''

@@ -1,13 +1,22 @@
+export const DEFAULT_COORDINATOR_ID = 'coordinator'
 export type Driver = 'acp' | 'codex' | 'pi' | 'claude' | 'copilot' | 'local'
-export interface ProjectInfo {
-  root: string
-  head: string
-  branch: string
-  dirty: boolean
-}
+export type ProjectInfo =
+  | { root: string; kind: 'folder'; branch?: never; head?: never; dirty?: never }
+  | {
+      kind?: never
+      root: string
+      head: string
+      branch: string
+      dirty: boolean
+    }
 export interface ChangeSet {
   diff: string
   files: string[]
+  entries?: { path: string; status: 'A' | 'M' | 'D' | 'T' | 'U'; blocked?: string }[]
+  diffFiles?: string[]
+  selectedFile?: string
+  fileBlocked?: string
+  singleFile?: boolean
   blocked?: string
 }
 export interface Member {
@@ -15,40 +24,150 @@ export interface Member {
   name: string
   description: string
   canWrite: boolean
-  driver?: Driver
+  driver: Driver
   executable?: string
   args?: string[]
   home?: string
   model?: string
   archived?: boolean
+  persona?: { instructions: string; version: number; originalName: string; effort?: string; approval?: string }
+}
+export interface Assignment {
+  memberId: string
+  duty?: string
+}
+export interface Grant {
+  lead: number
+  paired?: true
+  readEpoch?: number
+  scope?: Record<string, number>
+  team?: Record<string, number>
 }
 export interface Room {
+  chat?: Chat
+  title?: string
+  authority?: Grant & { seq: number; projectLeadId?: string }
+  kind?: 'coordinator'
+  coordinated?: string[]
   id: string
   name: string
   leadId: string
-  designerId?: string
-  executorId?: string
-  reviewerId?: string
-  project?: ProjectInfo
+  team?: Assignment[]
+  project?: ProjectInfo & { displayName?: string }
   createdAt: number
 }
-export type Status =
-  | 'draft'
-  | 'queued'
-  | 'running'
-  | 'stopping'
-  | 'stopped'
-  | 'review'
-  | 'accepted'
-  | 'done'
-  | 'failed'
-  | 'unknown'
+
+// Chat membership is separate from project duties and leadership.
+export interface Chat {
+  /** Stable membership when the project has no directory. */
+  projectId?: string
+  /** Sole contact in a chat, or its coordinator when participants exist. */
+  memberId: string
+  version: number
+  participants?: string[]
+  /** Membership generation. Inviting a peer does not reset existing actors. */
+  joined?: Record<string, number>
+}
+
+export interface Quotation {
+  entryId: string
+  version: number
+  part: 'text' | 'result'
+  text: string
+}
+
+// One visible message can have several independently scheduled deliveries.
+export interface Post {
+  id: string
+  /** Explicit choices frozen when the sender posted the question. */
+  approvals?: { memberId: string; version: number; approval: string }[]
+  contact?: true
+  panel?: {
+    rootId: string
+    ownerId: string
+    ownerVersion: number
+    invited: {memberId: string; version: number}[]
+  }
+  authority?: number
+  paired?: true
+  group?: boolean
+  groupVersion?: number
+  mentions?: { start:number; end:number }[]
+  quote?: Quotation
+  sender?: { entryId: string; memberId: string; name: string }
+}
+export type Status = 'queued' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
+
+export type CheckCounts = { passed: number; failed: number }
+
+// Links to the original request, never a copy of a participant's conversation.
+export interface Cooperation {
+  /** This branch belongs to the user's direct conversation with leadId. */
+  contact?: true
+  teamEpoch: number
+  rootId: string
+  workId: string
+  leadId: string
+  workerId: string
+  duty?: string
+  // Old transcripts can contain review steps. New deliveries go straight to return.
+  phase: 'work' | 'help' | 'resume' | 'review' | 'return'
+  progress?: string
+  question?: string
+  answer?: string
+  answeredByUser?: boolean
+  checks?: CheckCounts[]
+  held?: 'assignment'
+}
+
+export interface Relay {
+  scopeEpoch: number
+  id: string
+  rootId: string
+  masterRoomId: string
+  removedAssistant?: string
+  masterLeadId: string
+  masterLeadVersion?: number
+  targetRoomId: string
+  targetMemberId: string
+  targetVersion?: number
+  targetRoot?: string
+  targetLabel: string
+  mode: 'lead' | 'member'
+  duty?: string
+  phase: 'dispatch' | 'return'
+  held?: 'scope' | 'assignment'
+  checks?: CheckCounts[]
+}
+
+// Only measured facts cross into the transcript. Native handles remain private.
+export interface Inference {
+  /** The first public reply chunk, independent of execution start and completion. */
+  firstTextAt?: number
+  continuation?: 'live' | 'restored'
+  usage?: { scope: 'last' | 'turn'; input: number; cached: number }
+}
+
+/** An internal routing decision. Recipient identities always come from the user's post. */
+export interface GroupPlan {
+  mode: 'forward' | 'separate' | 'discuss'
+  workspace: boolean
+  context?: string
+  sources?: { entryId: string; part: 'text' | 'result'; version: number }[]
+}
 
 export interface Entry {
+  plan?: GroupPlan
+  inference?: Inference
+  post?: Post
+  grant?: Grant
+  relay?: Relay
+  removedRelay?: boolean
   id: string
   roomId: string
   memberId: string
-  kind: 'chat' | 'task'
+  actor?: { name: string; version: number; effort?: string; model?: string; approval?: string }
+  cooperation?: Cooperation
   text: string
   status: Status
   version: number
@@ -59,24 +178,14 @@ export interface Entry {
   originId?: string
   direct?: boolean
   project?: ProjectInfo
-  worktree?: string
-  changes?: ChangeSet
-  applied?: boolean
   reportTo?: string
-  proposal?: string
-  role?: 'design' | 'execute' | 'review'
-  criteria?: string
-  returnResult?: boolean
-  tests?: string
+  role?: 'review' | 'arrange' | 'individual' | 'opinion' | 'moderate' | 'respond' | 'alternative' | 'conclude' | 'audit'
   recovery?: string
-  external?: boolean
-  externalNote?: string
   question?: boolean
   capability?: string
-  inPlace?: boolean
   reportIds?: string[]
-  previousStatus?: Status
   startedAt?: number
+  stepCount?: number
 }
 export interface Snapshot {
   revision: number

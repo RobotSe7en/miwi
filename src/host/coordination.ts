@@ -1,10 +1,19 @@
+import { addressedText, groupMessage, groupTools } from '../app/group.ts'
+import { actorSession } from '../core/group-memory.ts'
+import { neutralRole } from '../core/discussion-context.ts'
+import { Permissions } from './permissions.ts'
 import { mkdir } from 'node:fs/promises'
 import { toolBridge } from './bridge.ts'
-import { refreshProject } from '../app/project.ts'
-import { leadTools } from '../app/lead.ts'
-import { inspectMember } from './capabilities.ts'
+import { refreshProject, observeProject } from '../app/project.ts'
+import { canDelegate, isCoordinator, isNoteKind, roleApproval } from '../app/public.ts'
+import { delegationGuidance, deliveryGuidance } from '../core/cooperation.ts'
+import { messageApproval } from '../core/approval.ts'
+import { canCoordinate, coordinatorTools, leadTools } from '../app/lead.ts'
+import { participantTools } from '../app/participation.ts'
+import { projectChats, readingGuidance } from '../app/project-chats.ts'
+import { Execution } from '../app/execution.ts'
 import { join } from 'node:path'
-import type { Entry, LiveEvent, Snapshot } from '../app/public.ts'
+import type { Entry, ExecutionStep, Inference, LiveEvent, Snapshot } from '../app/public.ts'
 import type {
   Coordinator,
   NativeFact,
@@ -15,58 +24,42 @@ import type {
   Workspaces,
   RunReport,
 } from '../app/ports.ts'
-import { lane, patchFrom, patchRequest } from '../app/coordination.ts'
+import { LiveSessions } from './live-sessions.ts'
+import { awaitingReply, lane, ordinaryChat } from '../app/coordination.ts'
 
-export class Permissions {
-  private requests = new Map<
-    string,
-    { description: string; requestId: string; settle: (answer: boolean) => void }
-  >()
-  constructor(private emit: (event: LiveEvent) => void) {}
-  ask(entryId: string, description: string, signal: AbortSignal): Promise<boolean> {
-    if (this.requests.has(entryId) || signal.aborted) return Promise.resolve(false)
-    return new Promise((resolve) => {
-      const requestId = crypto.randomUUID()
-      const deny = () => this.cancel(entryId)
-      const timer = setTimeout(deny, 120_000)
-      signal.addEventListener('abort', deny, { once: true })
-      this.requests.set(entryId, {
-        description,
-        requestId,
-        settle: (answer) => {
-          clearTimeout(timer)
-          signal.removeEventListener('abort', deny)
-          resolve(answer)
-        },
-      })
-      this.emit({ entryId, type: 'permission', description, requestId })
-    })
-  }
-  cancel(entryId: string) {
-    const request = this.requests.get(entryId)
-    if (request) this.answer(entryId, false, request.requestId)
-  }
-  answer(entryId: string, allow: boolean, requestId: string) {
-    const request = this.requests.get(entryId)
-    if (!request || request.requestId !== requestId) throw Error('此授权请求已结束')
-    this.requests.delete(entryId)
-    request.settle(allow)
-    this.emit({ type: 'answered', entryId })
-  }
-  replay() {
-    for (const [entryId, { description, requestId }] of this.requests)
-      this.emit({ entryId, type: 'permission', description, requestId })
-  }
-}
+type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onPermission' | 'onStep' | 'onModel'>
+type Progress = Omit<Extract<LiveEvent, { type: 'resume' }>, 'entryId' | 'type'>
 
 interface Records extends Store, SessionMemory {
+  saveStep(id: string, step: ExecutionStep): void
   observe(id: string, fact: NativeFact): void
   fact(id: string): NativeFact
   bind(memberId: string, identity: string): void
 }
 
+function localHistory(state: Snapshot, entry: Entry, origins: Map<string, Entry>) {
+  const current = lane(entry, origins)
+  return state.entries
+    .filter(
+      (e) =>
+        e.roomId === entry.roomId &&
+        e.memberId === entry.memberId &&
+        e.actor?.version === entry.actor?.version &&
+        lane(e, origins) === current &&
+        e.status === 'done' &&
+        !e.question,
+    )
+    .slice(-6)
+    .flatMap((e) => [
+      { role: 'user', content: addressedText(e) },
+      { role: 'assistant', content: e.result },
+    ])
+}
+
 export class Runtime implements Coordinator {
   readonly permissions: Permissions
+  private readonly waiting = new LiveSessions()
+  private readonly active = new Map<string, Progress>()
   constructor(
     private root: string,
     private store: Records,
@@ -78,158 +71,360 @@ export class Runtime implements Coordinator {
     this.permissions = new Permissions(live)
   }
 
-  async inspect(id: string, bind = false, signal?: AbortSignal, harness = this.adapter(id)) {
-    const member = this.store.load().members.find((m) => m.id === id && !m.archived)
-    if (!member) throw Error('请重新选择可用成员')
-    const profile = await inspectMember(member, harness, signal)
-    signal?.throwIfAborted()
-    if (bind && member.driver && profile.available) this.store.bind(member.id, profile.identity)
-    return profile
+  synchronize(state: Snapshot) {
+    this.waiting.retain((id) => awaitingReply(id, state))
   }
 
-  // The host assigns IDs and checks that the tool still belongs to the lead after async checks.
-  private tools(entry: Entry, signal: AbortSignal) {
-    return leadTools(
-      entry,
-      () => this.store.load(),
-      async (change, proposal) => {
-        const room = this.store.load().rooms.find((r) => r.id === entry.roomId)!
-        const write = proposal && (!proposal.role || proposal.role === 'execute')
-        const project =
-          write && room.project ? await refreshProject(this.git, room.project) : undefined
-        // A suggestion alone must not start a different vendor's program.
-        const target = proposal && this.store.load().members.find((m) => m.id === proposal.memberId)
-        signal.throwIfAborted()
-        this.record((state) => {
-          const next = change(state)
-          const row = next.entries.at(-1)!
-          if (row.project && project) row.project = project
-          if (target?.driver) row.capability = '批准后检测连接与权限'
-          return next
-        })
-      },
-    )
+  replay() {
+    for (const [entryId, progress] of this.active)
+      this.live({ type: 'resume', entryId, ...progress, steps: progress.steps.slice() })
+    this.permissions.replay()
   }
 
-  async run(entry: Entry, signal: AbortSignal, started: (dir: string) => void): Promise<RunReport> {
-    const { id, roomId, memberId } = entry
-    const harness = this.adapter(memberId)
-    const profile = await this.inspect(memberId, true, signal, harness)
+  private tools(
+    entry: Entry,
+    signal: AbortSignal,
+    master: boolean,
+    projectIds?: Map<string, string>,
+  ) {
+    const load = () => this.store.load()
+    const save = async (change: (s: Snapshot) => Snapshot) => {
+      signal.throwIfAborted()
+      this.record(change)
+    }
+    const state = load()
+    const room = state.rooms.find((r) => r.id === entry.roomId)
+    if (!room || !canCoordinate(state, entry, room)) return
+    const tools = master
+      ? coordinatorTools(entry, load, save, () => this.permissions.waiting(), projectIds)
+      : leadTools(entry, load, save)
+    return tools.roster ? tools : undefined
+  }
+
+  // Each participant owns one native conversation per thread. Delegated work
+  // never resumes the user's private exchange with that participant.
+  private async session(
+    entry: Entry,
+    harness: Harness,
+    signal: AbortSignal,
+    events: RunEvents,
+  ): Promise<RunReport> {
+    const { id, memberId, roomId, project } = entry
     const state = this.store.load()
-    const member = state.members.find((m) => m.id === memberId)!
-    const task = entry.kind === 'task'
-    const write = task && (!entry.role || entry.role === 'execute')
-    if (!profile.available || (write && !profile.writable))
-      throw Error(profile.summary + '。' + profile.detail)
-    const key = [roomId, memberId, lane(entry)].join('_')
-    const directWrite = write && member.driver === 'codex'
-    const sessionDir = join(this.root, 'sessions', key)
-    let worktree: string | undefined
-    signal.throwIfAborted()
-    if (write && entry.project) {
-      if (entry.inPlace) {
-        const current = await this.git.inspect(entry.project.root)
-        if (
-          !directWrite ||
-          current.head !== entry.project.head ||
-          current.branch !== entry.project.branch ||
-          current.root !== entry.project.root
-        )
-          throw Error('项目基线或权限已变化，无法直接实施')
-        worktree = current.root
-      } else worktree = await this.git.create(entry.project, id)
-      started(worktree)
+    const room = state.rooms.find((r) => r.id === roomId)!
+    const agent = state.members.find((m) => m.id === memberId)!
+    const origins = new Map<string, Entry>()
+    if (agent.driver === 'local' || entry.cooperation || entry.relay?.phase === 'return') {
+      for (const row of state.entries)
+        if (row.roomId === roomId && (row.grant || row.relay?.phase === 'dispatch'))
+          origins.set(row.id, row)
     }
-    const cwd = directWrite ? worktree : sessionDir
-    if (cwd === sessionDir && member.driver) await mkdir(sessionDir, { recursive: true })
-    signal.throwIfAborted()
-    const lead =
-      !task &&
-      !entry.direct &&
-      !entry.originId &&
-      this.store.load().rooms.find((r) => r.id === roomId)?.leadId === memberId
-    const coordination = lead && profile.coordinate ? this.tools(entry, signal) : undefined
-    const viaMcp = member.driver === 'acp' || member.driver === 'codex'
-    const bridge = coordination && viaMcp ? await toolBridge(this.root, coordination) : undefined
-    const guide =
-      coordination && (bridge || !viaMcp)
-        ? '你负责协调成员和用户。对明确的委派请求，按角色分别调用 propose_task 提案，设计和复核使用只读角色。用户批准前不得宣称已执行。需要澄清时用 ask_user，只依据获准状态和证据汇报。\n'
-        : ''
-    const brief = entry.criteria ? entry.text + '\n\n验收条件\n' + entry.criteria : entry.text
-    const instruction = !task
-      ? ''
-      : !write
-        ? '本次只做' +
-          (entry.role === 'review' ? '复核' : '方案设计') +
-          '，仅依据以下材料回答，不要修改文件或转派任务。\n'
-        : directWrite
-          ? ''
-          : patchRequest
-    const job: Job = {
-      id,
-      memberId,
-      roomId,
-      kind: write ? 'task' : 'chat',
-      cwd,
-      text: guide + instruction + brief,
-      onText: (delta) => {
-        if (!signal.aborted) this.live({ entryId: id, type: 'text', delta })
-      },
-      onPermission: (description) => this.permissions.ask(id, description, signal),
-      onNative: (fact) => this.store.observe(id, fact),
-      coordination,
-      mcp: bridge?.config,
-    }
-    if (!task && member.driver) {
-      job.sessionId = this.store.session(key)
-      job.onSession = (handle) => this.store.remember(key, handle)
-      if (member.driver === 'local') {
-        job.history = state.entries
-          .filter(
-            (e) =>
-              e.roomId === roomId &&
-              e.memberId === memberId &&
-              lane(e) === lane(entry) &&
-              e.status === 'done' &&
-              !e.question,
+    const approval = messageApproval(entry, agent, state.entries)
+    // A native thread may retain tool decisions as well as the conversation.
+    const permissionKey = approval && approval !== roleApproval(agent) ? '_mode-' + approval : ''
+    const discussion = actorSession(entry, room, agent, state.entries)
+    const keyFor = (slot: string) =>
+      [roomId, memberId, slot].join('_') + (entry.actor ? '_v' + entry.actor.version : '')
+    const slot = keyFor(discussion?.key ?? lane(entry, origins))
+    const key = slot + permissionKey
+    const saved = discussion?.append ? this.store.session(key) : undefined
+    const directory =
+      discussion?.append && !saved && !this.waiting.ready(slot) ? keyFor(lane(entry)) : key
+    let cwd = project?.root || join(this.root, 'sessions', directory)
+    if (project) {
+      const latest = await refreshProject(this.git, project)
+      signal.throwIfAborted()
+      const before = this.store.load()
+      const after = observeProject(before, latest, id)
+      if (after !== before) this.record(() => after)
+    } else await mkdir(cwd, { recursive: true })
+    const group =
+      entry.post?.group && canDelegate(agent)
+        ? groupTools(
+            entry,
+            room,
+            state,
+            (change) => {
+              signal.throwIfAborted()
+              this.record(change)
+            },
+            () => this.store.load(),
           )
-          .slice(-6)
-          .flatMap((e) => [
-            { role: 'user', content: e.text },
-            { role: 'assistant', content: e.result },
-          ])
-      }
-    }
+        : undefined
+    const nativeBridge = agent.driver === 'acp' || agent.driver === 'codex'
+    const master = isCoordinator(room)
+    const team = master
+      ? !entry.relay && room.coordinated?.length
+      : (!entry.relay || entry.relay.phase === 'dispatch') &&
+        room.team?.some((row) => row.memberId !== memberId)
+    const ordinary = nativeBridge && !entry.post?.group && ordinaryChat(entry)
+    const liveScope = [
+      key,
+      cwd,
+      room.authority?.team?.[memberId],
+      entry.grant && room.authority?.seq,
+    ].join('\0')
+    const retained = discussion?.append || ordinary ? this.waiting.take(slot, liveScope) : undefined
+    if (!retained) this.waiting.drop(slot)
+    const projectIds =
+      master && ordinary ? (retained?.projectIds ?? new Map<string, string>()) : undefined
+    let connection = retained?.session
+    let bridge = retained?.bridge
+    let parked = false
     try {
-      signal.throwIfAborted()
-      const result = await harness.run(job, signal)
-      signal.throwIfAborted()
-      if (!worktree || !entry.project) return { result }
-      if (!directWrite) {
-        const patch = patchFrom(result)
-        if (!patch) return { result, error: '未生成可应用的统一差异，请补充文件内容后重新起草。' }
-        try {
-          await this.git.patch(worktree, patch)
-        } catch (reason) {
-          return { result, error: reason instanceof Error ? reason.message : '无法应用补丁' }
-        }
+      const coordination =
+        team && canDelegate(agent) ? this.tools(entry, signal, master, projectIds) : undefined
+      const participation =
+        entry.cooperation && entry.cooperation.phase !== 'return'
+          ? participantTools(
+              entry,
+              () => this.store.load(),
+              (change) => {
+                signal.throwIfAborted()
+                this.record(change)
+              },
+            )
+          : undefined
+      const tools = coordination ?? participation ?? group
+      const chats =
+        canDelegate(agent) && entry.grant && !entry.relay && !entry.cooperation
+          ? projectChats(
+              entry,
+              () => this.store.load(),
+              signal,
+              (name, sources, matches) => {
+                events.onStep?.({
+                  id: 'lookup-' + crypto.randomUUID(),
+                  state: 'done',
+                  kind: 'tool',
+                  detail: name,
+                  sources,
+                  matches,
+                })
+              },
+            )
+          : undefined
+      const needsBridge = nativeBridge && !!(tools || chats)
+      if (connection && (needsBridge !== !!bridge || (bridge && !bridge.attach(tools, chats)))) {
+        connection.close()
+        await bridge?.close()
+        connection = undefined
+        bridge = undefined
       }
-      const changes = entry.inPlace
-        ? await this.git.currentDiff!(entry.project)
-        : await this.git.diff(worktree, entry.project.head)
-      return { result, changes, tests: this.store.fact(id).tests }
+      if (needsBridge && !bridge) bridge = await toolBridge(this.root, tools, chats)
+      signal.throwIfAborted()
+      const parent = discussion?.append ? (connection?.sessionId ?? saved) : undefined
+      const message = entry.post?.group
+        ? groupMessage(entry, state, group, !!parent, discussion?.previous)
+        : addressedText(entry)
+      const duty =
+        entry.cooperation?.workerId === memberId
+          ? entry.cooperation.duty
+          : room.team?.find((row) => row.memberId === memberId)?.duty
+      const prompt =
+        !connection && !parent && !neutralRole(entry) && (agent.persona || duty)
+          ? [
+              '你的角色是「' + agent.name + '」。',
+              agent.persona?.instructions,
+              duty && '本项目分工为「' + duty + '」。',
+              '本轮消息\n' + message,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : message
+      const instructions = coordination?.sendProject
+        ? [
+            '你负责跨项目协调。仅用本轮下表的 projectId 调用 send_to_project。默认交给项目负责人，明确点名时传 memberId。等待交付自动回传。',
+            '项目编号 | 项目名 | 成员编号与角色名称。编号和返回单号仅用于调用工具。',
+            coordination.roster,
+            delegationGuidance,
+            prompt,
+          ].join('\n\n')
+        : coordination
+          ? [
+              '本轮可委托的项目成员（成员编号 | 角色名称 | 程序 | 能力 | 分工）。编号和返回单号仅用于调用工具。',
+              coordination.roster,
+              delegationGuidance,
+              '如需委托，直接调用 wim 的 send_to_agent，传入 memberId（第一列编号）、text 和可选的 criteria。成员交付会直接回传给你汇总。无需查找本机配置或轮询。若本轮没有协作工具，请直接说明。',
+              prompt,
+            ].join('\n\n')
+          : (entry.cooperation && !entry.reportIds) || entry.relay?.phase === 'dispatch'
+            ? deliveryGuidance + '\n\n' + prompt
+            : prompt
+      const text = connection
+        ? message
+        : chats && (!nativeBridge || bridge)
+          ? readingGuidance(chats) + '\n\n' + instructions
+          : instructions
+      // Permissions can change while waiting for mkdir, Git or the MCP bridge.
+      // A queued request may finish with fewer tools, but it cannot resume a
+      // session that still remembers previously granted projects.
+      const origin = entry.relay?.phase === 'return' ? origins.get(entry.relay.rootId) : entry
+      const epoch = origin?.grant?.readEpoch
+      const retired =
+        epoch !== undefined &&
+        epoch !== (this.store.load().rooms.find((r) => r.id === roomId)?.authority?.seq ?? 0)
+      if (retired && !project) {
+        cwd = join(this.root, 'sessions', 'isolated-' + id)
+        await mkdir(cwd, { recursive: true })
+        signal.throwIfAborted()
+      }
+      const standalone = !!entry.post?.group || retired
+      const sessionId = standalone ? parent : (connection?.sessionId ?? this.store.session(key))
+      let opinionHandle: string | undefined
+      const inference: Inference = {}
+      const job: Job = {
+        ...events,
+        publicActivity: entry.role !== 'arrange',
+        id,
+        memberId,
+        roomId,
+        effort: agent.persona?.effort,
+        approval,
+        cwd,
+        text,
+        coordination,
+        projectChats: chats,
+        participation,
+        group,
+        mcp: bridge?.config,
+        history:
+          agent.driver === 'local' && !standalone ? localHistory(state, entry, origins) : undefined,
+        sessionId,
+        onIdle:
+          (ordinary && !retired && (!needsBridge || bridge)) || discussion
+            ? (session) => {
+                parked = this.waiting.park(slot, id, session, {
+                  scope: liveScope,
+                  bridge,
+                  projectIds,
+                })
+              }
+            : undefined,
+        onSession: (handle) => {
+          if (sessionId && handle === sessionId && !connection) inference.continuation = 'restored'
+          if (discussion) opinionHandle = handle
+          else if (!standalone) this.store.remember(key, handle)
+        },
+        onUsage: (usage) => {
+          inference.usage = usage
+        },
+        onNative: (fact) => this.store.observe(id, fact),
+        onIdentity: (identity) => this.store.bind('native:' + memberId, identity),
+      }
+      const result = connection
+        ? await connection.append(job, signal)
+        : await harness.run(job, signal)
+      signal.throwIfAborted()
+      if (connection) inference.continuation = 'live'
+      if (opinionHandle) this.store.remember(key, opinionHandle)
+      return {
+        result,
+        followup: group?.followup,
+        inference: inference.continuation || inference.usage ? inference : undefined,
+      }
     } catch (cause) {
-      const fact = this.store.fact(id)
-      const uncertain = (directWrite && fact.state === 'inProgress') || fact.state === 'unconfirmed'
+      const status = this.store.fact(id).state
       return {
         result: '',
-        tests: fact.tests,
-        uncertain,
-        error: cause instanceof Error ? cause.message : '执行失败',
+        error: cause instanceof Error ? cause.message : '会话中断',
+        uncertain: !!project && (status === 'inProgress' || status === 'unconfirmed'),
       }
     } finally {
+      connection?.close()
       this.permissions.cancel(id)
-      await bridge?.close()
+      if (!parked) await bridge?.close()
+    }
+  }
+
+  async run(entry: Entry, signal: AbortSignal): Promise<RunReport> {
+    const entryId = entry.id
+    const dirty = new Set<number>()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      timer = undefined
+      for (const index of dirty) this.store.saveStep(entryId, execution.steps[index]!)
+      dirty.clear()
+    }
+    const deferWrite = (index: number) => {
+      dirty.add(index)
+      timer ??= setTimeout(() => {
+        try {
+          flush()
+        } catch {
+          // A terminal save or final flush retries pending rows synchronously.
+        }
+      }, 250)
+    }
+    const execution = new Execution(
+      (step) => {
+        if (step.state === 'running' && step.revision && isNoteKind(step.kind)) deferWrite(step.index)
+        else {
+          this.store.saveStep(entryId, step)
+          dirty.delete(step.index)
+        }
+        this.live({ type: 'step', entryId, step })
+      },
+      (event) => {
+        deferWrite(event.index)
+        this.live({ entryId, ...event })
+      },
+    )
+    const current: Progress = { steps: execution.steps, text: '' }
+    this.active.set(entryId, current)
+    let permissionNote = ''
+    let firstText = !!entry.post?.group
+    const accepting = () => !signal.aborted && this.active.get(entryId) === current
+    try {
+      const result = await this.session(entry, this.adapter(entry.memberId), signal, {
+        onModel: (model) => {
+          if (!accepting() || typeof model !== 'string' || !model || current.model === model) return
+          current.model = model
+          this.live({ entryId, type: 'model', model })
+        },
+        onStep: (event) => {
+          // A routing turn has no public speaker. Even unsolicited tool
+          // output could reveal the private handoff.
+          if (entry.role !== 'arrange' && accepting()) execution.update(event)
+        },
+        onActivity: (label) => {
+          if (!accepting() || current.activity === label) return
+          current.activity = label
+          this.live({ entryId, type: 'activity', label })
+        },
+        onText: (delta, replace) => {
+          if (!accepting() || entry.role === 'arrange') return
+          if (firstText && delta.trim()) {
+            firstText = false
+            const firstTextAt = Date.now()
+            this.record((state) => ({
+              ...state,
+              entries: state.entries.map((row) =>
+                row.id === entryId ? { ...row, inference: { ...row.inference, firstTextAt } } : row,
+              ),
+            }))
+          }
+          current.text = replace ? delta : current.text + delta
+          this.live({ entryId, type: 'text', delta, replace })
+        },
+        onPermission: async (description, revoked) => {
+          if (!accepting()) return false
+          const allow = await this.permissions.ask(entryId, description, signal, revoked)
+          if (!allow && !revoked?.aborted && accepting()) permissionNote = '已拒绝本次授权。'
+          return allow
+        },
+      })
+      if (permissionNote && result.error && !signal.aborted)
+        result.error = permissionNote + result.error
+      if (current.steps.length) result.stepCount = current.steps.length
+      if ((entry.cooperation || entry.relay?.phase === 'dispatch') && execution.checks.length)
+        result.checks = execution.checks
+      if (current.model) result.model = current.model
+      return result
+    } finally {
+      this.active.delete(entryId)
+      clearTimeout(timer)
+      flush()
     }
   }
 }

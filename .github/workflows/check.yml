@@ -1,4 +1,4 @@
-name: Miwi
+name: wim
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -18,8 +18,9 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - run: pnpm smoke && pnpm handoff && pnpm orchestrate && pnpm recover
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm smoke && pnpm smoke:desktop && pnpm recover
       - if: runner.os == 'Linux'
         run: |
-          pnpm exec playwright-core install --with-deps chromium webkit
-          MIWI_WEBKIT=1 pnpm mobile
+          pnpm exec playwright-core install --with-deps webkit
+          WIM_WEBKIT=1 pnpm mobile

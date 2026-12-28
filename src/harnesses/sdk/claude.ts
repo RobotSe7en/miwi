@@ -1,7 +1,11 @@
-import { leadActions } from '../shared/lead-tools.ts'
+import { leadActions, permissionLabel } from '../shared/lead-tools.ts'
+import { publicNotes } from '../shared/notes.ts'
+import { stepsFor } from '../shared/steps.ts'
 import type { Job } from '../../app/ports.ts'
+import { validApproval } from '../../app/public.ts'
 
-// Only the lead receives the three local coordination tools.
+export class ClaudeSessionError extends Error {}
+
 export async function claude(
   path: string,
   home: string | undefined,
@@ -10,14 +14,34 @@ export async function claude(
   job: Job,
   signal: AbortSignal,
 ) {
+  const approval = job.approval || undefined
+  if (approval !== undefined && !validApproval('claude', approval))
+    throw new ClaudeSessionError('Claude 不支持所选审批方式')
   const { createSdkMcpServer, query, tool } = await import('@anthropic-ai/claude-agent-sdk/core')
   signal.throwIfAborted()
-  const chat = job.kind === 'chat'
-  const actions = chat && job.coordination ? leadActions(job.coordination) : []
+  const step = stepsFor(job)
+  const notes = publicNotes(step)
+  const summaries = new Map<number, string>()
+  let blockNumber = 0
+  // Ask for display summaries without changing the model's thinking budget.
+  const summarized = job.publicActivity && !/claude-3[-.]/i.test(model ?? '')
+  const inputs = new Map<number, { id: string; json: string }>()
+  const tools = job.coordination ?? job.participation ?? job.group
+  const { effort } = job
+  if (
+    effort !== undefined &&
+    effort !== 'low' &&
+    effort !== 'medium' &&
+    effort !== 'high' &&
+    effort !== 'xhigh' &&
+    effort !== 'max'
+  )
+    throw Error('Claude 不支持该思考强度')
+  const actions = leadActions(tools, job.projectChats)
   const servers = actions.length
     ? {
-        room: createSdkMcpServer({
-          name: 'room',
+        wim: createSdkMcpServer({
+          name: 'wim',
           tools: actions.map((action) =>
             tool(
               action.name,
@@ -42,6 +66,9 @@ export async function claude(
       pathToClaudeCodeExecutable: path,
       cwd: job.cwd,
       model,
+      ...(effort && { effort }),
+      ...(approval && { permissionMode: approval }),
+      ...(approval === 'bypassPermissions' && { allowDangerouslySkipPermissions: true }),
       abortController,
       env: {
         ...env,
@@ -51,39 +78,123 @@ export async function claude(
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
       },
-      resume: chat ? job.sessionId : undefined,
-      persistSession: chat,
+      resume: job.sessionId,
+      persistSession: true,
       includePartialMessages: true,
-      tools: [],
-      permissionMode: 'dontAsk',
-      settingSources: [],
-      skills: [],
-      plugins: [],
-      settings: { disableAllHooks: true },
-      settingsDelivery: 'initialize',
-      strictMcpConfig: true,
+      ...(summarized && { extraArgs: { 'thinking-display': 'summarized' } }),
+      settingSources: ['user', 'project', 'local'] as ('user' | 'project' | 'local')[],
+      canUseTool: async (name, input) => {
+        const wim = name.startsWith('mcp__wim__')
+        const detail = wim ? '' : [input.command, input.file_path, input.url, input.description]
+          .filter((value) => typeof value === 'string')
+          .join(' · ')
+        const allowed = await job.onPermission?.(
+          wim
+            ? permissionLabel(job.coordination ?? job.group, name.slice('mcp__wim__'.length), input, job.projectChats)
+            : 'Claude Code · ' + name + (detail ? '\n' + detail : ''),
+        )
+        return allowed
+          ? { behavior: 'allow' as const, updatedInput: input }
+          : { behavior: 'deny' as const, message: '未授权' }
+      },
       mcpServers: servers,
-      allowedTools: actions.map((action) => 'mcp__room__' + action.name),
     },
   })
   signal.addEventListener('abort', cancel, { once: true })
   try {
     for await (const message of stream) {
       signal.throwIfAborted()
+      if ('parent_tool_use_id' in message && message.parent_tool_use_id) continue
+      if (message.type === 'tool_use_summary' && job.publicActivity)
+        notes.finish('tools:' + message.uuid, message.summary, 'update')
+      if (message.type === 'system' && message.subtype === 'thinking_tokens')
+        job.onActivity?.('正在思考')
+      if (message.type === 'tool_progress')
+        step({
+          id: message.tool_use_id,
+          name: message.tool_name,
+          state: 'running',
+          durationMs: message.elapsed_time_seconds * 1000,
+          message: message.description,
+        })
       if (message.type === 'system' && message.subtype === 'init') {
+        if (approval && message.permissionMode !== approval) {
+          cancel()
+          job.onNative?.({ state: 'failed' })
+          throw new ClaudeSessionError('Claude 未采用所选审批方式，本轮已中止')
+        }
+        if (!message.session_id || (job.sessionId && message.session_id !== job.sessionId)) {
+          cancel()
+          job.onNative?.({ state: 'unconfirmed' })
+          throw new ClaudeSessionError('Claude 未恢复指定会话，本轮已中止，请核对执行情况')
+        }
         job.onNative?.({ sessionId: message.session_id, state: 'inProgress' })
-        if (chat) job.onSession?.(message.session_id)
+        if (message.model) job.onModel?.(message.model)
+        job.onSession?.(message.session_id)
+      }
+      if (message.type === 'assistant' || message.type === 'user') {
+        const content = message.message.content
+        if (Array.isArray(content))
+          for (const block of content) {
+            if (block.type === 'tool_use')
+              step({ id: block.id, name: block.name, input: block.input, state: 'running' })
+            if (block.type === 'tool_result')
+              step({
+                id: block.tool_use_id,
+                state: block.is_error ? 'failed' : 'done',
+                output: block.content,
+              })
+          }
       }
       if (message.type === 'stream_event') {
         const event = message.event
+        if (event.type === 'content_block_start') {
+          const block = event.content_block
+          if (summarized && block.type === 'thinking') {
+            const id = 'summary:' + ++blockNumber
+            summaries.set(event.index, id)
+            notes.push(id, block.thinking)
+          }
+          if (block.type === 'tool_use') {
+            inputs.set(event.index, { id: block.id, json: '' })
+            step({ id: block.id, name: block.name, input: block.input, state: 'running' })
+          }
+        }
+        if (event.type === 'content_block_delta' && event.delta.type === 'thinking_delta') {
+          const id = summaries.get(event.index)
+          if (id) notes.push(id, event.delta.thinking)
+        }
+        if (event.type === 'content_block_stop') {
+          inputs.delete(event.index)
+          const id = summaries.get(event.index)
+          if (id) notes.finish(id)
+          summaries.delete(event.index)
+        }
+        if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
+          const pending = inputs.get(event.index)
+          if (!pending) continue
+          pending.json += event.delta.partial_json
+          if (pending.json.length > 65536) inputs.delete(event.index)
+          else if (pending.json.trimEnd().endsWith('}')) {
+            let input: unknown
+            try {
+              input = JSON.parse(pending.json)
+            } catch {
+              continue // A nested object may have closed before its parent.
+            }
+            inputs.delete(event.index)
+            step({ id: pending.id, input, state: 'running' })
+          }
+        }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta')
           job.onText?.(event.delta.text)
       }
       if (message.type === 'result') {
+        notes.flush()
         const failed =
           message.subtype !== 'success' || message.is_error || message.stop_reason === 'max_tokens'
         job.onNative?.({ state: failed ? 'failed' : 'completed' })
-        if (failed) throw new Error('Claude 请求失败，请核对 API Key、模型与账户额度')
+        if (failed) throw new Error('Claude 请求失败，请核对 API Key、模型与账号额度')
         return message.result
       }
     }

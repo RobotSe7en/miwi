@@ -1,8 +1,10 @@
 import { nextReady } from '../core/scheduling.ts'
-import { finish, interrupted, update } from '../core/tasks.ts'
+import { readPlan } from './handoff.ts'
+import { discussionOutcome } from '../core/discussion.ts'
+import { finish, interrupted, needsRecovery, update } from '../core/turns.ts'
 import { queueReport } from './coordination.ts'
 import { apply, replaceEntry, type Prepared } from './commands.ts'
-import type { Harness, Store, Coordinator, RunReport } from './ports.ts'
+import type { Store, Coordinator, RunReport } from './ports.ts'
 import type { Entry, Snapshot } from './public.ts'
 
 /** A single owner per database. Only a committed running row can reach a harness. */
@@ -11,14 +13,13 @@ export class RoomEngine {
 
   constructor(
     private readonly store: Store,
-    private readonly adapter: (memberId: string) => Harness,
     private readonly publish: (state: Snapshot) => void,
-    private readonly coordinator?: Coordinator,
+    private readonly coordinator: Coordinator,
   ) {}
 
   start() {
     let state = this.store.load()
-    if (state.entries.some((e) => e.status === 'running' || e.status === 'stopping')) {
+    if (state.entries.some(needsRecovery)) {
       state = this.commit('recover:' + state.revision, (current) => ({
         ...current,
         entries: current.entries.map((e) => interrupted(e, Date.now())),
@@ -33,12 +34,9 @@ export class RoomEngine {
       (current) => apply(current, command, requestId, Date.now(), project, facts),
       command,
     )
-    if (
-      command.type === 'stop' &&
-      state.entries.some((e) => e.id === command.entryId && e.status === 'stopping')
-    ) {
-      this.active.get(command.entryId)?.abort()
-    }
+    if (this.active.size)
+      for (const row of state.entries)
+        if (row.status === 'stopping') this.active.get(row.id)?.abort()
     return this.drain(state)
   }
 
@@ -59,6 +57,7 @@ export class RoomEngine {
   }
 
   private drain(state: Snapshot): Snapshot {
+    this.coordinator.synchronize?.(state)
     let next = nextReady(state.entries, state.members)
     while (next) {
       const entry = { ...update(next, Date.now(), 'running'), startedAt: Date.now() }
@@ -72,19 +71,10 @@ export class RoomEngine {
   }
 
   private async execute(entry: Entry, signal: AbortSignal) {
-    const { id, roomId, memberId, text, kind } = entry
+    const { id } = entry
     let output: RunReport
     try {
-      output = this.coordinator
-        ? await this.coordinator.run(entry, signal, (worktree) => {
-            this.publish(
-              this.commit('work:' + id, (s) => {
-                const row = s.entries.find((e) => e.id === id)!
-                return replaceEntry(s, { ...row, worktree })
-              }),
-            )
-          })
-        : { result: await this.adapter(memberId).run({ id, roomId, memberId, text, kind }, signal) }
+      output = await this.coordinator.run(entry, signal)
     } catch (error) {
       output = { result: '', error: error instanceof Error ? error.message : '执行失败' }
     }
@@ -92,21 +82,26 @@ export class RoomEngine {
     const done = this.commit('finish:' + id, (state) => {
       const current = state.entries.find((row) => row.id === id)!
       const at = Date.now()
-      const next = finish(
-        current,
-        at,
-        output.error ? { error: output.error, result: output.result } : { result: output.result },
-      )
+      if(current.role==='arrange' && current.status==='running' && !output.error)
+        output.plan=readPlan(current,state,output.result)
+      const outcome = current.post?.panel
+        ? discussionOutcome(current, output)
+        : output.error
+          ? { error: output.error, result: output.result }
+          : { result: output.result }
+      const next = finish(current, at, outcome)
       if (output.uncertain) {
         next.status = 'unknown'
         next.recovery = '外部执行状态未确认，请先核对。'
       }
-      if (next.status !== 'stopped') {
-        next.tests = output.tests
-        next.changes = output.changes
-        next.proposal = output.proposal
-      }
-      return queueReport(replaceEntry(state, next), next, at)
+      if (output.model) next.capability = output.model
+      if (output.inference) next.inference = { ...current.inference, ...output.inference }
+      if (output.stepCount) next.stepCount = output.stepCount
+      if (next.cooperation && output.checks && next.status === 'done')
+        next.cooperation = { ...next.cooperation, checks: output.checks }
+      if (next.relay && !next.cooperation && output.checks && next.status === 'done')
+        next.relay = { ...next.relay, checks: output.checks }
+      return queueReport(replaceEntry(state, next), next, at, output.followup)
     })
     this.publish(this.drain(done))
   }

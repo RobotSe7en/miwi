@@ -8,7 +8,7 @@ import { expect, test } from 'vitest'
 const script = fileURLToPath(new URL('../scripts/boundaries.mjs', import.meta.url))
 
 function check(files) {
-  const cwd = mkdtempSync(join(tmpdir(), 'miwi-imports-'))
+  const cwd = mkdtempSync(join(tmpdir(), 'wim-imports-'))
   try {
     writeFileSync(
       join(cwd, 'tsconfig.json'),
@@ -29,9 +29,9 @@ function check(files) {
 
 test('类型导入和路径别名可指向公开接口，适配器可共享协议代码', () => {
   const result = check({
-    'core/tasks/index.ts': 'export type { Task } from "./types"',
-    'core/tasks/types.ts': 'export type Task = string',
-    'app/public.ts': 'import type { Task } from "@/core/tasks"',
+    'core/turns/index.ts': 'export type { Turn } from "./types"',
+    'core/turns/types.ts': 'export type Turn = string',
+    'app/public.ts': 'import type { Turn } from "@/core/turns"',
     'ui/main.tsx': 'import "@/app/public"; import "react-dom/client"',
     'harnesses/acp/worker.ts': 'import "../shared/events"',
     'harnesses/shared/events.ts': 'import "node:events"',
@@ -41,7 +41,7 @@ test('类型导入和路径别名可指向公开接口，适配器可共享协�
 
 test('拒绝跨层类型导入、内部路径、互调、系统库和循环依赖', () => {
   const result = check({
-    'core/task.ts': 'import "node:fs"; import "react"',
+    'core/turns.ts': 'import "node:fs"; import "react"',
     'core/routing/state.ts': 'export type State = string',
     'app/public.ts': 'import type { State } from "@/core/routing/state"',
     'app/a.ts': 'export * from "./b"',

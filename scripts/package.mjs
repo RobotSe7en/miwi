@@ -8,7 +8,7 @@ if (!['darwin', 'linux'].includes(platform) || !['arm64', 'x64'].includes(arch))
   throw new Error('Usage: node scripts/package.mjs <darwin|linux> <arm64|x64>')
 }
 const root = resolve(import.meta.dirname, '..')
-const out = resolve(root, process.env.MIWI_OUT || 'release')
+const out = resolve(root, process.env.WIM_OUT || 'release')
 const { name, productName, version, description, type, main, devDependencies } = JSON.parse(
   await readFile(join(root, 'package.json'), 'utf8'),
 )
@@ -20,10 +20,24 @@ function macSigning() {
     APPLE_ID: appleId,
     APPLE_APP_SPECIFIC_PASSWORD: appleIdPassword,
     APPLE_TEAM_ID: teamId,
-    MIWI_NOTARIZE,
+    WIM_NOTARIZE,
   } = process.env
-  const notarize = MIWI_NOTARIZE === '1'
-  if (!identity && !notarize) return {}
+  const notarize = WIM_NOTARIZE === '1'
+  if (!identity && !notarize) {
+    if (process.platform !== 'darwin') return {}
+    // The renamed helpers and bundle need new resource seals. Sign local
+    // builds inside out without selecting a personal certificate or profile.
+    return {
+      osxSign: {
+        identity: '-',
+        identityValidation: false,
+        preAutoEntitlements: false,
+        preEmbedProvisioningProfile: false,
+        optionsForFile: () => ({ timestamp: 'none', hardenedRuntime: false, entitlements: [] }),
+        continueOnError: false,
+      },
+    }
+  }
   if (process.platform !== 'darwin' || !identity) {
     throw new Error('Signing requires macOS and APPLE_SIGN_IDENTITY')
   }
@@ -70,9 +84,9 @@ try {
     arch,
     name: productName,
     appVersion: version,
-    appBundleId: 'app.miwi.desktop',
+    appBundleId: 'app.wim.desktop',
     // Linux uses BrowserWindow for its dock icon. Also expose the PNG to launchers.
-    icon: platform === 'darwin' ? join(root, 'resources', 'Miwi.icns') : undefined,
+    icon: platform === 'darwin' ? join(root, 'resources', 'wim.icns') : undefined,
     extraResource: platform === 'linux' ? join(root, 'public', 'icon-512.png') : undefined,
     electronVersion: devDependencies.electron,
     overwrite: true,
@@ -85,7 +99,7 @@ try {
       /^\/pnpm-/,
       /^\/node_modules\/\./,
       /^\/node_modules\/(koffi|@koromix)(\/|$)/,
-      /^\/node_modules\/(react|react-dom|lucide-react|scheduler)\/(?!LICENSE)/,
+      /^\/node_modules\/(react|react-dom|scheduler)\/(?!LICENSE)/,
       /\.(map|[cm]?ts)$/,
     ],
     ...macSigning(),
@@ -95,6 +109,10 @@ try {
   const mac = platform === 'darwin'
   const entry = mac ? productName + '.app' : basename(folder)
   if (mac && process.platform === 'darwin') {
+    execFileSync('codesign', ['--verify', '--deep', '--strict', entry], {
+      cwd: folder,
+      stdio: 'inherit',
+    })
     execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', entry, archive], {
       cwd: folder,
     })

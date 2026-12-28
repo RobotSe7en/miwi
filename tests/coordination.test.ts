@@ -1,12 +1,8 @@
-import { test, expect } from 'vitest'
-import { Permissions } from '../src/host/coordination.ts'
+import { test, expect, vi } from 'vitest'
+import { Permissions } from '../src/host/permissions.ts'
 import type { LiveEvent } from '../src/app/public.ts'
-import { initialSnapshot } from '../src/app/ports.ts'
-import { queueReport } from '../src/app/coordination.ts'
-import { apply } from '../src/app/commands.ts'
-import { finish } from '../src/core/tasks.ts'
 
-test('重连重放当前权限，两端只能作答一次，旧卡片不能批准后一次请求', async () => {
+test('重连重放当前权限，两端只能作答一次，旧回复不能授权后一次请求', async () => {
   const events: LiveEvent[] = []
   const requests = new Permissions((event) => events.push(event))
   const abort = new AbortController()
@@ -23,45 +19,67 @@ test('重连重放当前权限，两端只能作答一次，旧卡片不能批�
   expect(await next).toBe(false)
   expect(events.at(-1)?.type).toBe('answered')
 })
-test('主控忙时只汇合已授权的状态，不转发正文或差异', () => {
-  const state = apply(
-    initialSnapshot(),
-    { type: 'draft', roomId: 'demo', memberId: 'forge', text: 'sensitive' },
-    'one',
-    1,
-  )
-  const task = finish({ ...state.entries[0]!, status: 'running' }, 2, { result: 'sensitive' })
-  task.changes = { files: ['sensitive'], diff: 'sensitive' }
-  expect(queueReport(state, task, 2)).toBe(state)
-  task.reportTo = 'sage'
-  const a = queueReport(state, task, 2)
-  const b = queueReport(a, { ...task, id: 'two' }, 3)
-  expect(b.entries).toHaveLength(2)
-  expect(b.entries[1]?.text).not.toContain('sensitive')
-  expect(b.entries[1]?.text.match(/等待验收/g)).toHaveLength(2)
+
+test('同一程序并发的原生请求须逐次响应。等待期间均不替用户作答，第一项的重复点击无效', async () => {
+  vi.useFakeTimers()
+  const events: LiveEvent[] = []
+  const relay = new Permissions((e) => events.push(e))
+  const signal = new AbortController().signal
+  const current = () =>
+    events
+      .filter((e): e is Extract<LiveEvent, { type: 'permission' }> => e.type === 'permission')
+      .at(-1)!
+  try {
+    const first = relay.ask('one', '查看目录', signal)
+    const second = relay.ask('one', '运行测试', signal)
+    expect(events).toHaveLength(1)
+    const { requestId } = current()
+    await vi.advanceTimersByTimeAsync(300_000)
+    relay.answer('one', true, requestId)
+    expect(await first).toBe(true)
+    expect(current().description).toBe('运行测试')
+    expect(() => relay.answer('one', true, requestId)).toThrow()
+    await vi.advanceTimersByTimeAsync(300_000)
+    const next = current()
+    relay.replay()
+    expect(events.at(-1)).toEqual(next)
+    relay.answer('one', false, next.requestId)
+    expect(await second).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+test('程序可以撤回正在展示或仍在排队的请求，不影响其余请求', async () => {
+  const events: LiveEvent[] = []
+  const relay = new Permissions((e) => events.push(e))
+  const session = new AbortController()
+  const revoke = [new AbortController(), new AbortController()]
+  const first = relay.ask('entry', 'first', session.signal, revoke[0]!.signal)
+  const old = events[0]!
+  if (old.type !== 'permission') throw Error()
+  const second = relay.ask('entry', 'second', session.signal, revoke[1]!.signal)
+  const third = relay.ask('entry', 'third', session.signal)
+  revoke[1]!.abort()
+  expect(events).toHaveLength(1)
+  revoke[0]!.abort()
+  expect(events.at(-1)).toMatchObject({ type: 'permission', description: 'third' })
+  expect(() => relay.answer('entry', true, old.requestId)).toThrow('已结束')
+  const question = events.at(-1)!
+  if (question.type !== 'permission') throw Error()
+  relay.answer('entry', true, question.requestId)
+  expect(await Promise.all([first, second, third])).toEqual([false, false, true])
+  expect(events.at(-1)).toEqual({ type: 'answered', entryId: 'entry' })
+  expect(await relay.ask('entry', 'retired', session.signal, revoke[0]!.signal)).toBe(false)
+  expect(relay.waiting()).toEqual({})
 })
 
-test('项目只读设计、复核和讨论重发不依赖 Git 工作目录仍然在线', async () => {
-  const { ProjectActions } = await import('../src/app/project.ts')
-  const { GitWorkspaces } = await import('../src/git/workspaces.ts')
-  const project = { root: '/offline', head: 'abc', branch: 'main', dirty: false }
-  const actions = new ProjectActions(new GitWorkspaces('/offline'))
-  const state = apply(
-    initialSnapshot(),
-    { type: 'createRoom', name: '背景资料' },
-    'docs',
-    1,
-    project,
-  )
-  const request = {
-    requestId: 'discussion',
-    command: { type: 'draft', role: 'design', roomId: 'docs', memberId: 'sage', text: '讨论方案' },
-  } as const
-  await expect(actions.prepare(request, state)).resolves.toBe(request)
-  const sent = apply(state, { ...request.command, type: 'chat' }, 'original', 2)
-  const retry = {
-    requestId: 'new',
-    command: { type: 'retry', roomId: 'docs', entryId: 'original', version: 1 },
-  } as const
-  await expect(actions.prepare(retry, sent)).resolves.toBe(retry)
+test('停止时取消整个回合的原生请求，不能在下一回合重放', async () => {
+  const events: LiveEvent[] = []
+  const relay = new Permissions((e) => events.push(e))
+  const controller = new AbortController()
+  const both = [relay.ask('one', 'a', controller.signal), relay.ask('one', 'b', controller.signal)]
+  controller.abort()
+  expect(await Promise.all(both)).toEqual([false, false])
+  relay.replay()
+  expect(events.map((e) => e.type)).toEqual(['permission', 'answered'])
 })

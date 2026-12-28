@@ -1,105 +1,155 @@
 import { useState } from 'react'
-import type { Entry, Member, Room } from '../app/public'
-import { Avatar, Dialog, Failure, type Dispatch, useAction } from './controls'
-
-// No direct messages, task payloads or automatic reports go into a lead change.
-function summary(room: Room, entries: Entry[]) {
-  const recent = entries.findLast(
-    (e) =>
-      e.kind === 'chat' &&
-      e.memberId === room.leadId &&
-      e.status === 'done' &&
-      !e.direct &&
-      !e.originId &&
-      !e.question &&
-      !e.id.startsWith('report-'),
-  )
-  const excerpt = (text = '') => (text.length > 480 ? text.slice(0, 480) + '…' : text)
-  return [
-    '目标　' + excerpt(recent?.text),
-    '最近的讨论　' + excerpt(recent?.result),
-    '已定事项　',
-    '剩余问题　',
-    '证据引用　',
-  ].join('\n\n')
-}
+import { ArrowRight } from './icons'
+import { affectedRelays, affectedHandoffs, type Entry, type Member, type Room } from '../app/public'
+import { Avatar, Select, Dialog, SettingsPane, Failure, type Dispatch, useAction } from './controls'
+import { handoverSources, handoverText, heading } from './workspace-view'
 
 export function Handover({
   room,
+  threadOnly,
+  projects,
+  name,
   entries,
+  lead,
   to,
+  blocked,
   dispatch,
   onClose,
 }: {
   room: Room
+  threadOnly?: boolean
+  projects?: string[]
+  name?: string
   entries: Entry[]
-  to: Member
+  lead?: Member
+  to: Member | null
+  blocked?: string
   dispatch: Dispatch
   onClose: () => void
 }) {
   const { pending, run, error } = useAction()
-  const [text, setText] = useState<string>()
-  function change(send: boolean) {
+  const [attach, setAttach] = useState(false)
+  // Keep the preview fixed if a new reply arrives while the user edits it.
+  const [sources] = useState(() => handoverSources(room, lead, entries))
+  const [sourceId, pick] = useState(sources[0]?.id ?? '')
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const text = drafts[sourceId] ?? handoverText(sources.find((e) => e.id === sourceId))
+  const edited = Object.entries(drafts).some(
+    ([id, value]) => value !== handoverText(sources.find((e) => e.id === id)),
+  )
+  const memberId = to?.id ?? ''
+  const coordinator = room.kind === 'coordinator'
+  const title = coordinator
+    ? to
+      ? '更换助理角色'
+      : '取消助理角色'
+    : (to ? '更换' : '取消') + (threadOnly ? '聊天负责人' : '项目负责人')
+  const empty = coordinator ? '未指定角色' : '手动选择成员'
+  const affected = coordinator
+    ? affectedRelays(entries, room, memberId, projects ?? room.coordinated ?? [])
+    : affectedHandoffs(entries, [room], { ...room, leadId: memberId })
+
+  function change() {
+    if (blocked) return
     void run(async () => {
-      const target = { roomId: room.id, memberId: to.id }
-      await dispatch(
-        send ? { type: 'handover', ...target, text: text!.trim() } : { type: 'setLead', ...target },
-      )
+      const target = { roomId: room.id, memberId }
+      const summary = attach && to ? text.trim() : undefined
+      if (projects) {
+        await dispatch({
+          type: 'setScope',
+          roomId: room.id,
+          projects,
+          name,
+          leadId: memberId,
+          handoverText: summary,
+        })
+      } else {
+        await dispatch(
+          summary ? { type: 'handover', ...target, text: summary } : { type: 'setLead', ...target },
+        )
+      }
       onClose()
     })
   }
+
+  const Container = coordinator ? SettingsPane : Dialog
   return (
-    <Dialog title="切换主 Agent" onClose={onClose}>
-      <div className="identity">
-        <Avatar member={to} />
-        <div>
-          <strong>{to.name}</strong>
-          <span>{to.model || to.description}</span>
-        </div>
+    <Container title={title} onClose={onClose} changed={edited}>
+      <div className="identity lead-route">
+        {lead && <Avatar member={lead} />}
+        <strong className="truncate" title={lead?.name}>
+          {lead?.name || empty}
+        </strong>
+        <ArrowRight size={16} />
+        {to && <Avatar member={to} />}
+        <strong className="truncate" title={to?.name}>
+          {to?.name || empty}
+        </strong>
       </div>
-      {text === undefined && <p className="hint">已有任务与汇报对象不变。只切换不会发送历史。</p>}
-      {text !== undefined && (
+      {to && (
+        <label className="tick">
+          <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} />
+          附带交接摘要
+        </label>
+      )}
+      {to && attach && (
         <>
+          {sources.length > 0 && (
+            <label className="field">
+              来源
+              <Select aria-label="摘要来源" value={sourceId} onChange={(e) => pick(e.target.value)}>
+                {sources.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {heading(entry.text).slice(0, 88) || '讨论'}
+                  </option>
+                ))}
+                <option value="">自行填写</option>
+              </Select>
+            </label>
+          )}
           <label className="field">
             交接摘要
             <textarea
               aria-label="交接摘要"
-              rows={9}
+              rows={7}
               maxLength={120000}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setDrafts({ ...drafts, [sourceId]: e.target.value })}
             />
           </label>
-          <p className="hint">只发送上方摘要。已排除直发与自动汇报，请核对敏感内容。</p>
         </>
       )}
-      <Failure error={error} />
-      <div className="action-row">
-        <button className="btn subtle" onClick={onClose}>
-          取消
-        </button>
-        {text === undefined && (
-          <button className="btn secondary" onClick={() => setText(summary(room, entries))}>
-            预览交接
-          </button>
+      <div className="settings-submit">
+        {blocked && (
+          <p role="alert" className="note warning">
+            {blocked}
+          </p>
         )}
-        <button
-          className={text === undefined ? 'btn primary' : 'btn secondary'}
-          disabled={pending}
-          onClick={() => change(false)}
-        >
-          只切换
-        </button>
-        {text !== undefined && (
+        {!blocked && affected > 0 && (
+          <p role="status" className="note warning">
+            更换后，{affected} 项任务的后续消息将不再转发。正在执行的任务会继续。
+          </p>
+        )}
+        <Failure error={error} />
+        <div className="action-row">
+          <button className="btn subtle" disabled={pending} onClick={onClose}>
+            取消
+          </button>
           <button
             className="btn primary"
-            disabled={pending || !text.trim()}
-            onClick={() => change(true)}
+            disabled={!!blocked || pending || (attach && !text.trim())}
+            onClick={change}
           >
-            切换并发送
+            {to
+              ? attach
+                ? '更换并发送摘要'
+                : '仅更换'
+              : coordinator
+                ? '不再指定'
+                : '改为手动选择成员'}
           </button>
-        )}
+        </div>
       </div>
-    </Dialog>
+    </Container>
   )
 }

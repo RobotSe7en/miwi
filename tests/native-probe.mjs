@@ -1,4 +1,4 @@
-// Simulate the Codex App Server metadata API without loading any user configuration.
+// Isolated metadata and interruption cases, using only the test directory.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
@@ -18,11 +18,14 @@ for await (const line of createInterface({ input: process.stdin })) {
           authMethods: [{ id: 'example' }],
           agentCapabilities: { sessionCapabilities: { close: {} }, loadSession: true },
         })
-      else reply({ userAgent: 'miwi/42.1' })
+      else reply({ userAgent: 'wim/42.1' })
       break
     case 'session/new':
       if (mode === 'acp-offline') send({ id, error: { code: -32000 } })
-      else reply({ sessionId: 'test-id' })
+      else reply({
+        sessionId: 'test-id',
+        configOptions: [{id:'model',category:'model',currentValue:'verified-model'}],
+      })
       break
     case 'session/prompt': {
       const update = (frame) =>
@@ -41,9 +44,6 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ stopReason: 'end_turn' })
       break
     }
-    case 'session/set_model':
-      reply({})
-      break
     case 'session/close':
       reply({})
       break
@@ -59,15 +59,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'thread/start':
       reply({
         thread: { id: 'session' },
-        sandbox: {
-          type: mode === 'unbounded' ? 'dangerFullAccess' : 'workspaceWrite',
-          networkAccess: false,
-        },
-        model: mode === 'new-model' && !params.ephemeral ? 'changed' : 'verified-model',
+        model: mode === 'new-model' ? 'changed' : 'verified-model',
       })
-      break
-    case 'mcpServerStatus/list':
-      reply({ data: [{ name: 'Chrome', tools: { browser_navigate: { description: 'no raw logs' } } }] })
       break
     case 'thread/turns/list':
       if (params.itemsView !== 'notLoaded') throw Error('do not retrieve transcript')
