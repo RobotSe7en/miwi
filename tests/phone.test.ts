@@ -10,6 +10,9 @@ test('配对默认只共享当前聊天，快照和增量都不夹带成员单�
   const chat = { type: 'chat' as const, memberId: 'planner', roomId: 'home', text: '群内' }
   const direct = { ...chat, contact: true as const, text: '周五私下确认' }
   const state = apply(apply(base, chat, 'main', 1), direct, 'private', 2)
+  state.rooms[0]!.contactTitles = {planner:'单聊别名'}
+  expect(JSON.stringify(redact(state,'home'))).not.toContain('单聊别名')
+  expect(redact(state,'home',true).rooms[0]?.contactTitles).toEqual({planner:'单聊别名'})
   const first = state.entries[1]!
   state.entries.push(
     {
@@ -46,6 +49,8 @@ test('配对默认只共享当前聊天，快照和增量都不夹带成员单�
   const ids = new Set(['main'])
   expect.soft(phoneCommand(direct, 'home')).toBe(false)
   expect.soft(phoneCommand(direct, 'home', true, ids)).toBe(true)
+  expect(phoneCommand({type:'deleteProject',roomId:'home',revision:0},'home',true,ids)).toBe(false)
+  expect(phoneCommand({type:'deleteChat',roomId:'home',version:0},'home',true,ids)).toBe(false)
   const stop = { type: 'stop', roomId: 'home', entryId: 'private', version: 1 } as const
   expect.soft(phoneCommand(stop, 'home', false, ids)).toBe(false)
   expect.soft(phoneCommand({ ...stop, entryId: 'main' }, 'home', false, ids)).toBe(true)

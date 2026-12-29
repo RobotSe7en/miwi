@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest'
 import { testRoom } from '../fixtures/agents.ts'
-import type { Entry, Member, Quotation } from '../src/app/public.ts'
+import type { Member, Quotation } from '../src/app/public.ts'
 import {
   reconcileAddress,
   clearSubmitted,
+  forgetChat,
   confirmDraftVersions,
   destination,
   draftKey,
@@ -16,15 +17,34 @@ import {
   resumeDraft,
   updateDraft,
   type ComposeState,
-  restoreDrafts,
-  storeDrafts,
+  focusRecipient,
   chatSubmission,
   hasMessage,
 } from '../src/ui/drafts.ts'
 import { insertMention } from '../src/ui/mentions.ts'
-import { storedDraftsSchema, commandSchema } from '../src/app/requests.ts'
+import { commandSchema } from '../src/app/requests.ts'
 
 const fixture = testRoom()
+
+test('删除聊天只清除对应的草稿和失效的引用，保留其他聊天的收件人和草稿文字', () => {
+  const main = draftKey('room','')
+  const contact = draftKey('room','coder')
+  const other = draftKey('other','')
+  const state:ComposeState = {
+    addresses:{room:{focus:'coder'}},
+    drafts:{
+      [main]:{text:'待删除'},
+      [contact]:{text:'仍在编辑',quote:{entryId:'old',part:'text',text:'原文',version:1}},
+      [other]:{text:'另一个项目'},
+    },
+  }
+  const cleared = forgetChat(state,'room',undefined,new Set(['old']))
+  expect(cleared.drafts).toEqual({[contact]:{text:'仍在编辑'},[other]:state.drafts[other]})
+  expect(cleared.addresses).toEqual(state.addresses)
+  const single = forgetChat(state,'room','coder',new Set())
+  expect(single.drafts).toEqual({[main]:state.drafts[main],[other]:state.drafts[other]})
+  expect(single.addresses).toEqual({})
+})
 const room = { ...fixture.rooms[0]!, team: fixture.members.map((m) => ({ memberId: m.id })) }
 const version = (member: Member, version: number) => ({
   ...member,
@@ -38,15 +58,11 @@ const pm = draftKey(room.id, '')
 const slot = draftKey(room.id, dev.id)
 const state: ComposeState = { addresses: {}, drafts: { [slot]: original } }
 
-test('旧群草稿恢复正文和引用，不再暗中另开会话或仅凭旧选项显示草稿', () => {
-  const saved = storedDraftsSchema.parse({
-    [pm]: { text: '继续看看', refs: ['M1'], context: 'independent' },
-    [slot]: { text: '', context: 'fresh' },
-  })
-  const drafts = restoreDrafts(saved, [room], [])
-  expect(drafts[slot]).toBeUndefined()
-  expect(drafts[pm]).toEqual({ text: '继续看看', refs: ['M1'] })
-  expect(chatSubmission(room, lead, false, saved[pm]!)).not.toHaveProperty('context')
+test('从消息继续编辑时只提交显式选中的内容，不继承之前的会话选项', () => {
+  const draft = { text: '继续看看', refs: ['M1'], context: 'independent' }
+  const command = chatSubmission(room, lead, false, draft)
+  expect(command).toMatchObject({ text: draft.text, refs: ['M1'] })
+  expect(command).not.toHaveProperty('context')
 })
 
 test('下方选角色保持草稿和引用，@ 只绑定输入中的文字，不替换草稿或默认对象', () => {
@@ -225,7 +241,7 @@ test('群负责人变更后，单人点名、多人点名和普通的群草稿�
   expect(destination(other, { focus: lead.id }).id).toBe(lead.id)
 })
 
-test('旧草稿只点名被移除的人时，需要明确确认加回群，继续编辑或重开仍然有效', () => {
+test('旧草稿只点名被移除的人时，需要明确确认加回群，继续编辑仍然有效', () => {
   const third = { ...dev, id: 'third', name: '设计' }
   const members = [lead, dev, third]
   const group = {
@@ -252,32 +268,23 @@ test('旧草稿只点名被移除的人时，需要明确确认加回群，继�
   expect(chatSubmission(smaller, lead, false, confirmed)?.groupVersion).toBe(2)
 })
 
-test('加密草稿保留点名坐标、目标版本和明确选择的原话，失效引用与改名不能误发', () => {
-  const saved = {
-    [pm]: {
-      text: '@Codex 确认',
-      mentions: [{ start: 0, end: 6, memberId: dev.id, version: 2 }],
-      quote,
-    },
+test('切回草稿时保留点名和引用，已移除或改名的收件人不能误发', () => {
+  const draft = {
+    text: '@Codex 确认',
+    mentions: [{ start: 0, end: 6, memberId: dev.id, version: 2 }],
+    quote,
   }
-  expect(storedDraftsSchema.parse(saved)).toEqual(saved)
-  const source = {
-    id: 'reply',
-    roomId: room.id,
-    status: 'done',
-    result: '答复。私有内容',
-    version: 2,
-  } as Entry
-  const valid = restoreDrafts(saved, [room], [source])
-  expect(storeDrafts(valid)).toEqual(saved)
-  const stale = restoreDrafts(saved, [room], [])[pm]!
-  expect(draftProblem(stale, room, lead)).toMatch(/引用/)
-  expect(chatSubmission(room, lead, false, stale)).toBeUndefined()
-  expect(draftProblem(valid[pm]!, room, lead, [lead])).toMatch(/点名/)
-  expect(draftProblem(valid[pm]!, room, lead, [lead, version(dev, 3)])).toMatch(/更新/)
-  expect(draftProblem(valid[pm]!, room, lead, [lead, dev])).toBeUndefined()
-  expect(storeDrafts({ [pm]: stale })).toEqual(saved)
+  const group = updateDraft(state, room, pm, lead, draft)
+  const contact = focusRecipient(group, room, dev)
+  const back = focusRecipient(contact, room)
+  const restored = back.drafts[destination(room, back.addresses[room.id]).key]!
+  expect(restored).toMatchObject(draft)
+  expect(draftProblem(restored, room, lead, [lead])).toMatch(/点名/)
+  expect(draftProblem(restored, room, lead, [lead, { ...dev, name: '新名字' }])).toMatch(/点名/)
+  expect(draftProblem(restored, room, lead, [lead, version(dev, 3)])).toMatch(/更新/)
+  expect(draftProblem(restored, room, lead, [lead, dev])).toBeUndefined()
 })
+
 test('仅正文变化时复用草稿房间集合', () => {
   const rooms = draftRoomIds(state.drafts)
   expect(draftRoomIds({ [slot]: { text: '改字' }, [pm]: original }, rooms)).toBe(rooms)
@@ -305,129 +312,12 @@ test('草稿标记只携带归属，排除正在编辑的槽位，保留同项�
   ])
 })
 
-test('合并连续输入，关闭刷写最新版本，写入和清空失败均阻止关闭', async () => {
-  const { DraftWriter } = await import('../src/ui/useDrafts.ts')
-  let saved = false
-  const writes: number[] = []
-  const writer = new DraftWriter(async (seq) => {
-    writes.push(seq)
-    return { saved }
-  })
-  writer.change({ [pm]: { text: '一' } })
-  writer.change({ [pm]: { text: '一二' } })
-  expect(writes).toEqual([])
-  expect(await writer.flush()).toBe(false)
-  expect(writes).toHaveLength(1)
-  saved = true
-  expect(await writer.flush()).toBe(true)
-  await writer.flush()
-  expect(writes).toEqual([1, 2])
-  saved = false
-  writer.change({})
-  expect(writes).toEqual([1, 2, 3])
-  expect(await writer.flush()).toBe(false)
-  expect(await writer.flush()).toBe(false)
-  saved = true
-  expect(await writer.flush()).toBe(true)
-})
-
-test('旧保存晚于清空回执时关闭无需丢失警告', async () => {
-  const { DraftWriter } = await import('../src/ui/useDrafts.ts')
-  let finish!: (r: { saved: boolean }) => void
-  const first = new Promise<{ saved: boolean }>((resolve) => {
-    finish = resolve
-  })
-  const writer = new DraftWriter(async (seq) => (seq === 1 ? first : { saved: true }))
-  writer.change({ [slot]: original })
-  const closing = writer.flush()
-  writer.change({})
-  await writer.flush()
-  finish({ saved: false })
-  expect(await closing).toBe(true)
-})
-test('部分删除失败也要阻止关闭', async () => {
-  const { DraftWriter } = await import('../src/ui/useDrafts.ts')
-  const writer = new DraftWriter(async (seq) => ({ saved: seq === 1 }))
-  writer.change({ [slot]: original, [pm]: { text: '另一位' } })
-  expect(await writer.flush()).toBe(true)
-  writer.change({ [slot]: original }, true)
-  expect(await writer.flush()).toBe(false)
-})
-test('从未保存的输入又清空，关闭无需警告', async () => {
-  const { DraftWriter } = await import('../src/ui/useDrafts.ts')
-  const writer = new DraftWriter(async () => ({ saved: false }))
-  writer.change({ [pm]: { text: '临时' } })
-  writer.change({})
-  expect(await writer.flush()).toBe(true)
-})
-
-test('读取暂败仍可编辑，原地重试保留新输入和主动清空，仅恢复未触碰原稿并写回', async () => {
-  const { connectDrafts } = await import('../src/ui/useDrafts.ts')
-  const extra = draftKey(room.id, lead.id)
-  let current: ComposeState = { addresses: {}, drafts: {} }
-  let failed = false,
-    attempts = 0
-  let flush!: () => Promise<boolean>
-  const writes: unknown[] = []
-  const data = {
-    [pm]: { text: '项目负责人稿' },
-    [slot]: { text: '开发稿' },
-    [extra]: { text: '提案' },
-  }
-  const session = connectDrafts(
-    {
-      async load() {
-        if (++attempts === 1) throw Error('暂时不可读')
-        return attempts === 2 ? { failed: true, data: {}, seq: 7 } : { failed: false, data, seq: 7 }
-      },
-      async save(seq, drafts) {
-        writes.push([seq, drafts])
-        return { saved: true }
-      },
-      onFlush(handler) {
-        flush = handler
-        return () => {}
-      },
-    },
-    () => ({ rooms: [room], entries: [], ...current }),
-    (next) => {
-      current = next
-    },
-    (value) => {
-      failed = value
-    },
-  )
-  await flush()
-  expect(failed).toBe(true)
-  const edit = (key: string, text: string) => {
-    const previous = current.drafts
-    current = updateDraft(current, room, key, key === pm ? lead : dev, { text })
-    session.change(previous, current.drafts, !text, key)
-  }
-  edit(slot, '临时')
-  edit(slot, '')
-  await session.retryDraftLoad()
-  expect(failed).toBe(true)
-  expect(writes).toEqual([])
-  const pending = session.retryDraftLoad()
-  edit(pm, '新输入')
-  await pending
-  expect(failed).toBe(false)
-  expect(await flush()).toBe(true)
-  expect(current.drafts[pm]?.text).toBe('新输入')
-  expect(current.drafts[slot]).toBeUndefined()
-  expect(current.drafts[extra]?.text).toBe('提案')
-  expect(writes).toEqual([[8, current.drafts]])
-  session.dispose()
-})
-
-test('多人草稿恢复后保留点名、正文和选段', () => {
+test('发送多人草稿时保留点名、正文和选段', () => {
   const first = insertMention({ text: '@An' }, { start: 0, end: 3 }, lead)
   const { text, mentions } = insertMention(first, { start: first.caret, end: first.caret }, dev)
   expect(hasMessage({ text, mentions })).toBe(false)
   const typed = { text: text + '再算一次', mentions, quote }
-  const data = storedDraftsSchema.parse(storeDrafts({ [pm]: typed }))
-  const command = commandSchema.parse(chatSubmission(room, lead, false, data[pm]!))
+  const command = commandSchema.parse(chatSubmission(room, lead, false, typed))
   expect(command).toMatchObject({
     text: typed.text,
     quote,

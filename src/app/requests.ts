@@ -115,10 +115,16 @@ export const commandSchema = z.discriminatedUnion('type', [
     from: z.string().min(1).max(512), to: name,
   }),
   z.strictObject({
-    type: z.literal('renameChat'), roomId: id,
+    type: z.literal('renameChat'), roomId: id, contactId: id.optional(),
     from: z.string().max(70), title: z.string().trim().max(70).regex(/^[^\r\n]*$/),
   }),
   z.object({ type: z.literal('deleteRoom'), roomId: id }).strict(),
+  z.strictObject({ type:z.literal('deleteProject'), roomId:id, revision:z.int().nonnegative() }),
+  z.strictObject({
+    type: z.literal('deleteChat'), roomId: id, contactId: id.optional(),
+    version: z.int().nonnegative(), latest: z.strictObject({id,version}).optional(), title: z.string().max(70).optional(),
+    boardVersion: version.optional(), planVersion: version.optional(), keepContacts: z.literal(true).optional(),
+  }),
   z.object({ type: z.literal('reconcile'), ...ref }).strict(),
   z.object({ type: z.literal('setLead'), roomId: id, memberId: z.string() }).strict(),
   z
@@ -160,24 +166,3 @@ export function parseRequest(value: unknown): Request {
   if (!request.success) throw Error('请检查输入内容和接收成员')
   return request.data
 }
-
-const draftId = id.regex(/^[^\0/\\]+$/)
-const token = z.strictObject({
-  memberId: draftId, version: personaVersion, start: z.int().nonnegative(), end: z.int().positive(),
-})
-export const storedDraftsSchema = z.record(
-  z.string().regex(/^[^\0/\\]{1,100}\0[^\0/\\]{0,100}$/),
-  z.strictObject({
-    text: z.string(),
-    ...contextFields,
-    quote: quotation.optional(),
-    mentions: z.array(token).optional(),
-    groupVersion: personaVersion.optional(),
-    recipientId: draftId.optional(),
-    recipientVersion: personaVersion.optional(),
-    assigned: z.boolean().optional(),
-  }).refine(({text,mentions}) => !mentions || mentions.every(({start,end},i) =>
-    text[start] === '@' && start + 1 < end && end <= text.length &&
-    start >= (mentions[i-1]?.end ?? 0))),
-)
-export type StoredDrafts = z.infer<typeof storedDraftsSchema>

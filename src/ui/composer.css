@@ -78,7 +78,6 @@ main .expanded .composer textarea { height: min(47dvh, 560px); max-height: none;
 button.recipient:hover { background:var(--hover); }
 .recipient .group-lead { flex:none; color:var(--muted); font-weight:400; }
 .recipient .avatar { width:18px; height:18px; }
-.recipient svg { color: var(--muted); }
 .permission-picker {
   anchor-name: --permission;
   height: 35px;
@@ -137,7 +136,6 @@ button.recipient:hover { background:var(--hover); }
 }
 @container (width < 384px) {
   .permission-picker { padding:0 6px; gap:4px; }
-  .permission-picker > svg:last-child { display:none; }
 }
 @container (width < 274px) {
   .permission-picker { max-width:35px; padding:0; }
@@ -207,6 +205,8 @@ button.recipient:hover { background:var(--hover); }
 .mention-list button { justify-content: flex-start; gap: 9px; width: 100%; padding: 8px 10px; border-radius: 12px; }
 .mention-list button[aria-selected=true] { background: var(--tint); }
 .mention-list button > span.truncate { flex:none; max-width:calc(100% - 76px); }
+.mention-list[data-owner] { width:min(252px,100%); border-radius:18px; }
+.mention-list[data-owner] button > span.truncate { flex:1; max-width:none; text-align:left; }
 .mention-list small { color: var(--muted); margin-left: auto; }
 .mention-list p { padding: 7px; }
 .footer-inner > .failure { margin-bottom: 8px; }

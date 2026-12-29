@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, type RefObject, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, type RefObject, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ArrowUp,
-  ChevronDown,
+  Check,
   ChevronRight,
   X,
   Maximize2,
@@ -88,13 +88,16 @@ export function Composer({
   onSent,
   dispatch,
 }: Props) {
-  const { text, quote, staleQuote } = draft
+  const { text, quote } = draft
   const { pending, run, error } = useAction()
   const composing = useRef(false)
   const master = isCoordinator(room)
   const fixed = master ? recipient : (groupOwner ?? mentioned)
+  const displayed = fixed ?? recipient
   const destinationLabel = groupOwner ? '群负责人' : toGroup ? '群聊' : ''
   const fixedName = fixed && [destinationLabel, fixed.name].filter(Boolean).join(' ')
+  const groupChat =
+    groupOwner && !window.room.mobile && room.chat?.participants ? room.chat : undefined
   const stopping = useAction()
   const [stopId, setStopId] = useState<string>()
   const stopError =
@@ -119,7 +122,7 @@ export function Composer({
       : quoteSource && quotedMember
         ? authorName(quotedMember, quoteSource)
         : quoteSource?.actor?.name
-  const [menu, setMenu] = useState<'mention' | 'role'>()
+  const [menu, setMenu] = useState<'mention' | 'role' | { ownerVersion: number }>()
   const [caret, setCaret] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const [cursor, setCursor] = useState(0)
@@ -146,9 +149,16 @@ export function Composer({
   }, [input, marked])
   const query =
     menu === 'mention' ? mentionAt(text, caret, room, members, draft.mentions) : undefined
-  const selectable = members
-  const matches = menu === 'role' ? choices(room, selectable) : (query?.matches ?? [])
-  const open = menu === 'role' || !!query
+  // A roster update invalidates the open picker, including its keyboard selection.
+  const choosingOwner = typeof menu === 'object' && menu.ownerVersion === groupChat?.version
+  const choosing = choosingOwner || (menu === 'role' && !fixed)
+  const participants = groupChat?.participants
+  const selectable = useMemo(
+    () => participants ? members.filter((m) => participants.includes(m.id)) : members,
+    [members, participants],
+  )
+  const matches = choosing ? choices(room, selectable) : (query?.matches ?? [])
+  const open = choosing || !!query
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const element = list.current
@@ -197,7 +207,7 @@ export function Composer({
       ? '等待核对上次执行结果'
       : blocker?.roomId !== room.id
         ? '其他聊天正在使用此项目或账号'
-        : blocker?.memberId === (fixed ?? recipient)?.id
+        : blocker?.memberId === displayed?.id
           ? '等待当前回复结束'
           : '等待当前工作区空闲'
   const resize = expanded ? '收起编辑器' : '展开编辑器'
@@ -209,6 +219,16 @@ export function Composer({
       const element = input.current
       requestAnimationFrame(() => {
         if (element?.value === binding.text) element.setSelectionRange(binding.caret, binding.caret)
+      })
+    } else if (choosingOwner && groupChat && member.id !== groupChat.memberId) {
+      void run(async () => {
+        await dispatch({
+          type: 'setChat',
+          roomId: room.id,
+          memberId: member.id,
+          participants: groupChat.participants,
+          version: groupChat.version,
+        })
       })
     } else if (menu === 'role') onPick(member)
     input.current?.focus()
@@ -275,17 +295,17 @@ export function Composer({
     })
   }
 
+  const recipientLabel = (
+    <>
+      {displayed && <Avatar member={displayed} />}
+      {destinationLabel && <span className="group-lead">{destinationLabel}</span>}
+      <span className="truncate">{displayed ? short(displayed) : '选择成员'}</span>
+    </>
+  )
   return (
     <footer className={expanded ? 'expanded' : undefined} aria-busy={switching || undefined}>
       <div className="footer-inner">
-        {staleQuote ? (
-          <p className="failure" role="alert">
-            {problem || '引用已失效'}
-            <button className="confirm-version" onClick={removeQuote}>
-              移除失效引用
-            </button>
-          </p>
-        ) : onConfirm ? (
+        {onConfirm ? (
           <p className="failure" role="alert">
             {problem}
             <button className="confirm-version" onClick={onConfirm}>
@@ -324,9 +344,10 @@ export function Composer({
             <div
               ref={list}
               className="mention-list"
+              data-owner={choosingOwner || undefined}
               id="members"
               role="listbox"
-              aria-label={query ? '点名角色' : '选择收件人'}
+              aria-label={query ? '点名角色' : choosingOwner ? '选择群负责人' : '选择收件人'}
             >
               {matches.map(({ member, roles }, i) => (
                 <button
@@ -336,20 +357,25 @@ export function Composer({
                   title={member.name}
                   aria-label={member.name}
                   aria-selected={cursor === i}
+                  aria-current={choosingOwner && member.id === groupChat?.memberId || undefined}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(member)}
                 >
                   <Avatar member={member} />
                   <span className="truncate">{wide(member)}</span>
-                  <small className="truncate">
-                    {[
-                      roles.join(' / '),
-                      member.model ||
-                        (member.description !== member.name ? member.description : ''),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </small>
+                  {choosingOwner ? (
+                    member.id === groupChat?.memberId && <Check size={15} />
+                  ) : (
+                    <small className="truncate">
+                      {[
+                        roles.join(' / '),
+                        member.model ||
+                          (member.description !== member.name ? member.description : ''),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  )}
                 </button>
               ))}
               {!matches.length && (
@@ -494,14 +520,9 @@ export function Composer({
                   <Paperclip size={17} />
                 </button>
               )}
-              {groupOwner &&
-              room.chat?.participants &&
-              !window.room.mobile &&
-              !contact ? null : fixed ? (
+              {fixed && !groupChat ? (
                 <span className="recipient" title={fixedName} aria-label={fixedName}>
-                  <Avatar member={fixed} />
-                  {destinationLabel && <span className="group-lead">{destinationLabel}</span>}
-                  <span className="truncate">{short(fixed)}</span>
+                  {recipientLabel}
                 </span>
               ) : master ? (
                 <button
@@ -515,32 +536,28 @@ export function Composer({
               ) : (
                 <button
                   className="recipient"
-                  title={recipient?.name}
-                  aria-label={'收件人 ' + (recipient?.name ?? '未指定')}
-                  aria-expanded={menu === 'role'}
+                  title={groupChat ? '切换群负责人 · ' + displayed?.name : recipient?.name}
+                  aria-label={groupChat ? fixedName : '收件人 ' + (recipient?.name ?? '未指定')}
+                  aria-expanded={choosing}
                   aria-haspopup="listbox"
-                  aria-controls={open ? 'members' : undefined}
+                  aria-controls={choosing ? 'members' : undefined}
+                  disabled={pending || switching}
                   onClick={() => {
-                    setMenu(menu === 'role' ? undefined : 'role')
-                    setCursor(
-                      Math.max(
-                        0,
-                        selectable.findIndex((m) => m.id === recipient?.id),
-                      ),
+                    setMenu(
+                      choosing ? undefined : groupChat ? { ownerVersion: groupChat.version } : 'role',
                     )
+                    const index = selectable.findIndex((m) => m.id === displayed?.id)
+                    setCursor(Math.max(0, index))
                     input.current?.focus()
                   }}
                 >
-                  {recipient && <Avatar member={recipient} />}
-                  <span className="truncate">{recipient ? short(recipient) : '选择成员'}</span>
-
-                  <ChevronDown size={13} />
+                  {recipientLabel}
                 </button>
               )}
               {!!permissions.length && (
                 <PermissionPicker
                   rows={permissions}
-                  recipientId={fixed?.id ?? recipient?.id}
+                  recipientId={displayed?.id}
                   disabled={pending || !!switching}
                   onOpen={() => setMenu(undefined)}
                   onPick={(row, option) => {
@@ -570,7 +587,7 @@ export function Composer({
                   active={active}
                   pending={stopping.pending}
                   onStop={stop}
-                  recipientId={(fixed ?? recipient)?.id}
+                  recipientId={displayed?.id}
                 />
               )}
               {(!active.length || drafting) && (

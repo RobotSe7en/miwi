@@ -1,135 +1,137 @@
-import { createContext, memo, useContext } from 'react'
-import { replyBlocks, inlineParts, proseBlocks, relativeFile } from './reply-blocks'
+import { memo, useId, type ReactNode } from 'react'
+import { replyBlocks, type ReplyBlock, type ReplyPart } from '../app/public'
 import { CopyAction } from './controls'
+import { CornerUpLeft } from './icons'
+import { jumpTo, ReplyImage, ReplyLink } from './ReplyLink'
 
-export const FileNavigation = createContext<
-  { root: string; open: (name: string) => void; inspect?: (name: string) => void } | undefined
->(undefined)
+export { FileNavigation } from './ReplyLink'
 
-export function Inline({ text }: { text: string }) {
-  const navigation = useContext(FileNavigation)
-  return inlineParts(text).map((part, i) => {
+function renderParts(parts: ReplyPart[], prefix: string, linked = false): ReactNode {
+  return parts.map((part, i) => {
+    if (typeof part === 'string') return part
     switch (part.kind) {
-      case 'bold':
-        return (
-          <strong key={i}>
-            <Inline text={part.text} />
-          </strong>
-        )
+      case 'break':
+        return <br key={i} />
       case 'code':
         return <code key={i}>{part.text}</code>
-      case 'file': {
-        const name = navigation && relativeFile(navigation.root, part.path)
-        if (navigation && name)
-          return (
-            <button
-              className="file-link"
-              title={'打开文件 ' + name}
-              aria-label={'打开文件 ' + name}
-              key={i}
-              onClick={() => navigation.open(name)}
-            >
-              <code>{part.text}</code>
-            </button>
-          )
+      case 'strong':
+      case 'em':
+      case 'del': {
+        const Tag = part.kind
+        return <Tag key={i}>{renderParts(part.parts, prefix, linked)}</Tag>
+      }
+      case 'link':
         return (
-          <code key={i} className="file-ref" title={part.path}>
-            {part.text}
-          </code>
+          <ReplyLink key={i} url={part.url} title={part.title} prefix={prefix}>
+            {renderParts(part.parts, prefix, true)}
+          </ReplyLink>
+        )
+      case 'image':
+        return <ReplyImage key={i + ':' + part.url} image={part} linked={linked} />
+      case 'reference': {
+        const id = prefix + 'ref-' + part.number + '-' + part.occurrence
+        if (linked) return <sup key={i} id={id} tabIndex={-1}>{part.number}</sup>
+        return (
+          <sup key={i}>
+            <a id={id} href={'#' + prefix + 'note-' + part.number}
+              aria-label={'脚注 ' + part.number} onClick={jumpTo}>{part.number}</a>
+          </sup>
         )
       }
-      default:
-        return part.text
     }
   })
 }
 
-function Prose({ text }: { text: string }) {
-  return (
-    <div className="body-text reply-prose">
-      {proseBlocks(text).map((block, index) => {
-        if (block.kind === 'ordered')
-          return (
-            <ol key={index}>
-              {block.items.map(({ marker, text }, i) => (
-                <li key={i}>
-                  <span>{marker} </span>
-                  <span><Inline text={text} /></span>
-                </li>
-              ))}
-            </ol>
-          )
-        if (block.kind === 'list')
-          return (
-            <ul key={index}>
-              {block.items.map((item, i) => (
-                <li key={i}>
-                  <Inline text={item} />
-                </li>
-              ))}
-            </ul>
-          )
-        if (block.kind === 'table')
-          return (
-            <div className="reply-table" key={index}>
-              <table>
-                <thead>
-                  <tr>
-                    {block.columns.map((cell, i) => (
-                      <th key={i}>
-                        <Inline text={cell} />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, i) => (
-                    <tr key={i}>
-                      {row.map((cell, j) => (
-                        <td key={j}>
-                          <Inline text={cell} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        if (block.kind === 'heading')
-          return (
-            <h3 key={index}>
-              <Inline text={block.text} />
-            </h3>
-          )
+// Execution notes appear inside a line of activity, not in a message container.
+export function Inline({ text }: { text: string }) {
+  const prefix = useId()
+  const blocks = replyBlocks(text)
+  return blocks.length === 1 && blocks[0]?.kind === 'paragraph'
+    ? renderParts(blocks[0].parts, prefix)
+    : text
+}
+
+function renderBlocks(blocks: ReplyBlock[], prefix: string): ReactNode {
+  return blocks.map((block, i) => {
+    switch (block.kind) {
+      case 'paragraph':
+        return <p key={i}>{renderParts(block.parts, prefix)}</p>
+      case 'heading': {
+        const Heading = `h${block.level}` as const
         return (
-          <p key={index}>
-            <Inline text={block.text} />
-          </p>
+          <Heading key={i} tabIndex={-1} id={prefix + 'heading-' + block.anchor}>
+            {renderParts(block.parts, prefix)}
+          </Heading>
         )
-      })}
-    </div>
-  )
+      }
+      case 'rule':
+        return <hr key={i} />
+      case 'quote':
+        return <blockquote key={i}>{renderBlocks(block.blocks, prefix)}</blockquote>
+      case 'code':
+        return (
+          <div className="snippet" key={i}>
+            <div data-quote-ignore>
+              <span>{block.language || '代码'}</span>
+              <CopyAction text={block.text} code />
+            </div>
+            <pre><code>{block.text}</code></pre>
+          </div>
+        )
+      case 'list': {
+        const List = block.ordered ? 'ol' : 'ul'
+        return (
+          <List key={i} data-loose={block.loose || undefined}
+            className={block.items[0]?.references ? 'reply-notes' : undefined}>
+            {block.items.map(({ marker, checked, blocks, references }, j) => (
+              <li key={j} data-task={checked != null || undefined}
+                id={references ? prefix + 'note-' + (j + 1) : undefined}
+                tabIndex={references ? -1 : undefined}>
+                {marker && <span className="reply-marker">{marker} </span>}
+                <div className="reply-item">
+                  {checked != null && <input type="checkbox" checked={checked} disabled
+                    aria-label={checked ? '已完成' : '未完成'} />}
+                  {renderBlocks(blocks, prefix)}
+                  {references && Array.from({ length: references }, (_, k) => (
+                    <a key={k} href={'#' + prefix + 'ref-' + (j + 1) + '-' + (k + 1)}
+                      aria-label={'返回脚注 ' + (j + 1) + ' 的第 ' + (k + 1) + ' 处引用'} onClick={jumpTo}>
+                      <CornerUpLeft size={14} />
+                    </a>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </List>
+        )
+      }
+      case 'table': {
+        const row = (cells: ReplyPart[][], index?: number) => {
+          const Cell = index === undefined ? 'th' : 'td'
+          return (
+            <tr key={index}>
+              {cells.map((cell, j) => (
+                <Cell key={j} data-align={block.align[j] ?? undefined}>
+                  {renderParts(cell, prefix)}
+                </Cell>
+              ))}
+              {cells.length < block.align.length && <Cell colSpan={block.align.length - cells.length} />}
+            </tr>
+          )
+        }
+        return (
+          <div className="reply-table" key={i}>
+            <table>
+              <thead>{row(block.rows[0]!)}</thead>
+              <tbody>{block.rows.slice(1).map(row)}</tbody>
+            </table>
+          </div>
+        )
+      }
+    }
+  })
 }
 
 export const Reply = memo(function Reply({ text }: { text: string }) {
-  return (
-    <>
-      {replyBlocks(text).map(({ language, text }, index) =>
-        language === undefined ? (
-          <Prose key={index} text={text} />
-        ) : (
-          <div className="snippet" key={index}>
-            <div>
-              <span>{language || '代码'}</span>
-              <CopyAction text={text} code />
-            </div>
-            <pre>
-              <code>{text}</code>
-            </pre>
-          </div>
-        ),
-      )}
-    </>
-  )
+  const prefix = useId()
+  return <div className="body-text reply-prose">{renderBlocks(replyBlocks(text), prefix)}</div>
 })

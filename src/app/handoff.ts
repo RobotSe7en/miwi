@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import type { Entry, GroupPlan, Snapshot } from './public.ts'
 import { groupMaterials } from '../core/group-memory.ts'
-import { visibleReply } from '../core/message-text.ts'
 
 // The model specifies the brief, never recipients, permissions or a new task.
 // References address only the pre-filtered, numbered materials of this chat.
@@ -18,7 +17,10 @@ export function readPlan(row: Entry, state: Snapshot, text: string): GroupPlan |
   if (!panel || text.length > 24000) return
   let parsed: unknown
   try {
-    parsed = JSON.parse(visibleReply(text).trim())
+    // A model may wrap the object in a code fence. Never format its JSON strings.
+    const raw = text.trim()
+    const fence = raw.match(/^(`{3,}|~{3,})(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n\1$/i)
+    parsed = JSON.parse(fence?.[2] ?? raw)
   } catch {
     return
   }

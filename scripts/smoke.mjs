@@ -1,6 +1,6 @@
 import { checkGroupBoard } from './smoke/group-board.mjs'
 import { inProject, shell } from './smoke/session.mjs'
-import { checkChat } from './smoke/chat.mjs'
+import { checkChat, checkGroupOwner } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
 import { checkReading } from './smoke/reading.mjs'
 import { checkProjectDraft, checkProjectHistory } from './smoke/project-history.mjs'
@@ -12,8 +12,10 @@ import { checkManualConnection, checkWelcome, checkNavigation } from './smoke/na
 import { checkRelayLines } from './check-relay-lines.mjs'
 import { checkProjectControls } from './smoke/project-controls.mjs'
 import { checkMentionLayout, checkMemberPicker } from './smoke/mentions.mjs'
+import { checkMarkdown } from './smoke/markdown.mjs'
+import { checkChatOrder, checkChatActions, checkChatDeletion, checkDirectorylessDeletion, checkSettingsDeletion, checkProjectMenu } from './smoke/sidebar.mjs'
 
-// One headless process. Native menus and the OS keychain have a separate explicit test.
+// One headless process. Native menus and window lifecycle have a separate explicit test.
 const browser = await shell()
 try {
   for (const test of [
@@ -23,7 +25,9 @@ try {
     checkAssistants,
     checkProviders,
     checkMentionLayout,
+    checkMarkdown,
     checkMemberPicker,
+    checkGroupOwner,
     checkChat,
     checkGroupBoard,
     checkPermissions,
@@ -35,6 +39,12 @@ try {
     checkRelay,
     checkRelayLines,
     checkWorkspace,
+    checkChatOrder,
+    checkChatActions,
+    checkChatDeletion,
+    checkDirectorylessDeletion,
+    checkSettingsDeletion,
+    checkProjectMenu,
     checkNavigation,
   ]) {
     await inProject(browser, test, { empty: test === checkWelcome || test === checkManualConnection })

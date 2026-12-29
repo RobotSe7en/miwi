@@ -1,8 +1,8 @@
 import { isCoordinator, labelsFor, normalizeMemberName } from '../app/public'
-import type { Member, Room, StoredDrafts } from '../app/public'
+import type { Member, Room } from '../app/public'
 
-type Message = Pick<StoredDrafts[string], 'text' | 'mentions'>
-export type Mention = NonNullable<Message['mentions']>[number]
+export type Mention = { memberId: string; version: number; start: number; end: number }
+type Message = { text: string; mentions?: Mention[] }
 
 export function composingInput(active: boolean, event: Pick<InputEvent, 'isComposing'>) {
   return active || event.isComposing

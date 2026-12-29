@@ -2,6 +2,67 @@ import assert from 'node:assert/strict'
 import { checkSurfaces } from '../check-surfaces.mjs'
 import { checkMentionGap } from './mentions.mjs'
 
+export async function checkGroupOwner({ page, roomId, dispatch, snapshot, capture, beforeDispatch }) {
+  const button = name => page.getByRole('button', {name, exact:true})
+  const input = page.getByRole('textbox', {name:'消息', exact:true})
+  const group = async () => (await snapshot()).rooms.find(r => r.id === roomId)
+  const participants = ['installed-agy', 'installed-codex']
+  await dispatch({type:'setChat', roomId, memberId:participants[0], participants, version:0})
+  await dispatch({
+    type:'savePersona', mode:'create', memberId:participants[1], version:0,
+    name:'群外成员', instructions:'检查文案',
+  })
+  await button('拾光').click()
+  const first = button('群负责人 Antigravity')
+  const second = button('群负责人 Codex')
+  const list = page.getByRole('listbox', {name:'选择群负责人'})
+  const option = name => list.getByRole('option', {name, exact:true})
+  let requests = 0
+  beforeDispatch.set('setChat', () => { requests++ })
+  await first.click()
+  await list.waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(await list.getByRole('option').count(), 2, '只列出已入群成员')
+  assert.doesNotMatch(await list.innerText(), /项目负责人|聊天负责人/)
+  assert.equal(await option('Antigravity').getAttribute('aria-selected'), 'true')
+  assert.equal(await option('Antigravity').locator('svg').count(), 1, '勾选当前群负责人')
+  await capture('group-owner')
+  await input.press('Escape')
+  await list.waitFor({state:'hidden'})
+  await first.click()
+  await option('Antigravity').click()
+  await list.waitFor({state:'hidden'})
+  assert.equal(requests, 0, '取消或选择本人均不提交设置')
+  await input.fill('先讨论下周计划')
+  await first.click()
+  await option('Codex').click()
+  await second.waitFor()
+  assert.equal(requests, 1)
+  const changed = await group()
+  assert.equal(changed.leadId, participants[0])
+  assert.equal(changed.chat.memberId, participants[1])
+  assert.deepEqual(changed.chat.participants, participants)
+  assert.equal(changed.chat.version, 2)
+  assert.equal(await button('群聊成员').getAttribute('aria-description'), '群负责人 Codex')
+  assert.equal(await input.inputValue(), '先讨论下周计划')
+  assert.ok(await button('发送').isDisabled())
+  await button('使用最新设置').click()
+  await input.press('Enter')
+  await page.locator('article[data-status=done]').waitFor()
+  assert.equal((await snapshot()).entries.at(-1).memberId, participants[1])
+  await second.click()
+  await input.press('ArrowUp')
+  await input.press('Enter')
+  await first.waitFor()
+  assert.equal((await group()).chat.memberId, participants[0])
+  await first.click()
+  await list.waitFor()
+  await dispatch({type:'setChat', roomId, memberId:participants[1], participants, version:3})
+  await second.waitFor()
+  await list.waitFor({state:'hidden'})
+  assert.equal(requests, 2, '群设置在别处改变后关闭旧菜单')
+}
+
 export async function checkChat({ page, snapshot, capture, dispatch, beforeDispatch }) {
   const button = (name) => page.getByRole('button', { name, exact: true })
   const input = page.getByRole('textbox', { name: '消息', exact: true })
@@ -16,6 +77,12 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   await button('收件人 Antigravity').waitFor()
   await checkSurfaces(page, ['html', '.workspace', 'aside', 'main', '.composer'])
   await capture('new-chat')
+  await input.fill('只留在当前窗口的草稿')
+  assert.equal(await page.evaluate(() => 'drafts' in window.room), false, '草稿不经过桌面桥接')
+  await page.reload()
+  await button('收件人 Antigravity').waitFor()
+  assert.equal(await input.inputValue(), '', '刷新后不恢复未发送内容')
+  assert.equal(await page.getByRole('img', { name: '有未发草稿' }).count(), 0)
   await enter('先讨论角色管理方案')
   await sent(0)
   const {
@@ -59,17 +126,7 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   assert.equal(await button('收件人 Antigravity').count(), 0)
   await page.keyboard.insertText('检查这个范围，等待中止')
   await capture('quoted-draft')
-  await page.evaluate(() => window.deliver(['drafts:flush']))
-  await page.waitForFunction(() => window.draftsFlushed === true)
-  assert.ok(
-    await page.evaluate(async () =>
-      Object.values((await window.room.drafts.load()).data).some(
-        (d) => d.text?.endsWith('等待中止') && d.mentions?.length && d.quote?.text === '查看、编辑',
-      ),
-    ),
-  )
-  await page.reload()
-  await page.locator('.quote summary').waitFor()
+  assert.match(await page.locator('.quote summary').innerText(), /查看、编辑/)
   assert.equal(await page.locator('.mention-mirror mark').textContent(), '@Codex')
   assert.equal(await input.inputValue(), '@Codex 检查这个范围，等待中止')
   await input.press('Enter')
@@ -149,8 +206,11 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   const current = (await snapshot()).rooms.find((r) => r.id === first.roomId)
   assert.equal(current.chat.memberId, 'installed-codex')
   assert.equal(current.leadId, 'installed-agy')
+  const leader = page.locator('.compose-routing .recipient')
+  assert.match(await leader.innerText(), /群负责人\s*Codex/)
   await input.fill('这条留在群里的草稿')
   await page.locator('.project-person').filter({ hasText: 'Codex' }).first().click()
+  assert.equal(await leader.locator('.group-lead').count(), 0)
   assert.equal(await page.locator('article').count(), 0)
   await enter('检查私聊')
   await sent(0)
@@ -167,7 +227,7 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   assert.ok(await page.locator('.project-person[aria-current]').isVisible())
   await input.pressSequentially('@An')
   await input.press('Enter')
-  assert.match(await page.locator('.compose-routing .recipient').innerText(), /群负责人/)
+  assert.match(await leader.innerText(), /群负责人\s*Codex/)
   await capture('contact-to-group')
   await input.fill('')
   await input.fill('我给 Codex 的私信草稿')
@@ -345,6 +405,7 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   )
   assert.equal(discussion[0].plan, undefined)
   assert.equal(discussion[3].result, '先明确查看权限，再核对编辑权限。')
+  assert.equal(await page.getByRole('button', {name: /继续追问|再讨论一轮/}).count(), 0)
   assert.equal(await page.locator('.question').count(), 2)
   await checkThinking(discussion.find(e => e.role === 'opinion' && e.memberId === 'installed-agy'))
   const speaker=page.locator('article[data-entry-id="' +
@@ -365,6 +426,10 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   await capture('group-discussion')
   await button('查看讨论结论').click()
   assert.equal(await page.evaluate(() => document.activeElement.dataset.entryId), discussion[3].id)
+  const ref = discussion[3].messageId
+  await button('引用消息 ' + ref).click()
+  assert.equal(await input.inputValue(), '', '引用结论只添加消息编号')
+  await button('移除引用 ' + ref).click()
   assert.equal((await button('查看讨论原问题').innerText()).trim(), '原问题')
   await button('查看讨论原问题').click()
   assert.equal(await page.evaluate(() => document.activeElement.dataset.entryId), discussion[0].id)

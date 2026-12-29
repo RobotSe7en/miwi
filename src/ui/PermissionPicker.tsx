@@ -1,7 +1,7 @@
 import { useRoleCatalog } from './role-catalog'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { approvalLabel, expandedAccess, roleApproval, staticApprovals, type ApprovalOption } from '../app/public'
-import { ArrowLeft, Check, ChevronDown, ChevronRight, LoaderCircle, ShieldAlert, ShieldCheck } from './icons'
+import { ArrowLeft, Check, ChevronRight, LoaderCircle, ShieldAlert, ShieldCheck } from './icons'
 import { Avatar } from './controls'
 import type { PermissionRow } from './permissions'
 
@@ -95,7 +95,7 @@ export function PermissionPicker({rows,recipientId,disabled,onOpen,onPick}:{
       popoverTarget={id} onClick={onOpen}>
       {!multiple && row && row.member.id !== recipientId ? <Avatar member={row.member}/>
         : elevatedMode?<ShieldAlert size={16}/>:<ShieldCheck size={16}/>}
-      <span className="truncate">{label}</span><ChevronDown size={13}/>
+      <span className="truncate">{label}</span>
     </button>
     <div popover="auto" className="permission-menu" ref={menu} id={id}
       onToggle={e=>{

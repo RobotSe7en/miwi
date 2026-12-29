@@ -35,7 +35,7 @@ aside {
 .section-title { display:flex; align-items:center; justify-content:space-between; min-height:34px; padding-left:12px; }
 .section-title h2 { color:var(--muted); font-size:12px; font-weight:500; }
 .section-title .row { gap:0; }
-.sidebar-lists nav :where(.thread-group, .member-line) > button {
+.sidebar-lists nav :where(.thread-group, .member-line, .chat-row) > button:not(:where(.chat-actions)) {
   justify-content:flex-start; padding:0 12px; gap:10px; width:100%; text-align:left;
   min-height:36px; border-radius:18px; font-size:14px; font-weight:400;
 }
@@ -43,7 +43,6 @@ aside {
 .sharing { color:var(--green); }
 .projects .draft-flag { color:var(--warning); }
 .projects .needs-reply { margin-left:auto; flex:none; color:var(--warning); }
-.projects .linked { margin-left:auto; color:var(--muted); }
 .workspace:not(.mobile) .sidebar-lists { display:flex; flex-direction:column; min-height:0; }
 .workspace:not(.mobile) .projects { flex:1; overflow:auto; min-height:50px; padding-bottom:12px; }
 .workspace:not(.mobile) .members { overflow:auto; max-height:32vh; flex:none; }
@@ -131,16 +130,17 @@ main > .failure { align-self:center; padding-inline:var(--gutter); }
 /* Desktop navigation */
 .master-link,.settings-trigger,.back-master { justify-content:flex-start; gap:9px; padding:0 12px; min-height:36px; }
 .assistant-title { margin-top:6px; }
+.assistant-list, .thread-group:not([hidden]) { display:flex; flex-direction:column; gap:2px; }
 .assistant-list { max-height:min(26dvh,216px); overflow:auto; margin-bottom:10px; flex:none; }
 .assistant-list:empty { margin-bottom:0; }
-.master-link { background:var(--sidebar); font-weight:500; width:100%; border-radius:var(--button-radius); }
+.master-link { font-weight:500; width:100%; border-radius:var(--button-radius); }
 .master-link .avatar { height:17px; width:17px; }
 .master-link small { flex:none; }
 .assistant-list .master-link small[data-attention] { color:var(--warning); }
 .master-link small,.project-person small { margin-left:auto; color:var(--muted); font-size:12px; font-weight:400; }
 .project-title h2 { margin-right:auto; }
 .project-title .icon { width:30px; height:30px; color:var(--muted); }
-button:has(+ .project-menu:popover-open) { background: var(--tint); color: var(--ink); }
+button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { background: var(--tint); color: var(--ink); }
 .project-menu {
   position: fixed;
   position-area: bottom span-left;
@@ -168,14 +168,26 @@ button:has(+ .project-menu:popover-open) { background: var(--tint); color: var(-
   font-weight: 430;
 }
 .project-menu button svg { color: var(--muted); }
+.project-menu button.danger svg { color:inherit; }
+:is(.project-row,.chat-row) .project-menu { width:142px; }
+.project-pin,.chat-pin { flex:none; color:var(--muted); margin-left:-4px; transform:rotate(35deg); }
 .project-menu button:focus-visible { outline: none; background: var(--tint); }
 .workspace:not(.mobile) .sidebar-lists { margin-top:0; }
-.project-row { display:flex; align-items:center; gap:1px; }
+.project-row {
+  display:flex; align-items:center; gap:1px; border-radius:var(--button-radius);
+  transition:background-color .15s;
+}
+.project-row > button:enabled:hover { background:none; }
 .project-row .repo-name {
   flex:1; min-width:0; justify-content:flex-start; gap:9px; font-size:14px; font-weight:500;
   min-height:36px; padding:0 3px 0 12px; border-radius:var(--button-radius);
 }
 .thread-group { margin-bottom:6px; }
+.chat-row { display:flex; align-items:center; border-radius:var(--button-radius); }
+.chat-row > button:first-child { flex:1; min-width:0; }
+.chat-row > button:enabled:hover { background:none; }
+.chat-row > .chat-actions { flex:none; width:27px; height:28px; color:var(--muted); margin-right:1px; }
+.chat-row > .chat-actions:is(:hover,:focus-visible) { color:var(--ink); }
 .sidebar-lists .projects :is(.thread,.project-person) {
   padding:0 8px 0 38px; min-height:34px; gap:7px; font-size:13.5px; border-radius:var(--button-radius);
 }
@@ -185,12 +197,16 @@ button:has(+ .project-menu:popover-open) { background: var(--tint); color: var(-
 .project-person small { flex:0 1 auto; min-width:0; max-width:40%; }
 .project-person small[data-lead] { flex:none; max-width:none; }
 .projects .thread :is(svg,.draft-dot) + .draft-flag { margin-left:0; }
-.projects button,.master-link { background:var(--sidebar); }
-.projects button:enabled:hover,.master-link:enabled:hover { background:light-dark(#ececec,#2d2d2d); }
-.projects button[aria-current],.projects button[aria-selected=true],.master-link[aria-current],
-.projects button:is([aria-current],[aria-selected=true]):hover,.master-link[aria-current]:hover {
+/* A project name and its two actions share one row background. */
+:is(.project-row, .chat-row, .thread-group > button, .master-link) { background:var(--sidebar); }
+:is(.project-row, .chat-row, .thread-group > button, .master-link):hover,
+:is(.project-row,.chat-row):has(> :where(.project-menu):popover-open) { background:light-dark(#ececec,#2d2d2d); }
+.project-row:has(> .repo-name[aria-current]),
+.chat-row:has(> button[aria-current]),
+:is(.thread-group > button, .master-link):is([aria-current],[aria-selected=true]) {
   background:light-dark(#dadade,#464649); font-weight:500;
 }
+.chat-row > [aria-current] { font-weight:500; }
 :is(.projects button,.master-link):is([aria-current],[aria-selected=true]) small {
   color:light-dark(#4a4a4e,#d2d2d6);
 }
@@ -229,7 +245,12 @@ button:has(+ .project-menu:popover-open) { background: var(--tint); color: var(-
 .project-row :is(.project-settings,.new-chat) { width:27px; height:30px; color:var(--muted); }
 .project-row :is(.project-settings,.new-chat):is(:hover,:focus-visible) { color:var(--ink); }
 @media (hover:hover) and (pointer:fine) {
-  .projects:has(.thread-group + .thread-group) .project-row:not([data-current],:hover,:focus-within) :is(.project-settings,.new-chat) { opacity:0; }
+  aside :is(.project-title,.project-row):not(:hover,:has(> button:focus-visible,> .project-menu:popover-open)) :is(.icon,.project-pin) {
+    opacity:0;
+  }
+  .chat-row:not(:hover,:has(> button:focus-visible,> .project-menu:popover-open)) > .chat-actions {
+    display:none;
+  }
 }
 .sidebar-lists .projects .thread { padding-left:27px; gap:6px; }
 .thread .chat-symbol { flex:none; color:var(--muted); }

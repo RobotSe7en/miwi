@@ -1,28 +1,29 @@
 import { useCallback, useContext, type ReactNode, type RefObject, useState, useLayoutEffect, useMemo, useRef } from 'react'
 import {
-  ChevronRight, ChevronDown, CircleX, SquarePen, LoaderCircle, Clock3, Square, FolderOpen,
-  MessageCircleQuestion, ShieldAlert, CircleAlert, MessagesSquare, MessageSquare, Search, Ellipsis, Plus, Companion, Gear, Link2,
+  ChevronRight, ChevronDown, CircleX, SquarePen, LoaderCircle, Clock3, Square, Folder, FolderOpen,
+  MessageCircleQuestion, ShieldAlert, CircleAlert, MessagesSquare, MessageSquare, Search, Plus, Companion, Gear, Pin,
 } from './icons'
 import { isCoordinator, labelsFor, teamIds } from '../app/public'
 import type { Member, PhoneState, Room } from '../app/public'
 import { useMemberName, MemberNames, Avatar, Mark, Failure, useAction } from './controls'
 import { draftKey, type draftIndicators } from './drafts'
 import { PairTrigger } from './PairDialog'
-import { ProjectMenu } from './ProjectMenu'
+import { RowActions, ProjectMenu } from './ProjectMenu'
+import { chatKind, targetName, type ChatTarget, type RemovalTarget } from './ChatDialogs'
 import {
-  compactHistory, ongoingStatus, type RunningStatus, type SearchPosition, reconcileSearch,
-  type ChatActivity, type threadGroups, sidebarProjects, searchTargets, preferredThread, memberSubtitle,
+  historyPage, ongoingStatus, type RunningStatus, type SearchPosition, reconcileSearch,
+  type ChatActivity, type threadGroups, sidebarProjects, searchTargets, preferredThread, projectContacts, memberSubtitle,
 } from './workspace-view'
 
 export type Popup =
-  'group' | 'pair' | 'project' | 'member' | 'lead' | 'rename' | 'settings' | 'preferences' | 'newAssistant' | Member | { projectRoomId: string }
+  'group' | 'pair' | 'project' | 'member' | 'lead' | 'settings' | 'preferences' | 'newAssistant' | Member | { projectRoomId: string }
 
 function DraftDot() {
   return <span className="draft-dot" role="img" aria-label="有未发草稿" title="有未发草稿" />
 }
 
-function Activity({ threads, permission, linked, draft }: {
-  threads: ChatActivity[]; permission: boolean; linked?: string; draft?: boolean
+function Activity({ threads, permission, draft }: {
+  threads: ChatActivity[]; permission: boolean; draft?: boolean
 }) {
   const warning = permission ? '待授权'
     : threads.some(t => t.needsReply) ? '待回复' : threads.some(t => t.needsCheck) ? '待核对' : ''
@@ -36,13 +37,7 @@ function Activity({ threads, permission, linked, draft }: {
   if (status === 'queued') return <Clock3 size={14} role="img" aria-label="排队中"><title>排队中</title></Clock3>
   if (status === 'stopping') return <Square size={11} role="img" aria-label="正在停止"><title>正在停止</title></Square>
   if (status === 'running') return <LoaderCircle size={14} className="spin" role="img" aria-label="运行中"><title>运行中</title></LoaderCircle>
-  const label = '由' + linked + '协调'
-  return <>
-    {linked && <Link2 size={14} className="linked" role="img" aria-label={label}>
-      <title>{label}</title>
-    </Link2>}
-    {draft && <DraftDot />}
-  </>
+  return draft ? <DraftDot /> : null
 }
 
 function MobileMembers({ room, team, busy, select, hasDrafts }: {
@@ -105,10 +100,16 @@ function Disconnect({ hasDrafts, cancel, disconnect }: {
 
 export function Sidebar({
   toggle, search, rooms, grouped, groups, marks, newThread, openProject, room, team, busy, phone,
-  open, select, activity, focus, selection, rememberedThread,
+  open, select, activity, focus, selection, rememberedThread, pinned, togglePin, chatPins, toggleChatPin, rename, remove,
   permissionRooms, permissionTargets, pinnedExpanded, transientOpen, expand,
 }: {
   permissionRooms: Set<string>
+  pinned: Set<string>
+  togglePin: (key:string)=>void
+  chatPins: Set<string>
+  toggleChatPin: (key:string)=>void
+  rename: (target:ChatTarget)=>void
+  remove: (target:RemovalTarget)=>void
   permissionTargets: Set<string>
   pinnedExpanded: Set<string>
   transientOpen?: string
@@ -135,6 +136,12 @@ export function Sidebar({
   const names = useContext(MemberNames).narrow
   const mobile = !!window.room.mobile
   const { draftRooms } = marks
+  const pinRank = useMemo(()=>new Map([...chatPins].map((key,i)=>[key,i])),[chatPins])
+  function chatActions(target:ChatTarget) {
+    const slot = draftKey(target.room.id,target.contactId ?? '')
+    return <RowActions label={targetName(target)} kind={chatKind(target)} pinned={chatPins.has(slot)}
+      togglePin={()=>toggleChatPin(slot)} edit={()=>rename(target)} remove={()=>remove(target)}/>
+  }
   const [fullHistory, setFullHistory] = useState(() => new Set<string>())
   const [query, setQuery] = useState('')
   const assistants = useMemo(()=>rooms.filter(isCoordinator),[rooms])
@@ -147,7 +154,6 @@ export function Sidebar({
     }
     return index
   },[assistants])
-  const coordinated = [...owners.keys()]
   const assistantNames = new Set(assistants.map(r=>r.name))
   const assistantList = useRef<HTMLElement>(null)
   useLayoutEffect(()=>{
@@ -183,19 +189,17 @@ export function Sidebar({
   }, [selection, navigation])
   const revealed = useRef<{ navigation: typeof navigation; focus: typeof focus }>(undefined)
   useLayoutEffect(() => {
-    if (revealed.current?.navigation === navigation && revealed.current.focus === focus) return
+    if (selection !== navigation || (revealed.current?.navigation === navigation && revealed.current.focus === focus)) return
+    const hidden = list.current?.querySelector<HTMLButtonElement>('[data-reveal]')?.dataset.reveal
+    if (hidden) {
+      setFullHistory(old => new Set([...old,hidden]))
+      return
+    }
     revealed.current = {navigation,focus}
     const selected = list.current?.querySelector('[aria-current]')
     if (term || !selected) return
-    const group = selected.closest('.thread-group')!
-    const toggle = group.querySelector('.history-toggle')
-    const last = toggle?.getAttribute('aria-expanded') === 'true'
-      ? group.querySelector('.thread[data-target=true]')
-      : toggle ?? group.querySelector('.thread:last-child,.project-person:last-child')
-    last?.scrollIntoView({ block: 'nearest' })
-    group.querySelector('.project-row')?.scrollIntoView({ block: 'nearest' })
     selected.scrollIntoView({ block: 'nearest' })
-  }, [navigation, focus])
+  }, [selection, navigation, focus, fullHistory])
   useLayoutEffect(() => {
     const nav = list.current
     if (!nav) return
@@ -267,10 +271,8 @@ export function Sidebar({
         <nav ref={assistantList} className="assistant-list" aria-label="助理">
           {assistants.map(assistant=>{
             const member = team.find(m=>m.id===assistant.leadId)
-            const count = assistant.coordinated?.length ?? 0
             const state = activity.get(assistant.id)
-            const status = state ?? (room !== assistant && marks.hasSlotDraft(assistant.id, assistant.leadId) ? '草稿'
-              : room!==assistant && count ? count+' 个项目' : '')
+            const status = state ?? (room !== assistant && marks.hasSlotDraft(assistant.id, assistant.leadId) ? '草稿' : '')
             return <button key={assistant.id} className="master-link" aria-label={assistant.name} title="跨项目"
               aria-description={[member?.name,status].filter(Boolean).join(' · ')}
               aria-current={room === assistant || undefined} onClick={()=>choose(assistant)}>
@@ -315,8 +317,8 @@ export function Sidebar({
             const current = threads.find(t => t.room === room)
             const target = preferredThread(group, room, rememberedThread)
             const activePerson = current && focus ? team.find(m => m.id === focus) : undefined
-            const people = new Set([...target.people, ...target.contacts])
-            if (activePerson) people.add(activePerson)
+            const people = projectContacts(group,target,activePerson,pinRank)
+            const contactSlots = new Set(people.map(p=>p.slot))
             const history: (typeof target & { contact?: Member })[] = []
             if (!closed && group.showThreads) for (const t of threads) {
               if (!t.singleChats.length) {
@@ -327,26 +329,25 @@ export function Sidebar({
               if (showMain(t.room))
                 history.push(t)
               for (const {member, title, timestamp} of t.singleChats) {
-                if (t === target && people.has(member)) continue
+                if (contactSlots.has(draftKey(t.room.id,member.id))) continue
                 history.push({...t,contact:member,title,shortTitle:title,qualifier:undefined,timestamp})
               }
             }
-            const featured = history.includes(target) ? target : history[0]
-            const compact: typeof history = featured ? compactHistory(history, featured, permissionRooms, draftRooms, coordinated) : []
-            const more = history.length - compact.length
             const full = fullHistory.has(key)
-            // Appending the remaining rows keeps the target and its team together even in full history.
-            const visible = full && compact.length ? [...new Set([...compact, ...history])] : compact
-            const expandable = people.size > 0 || group.showThreads
+            const {visible,hidden} = historyPage(history,full,pinRank)
+            const selectedHidden = !full && hidden.some(t => t.room === room && t.contact?.id === focus)
+            const expandable = people.length > 0 || group.showThreads
+            const expanded = expandable ? !closed : undefined
+            const ProjectFolder = expanded ? FolderOpen : Folder
             const rootSelected = !!current && (closed || (!group.showThreads && !activePerson))
             return <div hidden={!!term} className="thread-group" key={key}>
-              <div className="project-row" data-current={!!current || undefined}>
+              <div className="project-row">
                 <button className="repo-name" title={assistantNames.has(label) ? '项目 · ' + label : label}
                   aria-label={assistantNames.has(label) ? '项目 ' + label : label} aria-current={rootSelected || undefined}
                   aria-description={coordinators.length ? '由' + coordinators.join('、') + '协调' : undefined}
-                  aria-expanded={expandable ? !closed : undefined}
+                  aria-expanded={expanded}
                   onClick={() => {
-                    if (current && expandable && (!focus || target.singleChats.length)) expand(key, closed)
+                    if (expandable && (current ? !focus || target.singleChats.length : !closed)) expand(key, closed)
                     else choose(target.room)
                   }}
                   onKeyDown={e => {
@@ -359,35 +360,40 @@ export function Sidebar({
                     const rows = Array.from(list.current!.querySelectorAll<HTMLButtonElement>('.repo-name'))
                     rows[rows.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
                   }}>
-                  <FolderOpen size={17} /><span className="truncate">{group.shortLabel}</span>
+                  <ProjectFolder size={17} /><span className="truncate">{group.shortLabel}</span>
+                  {pinned.has(key) && <Pin size={13} className="project-pin" aria-label="已置顶"/>}
                   {(closed || !group.showThreads) && <Activity
                     threads={closed ? threads : target.main ? [target.main] : []}
                     permission={closed ? threads.some(t=>permissionRooms.has(t.room.id)) :
                       permissionTargets.has(draftKey(target.room.id,''))}
                     draft={closed ? marks.hasProjectDraft(threads) : marks.hasSlotDraft(target.room.id,'')} />}
                 </button>
-                <button className="icon project-settings" aria-label={label + '的项目设置'}
-                  title="项目设置" onClick={() => open({ projectRoomId: target.room.id })}>
-                  <Ellipsis size={17} />
-                </button>
+                <RowActions label={label} kind="项目" pinned={pinned.has(key)}
+                  togglePin={()=>togglePin(key)} edit={()=>open({projectRoomId:target.room.id})}
+                  remove={()=>remove({room:target.room,name:label,project:true})}/>
                 <button className="icon new-chat" aria-label={'在'+label+'中新建聊天'}
                   title="新建聊天" onClick={() => newThread(target.room)}>
                   <SquarePen size={16} />
                 </button>
               </div>
-              {!closed && [...people].map(m => {
-                const name = ['@' + m.name, label, target.title].join(' · ')
-                const status = target.contactsById?.get(m.id)
-                const roles = target.people.includes(m) ? labelsFor(target.room, m.id) : ['单聊']
-                return <button key={m.id} className="project-person" aria-label={name}
-                  title={[name, ...roles].join(' · ')}
-                  aria-current={target === current && m === activePerson || undefined}
-                  data-current-room={target.room === room} onClick={() => choose(target.room, m)}>
-                  <Avatar member={m} /><span className="truncate person-name">{names.get(m.id)}</span>
-                  {status && <Activity threads={[status]} permission={permissionTargets.has(draftKey(target.room.id,m.id))} />}
-                  {marks.hasSlotDraft(target.room.id, m.id) && <DraftDot />}
-                  {roles[0] && <small className="truncate" data-lead={m.id===target.room.leadId || undefined}>{roles[0]}</small>}
-                </button>
+              {!closed && people.map(({thread,member:m,status,slot,pin}) => {
+                const alias = thread.room.contactTitles?.[m.id]
+                const name = [alias,'@' + m.name,label,thread.title].filter(Boolean).join(' · ')
+                const roles = thread !== target ? [thread.shortTitle]
+                  : thread.people.includes(m) ? labelsFor(thread.room,m.id) : ['单聊']
+                return <div key={slot} className="chat-row">
+                  <button className="project-person" aria-label={name}
+                    title={[name,...roles].join(' · ')}
+                    aria-current={thread === current && m === activePerson || undefined}
+                    data-current-room={thread.room === room} onClick={() => choose(thread.room, m)}>
+                    <Avatar member={m} /><span className="truncate person-name">{alias ?? names.get(m.id)}</span>
+                    {pin !== undefined && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
+                    {status && <Activity threads={[status]} permission={permissionTargets.has(slot)} />}
+                    {marks.hasSlotDraft(thread.room.id,m.id) && <DraftDot />}
+                    {roles[0] && <small className="truncate" data-lead={thread === target && m.id===thread.room.leadId || undefined}>{roles[0]}</small>}
+                  </button>
+                  {status?.hasEntries && chatActions({room:thread.room,contactId:m.id,name:alias ?? m.name})}
+                </div>
               })}
               {!closed && group.showThreads && <>
                 {visible.map(t => {
@@ -399,28 +405,36 @@ export function Sidebar({
                     : permissionRooms.has(t.room.id)
                   const suffix = t.qualifier ? ' · ' + t.qualifier : ''
                   const numbered = t.qualifier && /^#\d+$/.test(t.qualifier)
-                  return <button key={t.room.id + ':' + (t.contact?.id ?? '')} className="thread" data-target={t === target}
+                  const slot = draftKey(t.room.id,t.contact?.id ?? '')
+                  return <div key={slot} className="chat-row">
+                  <button className="thread" data-target={t === target}
                     aria-current={t.room === room && t.contact?.id === focus || undefined} aria-label={t.title + suffix}
                     title={t.title} aria-description={status?.needsReply ? '待回复' : undefined}
                     onClick={() => choose(t.room, t.contact)}>
-                    {t.room.chat?.participants ? <MessagesSquare className="chat-symbol" size={15} aria-label="群聊"/> :
+                    {!t.contact && t.room.chat?.participants ? <MessagesSquare className="chat-symbol" size={15} aria-label="群聊"/> :
                       <MessageSquare className="chat-symbol" size={15} />}
                     <span className="truncate">{t.shortTitle}</span>
+                    {chatPins.has(slot) && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
                     {numbered && <small className="thread-number">{t.qualifier}</small>}
-                    <Activity threads={status ? [status] : []} permission={permission}
-                      linked={t.contact ? undefined : owners.get(t.room.id)?.join('、')} />
+                    <Activity threads={status ? [status] : []} permission={permission} />
                     {draft && (t.qualifier ? <DraftDot /> : <small className="draft-flag">草稿</small>)}
                     {t.qualifier && !numbered && <small className="qualifier truncate">{t.qualifier}</small>}
                   </button>
+                  {chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
+                  </div>
                 })}
-                {more > 0 && <button className="history-toggle" aria-expanded={full} onClick={e => {
+                {hidden.length > 0 && <button className="history-toggle" aria-expanded={full}
+                  data-reveal={selectedHidden ? key : undefined} onClick={e => {
                   const next = new Set(fullHistory)
                   if (full) next.delete(key)
                   else next.add(key)
                   setFullHistory(next)
                   const button = e.currentTarget
                   if (full) requestAnimationFrame(() => button.scrollIntoView({ block:'nearest' }))
-                }}>{full ? '收起较早历史' : '展开其余 ' + more + ' 条历史'}</button>}
+                }}>{full ? '收起较早历史' : <>展开其余 {hidden.length} 条历史
+                  <Activity threads={hidden} permission={hidden.some(t=>permissionRooms.has(t.room.id))}
+                    draft={marks.hasProjectDraft(hidden)}/>
+                </>}</button>}
               </>}
             </div>
           })}

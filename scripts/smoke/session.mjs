@@ -8,7 +8,6 @@ import { chromium } from 'playwright-core'
 import { install } from '../../fixtures/native/install.mjs'
 import { parseRequest } from '../../src/app/requests.ts'
 import { selectionMenu } from '../../src/desktop/menu.ts'
-import { DraftVault } from '../../src/desktop/drafts.ts'
 import { PhoneServer } from '../../src/desktop/phone.ts'
 
 const dist = process.env.WIM_APP
@@ -38,10 +37,6 @@ const preloadScript = `
     const process = {platform: '${process.platform}'}
     const ipcRenderer = {
       invoke: window.invokeHost,
-      send(channel,value) {
-        if (channel !== 'drafts:flushed') throw Error(channel)
-        window.draftsFlushed = value
-      },
       on(channel,fn) {
         if (!listeners.has(channel)) listeners.set(channel,new Set())
         listeners.get(channel).add(fn)
@@ -129,20 +124,8 @@ export async function inProject(browser,test,{empty=false}={}) {
     const team=[{memberId:leadId},{memberId:'installed-codex'}]
     const roomId=empty?undefined:await dispatch({type:'createRoom',name:'拾光',path:project,leadId})
     if (roomId) await dispatch({type:'setTeam',roomId,leadId,team})
-    const keys = new Map()
-    const vault = new DraftVault(join(root,'drafts'),{
-      isAsyncEncryptionAvailable:async()=>true,
-      encryptStringAsync:async text=>{
-        const id=randomUUID()
-        keys.set(id,text)
-        return Buffer.from(id)
-      },
-      decryptStringAsync:async bytes=>({result:keys.get(bytes.toString())}),
-    })
     await page.exposeFunction('invokeHost',async (channel,a,b,c)=>{
       switch(channel) {
-        case 'drafts:load': return {seq:vault.sequence,...await vault.load()}
-        case 'drafts:save': return vault.save(a,b)
         case 'phone:control':
           if (a.type==='start' && new URL(a.origin).hostname!=='127.0.0.1') throw Error('Loopback only')
           return phone.control(a)

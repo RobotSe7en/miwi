@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,6 +7,7 @@ import { testRoom } from '../fixtures/agents.ts'
 import { apply } from '../src/app/commands.ts'
 import { initialSnapshot } from '../src/app/ports.ts'
 import type { Command, Entry, Snapshot } from '../src/app/public.ts'
+import { chatRemoval } from '../src/app/public.ts'
 import { SQLiteStore } from '../src/storage/sqlite.ts'
 
 let directory: string
@@ -77,6 +78,63 @@ test('会话详情只保存已确认的续接和用量，不保存原生会话�
   second.transact('remove',s=>({...tick(s),rooms:s.rooms.slice(0,1),entries:[]}))
   const db=new DatabaseSync(path,{readOnly:true})
   try{expect(db.prepare('SELECT * FROM inference').all()).toEqual([])}finally{db.close()}
+})
+
+test('删除群聊清理群资料和续接编号。重开后私聊仍能单独删除，不恢复旧消息', () => {
+  let store = open()
+  const seed = testRoom()
+  const room = seed.rooms[0]!
+  room.chat = {memberId:'coder',version:2,participants:['coder','planner']}
+  room.title = '要清除的群聊'
+  room.board = {version:1,goal:'目标',items:[],counters:{},at:3,author:'user'}
+  room.publication = {version:1,boardVersion:1,title:'方案',body:'正文',at:4,author:'coder'}
+  const entry: Entry = {id:'main',roomId:room.id,memberId:'coder',text:'问题',result:'回答',error:'',
+    status:'done',version:3,createdAt:1,updatedAt:3,post:{id:'main',group:true},inference:{continuation:'restored'}}
+  seed.entries = [entry, {...entry,id:'single',post:{id:'single',contact:true}},
+    {...entry,id:'other',memberId:'planner',post:{id:'other',contact:true}}]
+  store.transact('seed',s=>({...tick(s),rooms:[...s.rooms,room],members:seed.members,entries:seed.entries}))
+  const files = ['BOARD.md','PLAN.md','plans/v1.md'].map(name=>join(directory,'groups',room.id,name))
+  expect(files.every(file=>existsSync(file))).toBe(true)
+  for (const e of seed.entries) {
+    store.saveStep(e.id,{index:0,kind:'edit',at:2,state:'done'})
+    store.observe(e.id,{pid:123})
+  }
+  store.remember('home_coder_group-2_v0','group')
+  store.remember('home_coder_contact-lead-0_v0_mode-workspace','private')
+  store.remember('home_planner_contact-native','keep')
+  function send(id:string,command:Command) {
+    return store.transact(id,s=>tick(apply(s,command,id,6)),command)
+  }
+  send('rename-contact',{type:'renameChat',roomId:room.id,contactId:'coder',from:'',title:'私聊标题'})
+  const clear = chatRemoval(room,seed.entries)
+  const after = send('delete-main',clear)
+  store.close()
+  store = open()
+  expect(store.load().entries.map(e=>e.id)).toEqual(['single','other'])
+  expect(store.load().rooms.find(r=>r.id===room.id)).toEqual({...testRoom().rooms[0],contactTitles:{coder:'私聊标题'}})
+  expect(files.some(file=>existsSync(file))).toBe(false)
+  expect(store.session('home_coder_group-2_v0')).toBeUndefined()
+  expect(store.session('home_coder_contact-lead-0_v0_mode-workspace')).toBe('private')
+  expect(store.steps('main')).toEqual([])
+  expect(store.fact('main')).toEqual({})
+  expect(send('delete-main',clear).revision).toBe(after.revision)
+  send('delete-contact',chatRemoval(after.rooms.at(-1)!,after.entries,'coder'))
+  store.close()
+  store = open()
+  expect(store.load().entries.map(e=>e.id)).toEqual(['other'])
+  expect(store.load().rooms.find(r=>r.id===room.id)).toEqual(testRoom().rooms[0])
+  expect(store.session('home_coder_contact-lead-0_v0_mode-workspace')).toBeUndefined()
+  expect(store.session('home_planner_contact-native')).toBe('keep')
+  expect(store.steps('other')).toHaveLength(1)
+  expect(store.fact('other')).toMatchObject({pid:123})
+  const db = new DatabaseSync(path,{readOnly:true})
+  try {
+    expect(JSON.stringify(db.prepare('SELECT operation FROM receipts').all())).not.toContain('私聊标题')
+    for (const table of ['group_message_refs','group_board_versions','group_publications','chat_titles','contact_titles','chats'])
+      expect(db.prepare('SELECT * FROM '+table).all()).toEqual([])
+    for (const table of ['entries','posts','inference','deliveries','attempts','execution_steps'])
+      expect(db.prepare('SELECT count(*) AS n FROM '+table).get()?.n).toBe(1)
+  } finally { db.close() }
 })
 
 test('事务抛错后不留回执，同一请求可重新提交', () => {

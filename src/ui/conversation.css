@@ -103,16 +103,6 @@
 .permission p { margin: 8px 0 12px; max-height: 180px; overflow: auto; font-size: 13px; color: var(--ink); }
 .permission .action-row { justify-content: flex-end; }
 .permission .secondary { background: var(--surface); color: var(--ink); }
-.snippet { margin-block:12px; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-.snippet > div { background:var(--panel); display:flex; align-items:center; padding-inline:14px 5px; color:var(--muted); font-size:12px; justify-content:space-between; }
-.snippet pre { margin:0; padding:14px; overflow:auto; font:13px/1.6 ui-monospace,monospace; tab-size:4; }
-.answer .body-text code {
-  padding: .1em .32em;
-  border-radius: 5px;
-  background: var(--panel);
-  font: .9em ui-monospace, "SFMono-Regular", Menlo, monospace;
-  overflow-wrap:anywhere;
-}
 
 .delegation { margin: 0 0 14px 33px; color:var(--muted); font-size:13px; }
 .delegation summary { width:fit-content; max-width:100%; cursor:pointer; padding:5px 0; }
@@ -126,29 +116,8 @@
 .delegation summary span + span { margin-left:12px; }
 .delegation .request-text { max-height:40vh; overflow:auto; margin-top:6px; padding:12px 15px; border-radius:12px; background:var(--panel); color:var(--ink); }
 .delegation .body-text { font-size:14px; }
-.reply-prose > * + * { margin-top:.8em; }
-.reply-prose h3 { font-size:1em; line-height:1.4; font-weight:620; margin-bottom:0; }
-.reply-prose > :first-child { margin-top:0; }
-.reply-table { overflow:auto; border-radius:10px; border:1px solid var(--line); max-width:100%; width:fit-content; }
-.reply-table table { border-spacing:0; font-size:.94em; white-space:normal; }
-.reply-table th, .reply-table td { padding:5px 14px; text-align:left; min-width:4em; }
-.reply-table th { font-weight:560; background:var(--panel); }
-.reply-table td { border-top:1px solid var(--line); }
-.reply-table :is(th,td) + :is(th,td) { border-left:1px solid var(--line); }
 .permission p.code { max-height: min(42dvh,380px); overflow:auto; }
 
-.reply-prose ul { padding-left:1.3em; margin-bottom:0; }
-.reply-prose ol {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  padding: 0;
-  margin-bottom: 0;
-  list-style: none;
-}
-.reply-prose ol li { display: grid; grid-column: span 2; grid-template-columns: subgrid; }
-.reply-prose ol li > :first-child { text-align: right; white-space: pre; color: var(--muted); padding-right: .2em; }
-.reply-prose li::marker { color:var(--faint); }
-.reply-prose li + li { margin-top:.3em; }
 .answer .status { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
 .shared-update { display:flex; align-items:flex-start; gap:9px; font-size:14px; line-height:1.6; overflow-wrap:anywhere; margin:8px 0; }
 .shared-update svg { color:var(--muted); margin-top:3px; flex:none; }
@@ -157,9 +126,6 @@
 .help-reply { margin-top: 10px; max-width: 100%; overflow-wrap: anywhere; }
 .help-question { max-height: 24dvh; overflow: auto; margin: 0; line-height: 1.6; white-space: pre-wrap; }
 
-.answer .body-text .file-ref { color:inherit; }
-.file-link { display:inline; border-radius:4px; color:light-dark(#20588e,#b3d6ff); cursor:pointer; user-select:text; }
-.file-link:hover { text-decoration:underline; text-underline-offset:3px; }
 .handoff-trail:popover-open {
   background:var(--surface); border:0; box-shadow:var(--float);
   display:flex; align-items:center; justify-content:center;
@@ -202,7 +168,6 @@
 .handoff-trail [data-branch] { border-top:1px solid var(--line); padding-top:4px; }
 .handoff-trail small { overflow:hidden; text-overflow:ellipsis; max-width:54%; }
 
-.snippet > div { user-select:none; }
 .copy-reply { width:27px; height:27px; margin-left:-6px; color:var(--muted); }
 @media (hover:hover) {
   .answer:not(:hover,:focus-within) .copy-reply:not([data-copied=true]) { opacity:0; }

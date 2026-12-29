@@ -6,7 +6,7 @@ import {
   discussionView,
   lastExchange,
   threadOption, scopeMatches,
-  preferredThread, compactHistory,
+  preferredThread, historyPage,
   prunePreferences,
   searchTargets,
   reconcileSearch,
@@ -138,7 +138,7 @@ test('群发言按首次说话的时间排列，用户插话不会被挪到上�
   expect(view.links.get('proposal')).toEqual({ target: 'a' })
 })
 
-test('每个仓库下面按最近活动展示会话，标题取自用户第一句话', () => {
+test('每个仓库下面按最新消息展示会话，标题取自用户第一句话', () => {
   const room = testRoom().rooms[0]!
   const project = { root: '/repo', head: '1', branch: 'main', dirty: false }
   const groups = threadGroups(
@@ -147,8 +147,8 @@ test('每个仓库下面按最近活动展示会话，标题取自用户第一�
       { ...room, id: 'two', project },
     ],
     [
-      { ...item('done'), text: '权限模块', updatedAt: 10 },
-      { ...item('running'), roomId: 'two', text: '导出', updatedAt: 20 },
+      { ...item('done'), text: '权限模块', createdAt: 10, updatedAt: 10 },
+      { ...item('running'), roomId: 'two', text: '导出', createdAt: 20, updatedAt: 20 },
     ],
   )
   expect(groups).toHaveLength(1)
@@ -178,7 +178,7 @@ test('保留用户给空会话指定的名称，打开同仓库回到最近使�
   const b = { ...a, id: 'b', createdAt: 5 }
   expect(threadGroups([a], [])[0]?.threads[0]?.title).toBe('报表工具')
   expect(projectFor([a, b], project, [])).toBe(b)
-  expect(projectFor([a, b], project, [{ ...item('done'), updatedAt: 90 }])).toBe(a)
+  expect(projectFor([a, b], project, [{ ...item('done'), result:'已完成', updatedAt: 90 }])).toBe(a)
 })
 
 test('成员标识按接入工具展示，改名、共用 ACP不会误用其他产品标识', async () => {
@@ -641,7 +641,7 @@ test('共享项目分工时可从搜索返回聊过的其他角色，保留具�
 test('共享分工优先当前会话，其次用户记住的旧会话，删除后回退最新', () => {
   const newer = { ...projectRoom, id:'new' }
   const group = sidebarProjects(threadGroups([projectRoom, newer], [
-    { ...item('done'), roomId:'new', updatedAt:100, reportIds:['return'] },
+    { ...item('done'), roomId:'new', result:'已汇总', updatedAt:100, reportIds:['return'] },
   ]), people, '独立核对')[0]!
   const memory = { [group.key]: projectRoom.id }
   expect(preferredThread(group, newer, memory).room).toBe(newer)
@@ -715,9 +715,11 @@ test('第一条独立聊天不因空白的项目聊天而带编号，手动改�
   }
 })
 
-test('单同名会话省略子行，近似标题保留原文与差异', () => {
+test('单同名会话省略空子行，有消息后保留独立的操作入口，近似标题保留原文与差异', () => {
   const groups = (titles:string[]) => sidebarProjects(threadGroups(titles.map((title,i) => ({...projectRoom,id:String(i),title})), []),people)[0]!
   for (const name of ['新聊天','demo']) expect(groups([name]).showThreads).toBe(false)
+  const sent = {...item('done'),roomId:projectRoom.id,memberId:projectRoom.leadId,text:'demo'}
+  expect(sidebarProjects(threadGroups([projectRoom], [sent]),people)[0]!.showThreads).toBe(true)
   expect(groups(['议题']).showThreads).toBe(true)
   const titles = ['设计','开发','复核'].map(x => '跨端协作软件' + x)
   const group = groups(titles)
@@ -739,18 +741,48 @@ test('导航偏好只保留存续项目及其自身的会话', () => {
     .toEqual({ expandedProjects:new Set(), rememberedThread:{} })
 })
 
-test('精简历史先列出选中会话，再按活动保留所有介入、运行、草稿与协调项，补足四项', () => {
+test('新消息和首次回复能更新会话顺序，启动、进度、路由及停止不改变顺序', () => {
+  const rooms = [projectRoom,{...projectRoom,id:'other'}]
+  const first = {...item('running'),id:'first',text:'第一条',createdAt:10,updatedAt:90}
+  const second = {...item('queued'),roomId:'other',text:'第二条',createdAt:20,updatedAt:20}
+  const recent = (extra:Partial<Entry>,more:Entry[] = []) =>
+    threadGroups(rooms,[{...first,...extra},second,...more])[0]!.threads[0]!.room.id
+  for (const status of ['queued','running','stopping','stopped','failed','unknown'] as const)
+    expect(recent({status})).toBe('other')
+  expect(recent({status:'done',role:'arrange',result:'路由决策'})).toBe('other')
+  expect(recent({status:'done',result:'答复',inference:{firstTextAt:15}})).toBe('other')
+  expect(recent({inference:{firstTextAt:25}})).toBe('home')
+  expect(recent({status:'done',result:'答复'})).toBe('home')
+  expect(recent({},[{...first,id:'last',text:'再问一件事',createdAt:30}])).toBe('home')
+  expect(recent({},[{...first,id:'worker',text:'',createdAt:30,
+    post:{id:'worker',sender:{entryId:'first',memberId:'coder',name:'开发'}}}])).toBe('other')
+})
+
+test('折叠历史始终为完整列表的前四条，状态不插队，所有置顶项保留在前面', () => {
   const threads = threadGroups(Array.from({ length:34 }, (_, i) =>
     ({ ...projectRoom, id:String(i), createdAt:i })), [])[0]!.threads
-  const slice = () => compactHistory(threads, threads.at(-1)!, new Set<string>(), [], []).map(t => t.room.id)
-  expect(slice()).toEqual(['0','33','32','31'])
-  const four = threads.slice(0,4)
-  expect(compactHistory(four, four[3]!, new Set(), [], [])).toEqual(four)
   threads[30]!.needsCheck = true
   threads[29]!.needsReply = 'reply'
   threads[28]!.active = 'running'
-  expect(compactHistory(threads,threads.at(-1)!,new Set(['6']),['2'],['1']).map(t => t.room.id))
-    .toEqual(['0','6','5','4','3','2','1'])
+  const rows = (full:boolean,...pins:string[]) =>
+    historyPage(threads,full,new Map(pins.map((id,i)=>[id+'\0',i]))).visible.map(t=>t.room.id)
+  expect(rows(false)).toEqual(['33','32','31','30'])
+  expect(rows(false,'1','2')).toEqual(['1','2','33','32'])
+  expect(rows(true,'1','2').slice(0,4)).toEqual(rows(false,'1','2'))
+  expect(rows(false,'2','3','4','5','6')).toEqual(['2','3','4','5','6'])
+  expect(rows(true)).toEqual(threads.map(t=>t.room.id))
+})
+
+test('群聊和同一房间里的成员单聊分别使用各自的最新消息和置顶状态', () => {
+  const [a,b] = threadGroups([projectRoom,{...projectRoom,id:'other'}],[
+    {...item('done'),text:'群里',createdAt:10},
+    {...item('done'),roomId:'other',text:'另一个聊天',createdAt:20},
+    {...item('done'),post:{id:'done',contact:true},text:'私下',createdAt:30},
+  ])[0]!.threads
+  const contact = {...a!,contact:developer,timestamp:30}
+  const rows = [a!,contact,b!]
+  expect(historyPage(rows,true,new Map()).visible).toEqual([contact,b,a])
+  expect(historyPage(rows,true,new Map([['home\0',0]])).visible).toEqual([a,contact,b])
 })
 
 test('短标题完整，长标题保留数字、ASCII 词、路径与组合表情，避免制造重名', () => {

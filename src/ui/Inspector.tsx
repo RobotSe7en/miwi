@@ -34,6 +34,29 @@ const icons = {
   changes: ListTree,
   files: FolderOpen,
 }
+
+function InspectorStart({ state }: { state: InspectorState }) {
+  const first = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    first.current?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div className="inspector-start">
+      <div role="group" aria-label="选择要打开的内容">
+        {state.panes.map((pane, index) => {
+          const Icon = icons[pane]
+          return (
+            <button key={pane} ref={index === 0 ? first : undefined} onClick={() => state.show(pane)}>
+              <Icon size={18} />
+              打开{tabName(pane)}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function TabMenu({ state }: { state: InspectorState }) {
   const id = useId()
   const menu = useRef<HTMLDivElement>(null)
@@ -122,10 +145,11 @@ function TabStrip({ state }: { state: InspectorState }) {
     return () => document.removeEventListener('keydown', escape)
   }, [])
   const selected = useRef<HTMLButtonElement>(null)
+  // Closing a background tab must not scroll away from its neighbours.
   useLayoutEffect(() => {
     selected.current?.focus({ preventScroll: true })
     selected.current?.parentElement?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-  }, [active, pages])
+  }, [active])
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.nativeEvent.isComposing) return
     const length = pages.length
@@ -143,7 +167,7 @@ function TabStrip({ state }: { state: InspectorState }) {
         state.show(pages.at(-1))
         break
       case 'Delete':
-        state.close(active)
+        state.close(pages[index]!)
         break
       default:
         return
@@ -178,7 +202,7 @@ function TabStrip({ state }: { state: InspectorState }) {
                 role="tab"
                 title={name}
                 aria-label={name}
-                tabIndex={current ? 0 : -1}
+                tabIndex={current || (!active && index === 0) ? 0 : -1}
                 aria-selected={current}
                 onKeyDown={(event) => navigate(event, index)}
                 onAuxClick={(event) => {
@@ -189,16 +213,14 @@ function TabStrip({ state }: { state: InspectorState }) {
                 {file && <FileCode2 size={14} />}
                 <span className="truncate">{label}</span>
               </button>
-              {current && (
-                <button
-                  className="tab-close"
-                  title="关闭标签页"
-                  aria-label={'关闭' + name + '标签页'}
-                  onClick={() => state.close(tab)}
-                >
-                  <X size={12} />
-                </button>
-              )}
+              <button
+                className="tab-close"
+                title="关闭标签页"
+                aria-label={'关闭' + name + '标签页'}
+                onClick={() => state.close(tab)}
+              >
+                <X size={12} />
+              </button>
             </div>
           )
         })}
@@ -274,6 +296,7 @@ export function Inspector({
         }}
       >
         <TabStrip state={state} />
+        {!tabs.active && <InspectorStart state={state} />}
         <FileNavigation.Provider value={navigation}>
           {tabs.pages.map((tab) => (
             <Activity mode={tabs.active === tab ? 'visible' : 'hidden'} key={tab}>

@@ -7,21 +7,9 @@ function subscribe<T>(channel: string, receive: (data: T) => void) {
   ipcRenderer.on(channel, listener)
   return () => ipcRenderer.off(channel, listener)
 }
-let flushDrafts: (() => Promise<boolean>) | undefined
-ipcRenderer.on('drafts:flush', async () => {
-  const safe = !flushDrafts || await flushDrafts().catch(() => false)
-  ipcRenderer.send('drafts:flushed', safe)
-})
+
 const api: RoomAPI = {
   selectionMenu: () => ipcRenderer.invoke('room:selection'),
-  drafts: {
-    load: () => ipcRenderer.invoke('drafts:load'),
-    save: (seq, data) => ipcRenderer.invoke('drafts:save', seq, data),
-    onFlush(flush) {
-      flushDrafts = flush
-      return () => { flushDrafts = undefined }
-    },
-  },
   onShortcut(receive) {
     const unsubscribe = subscribe('room:shortcut', receive)
     const onKey = (event: KeyboardEvent) => {

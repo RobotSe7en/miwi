@@ -1,7 +1,16 @@
-import type { Command, Entry, Member, Room, StoredDrafts, Post } from '../app/public'
+import type { Command, Member, Post, Quotation, References, Room } from '../app/public'
 import { groupVersion, isCoordinator, leavesContact, teamIds } from '../app/public.ts'
+import type { Mention } from './mentions'
 
-export type Draft = StoredDrafts[string] & { staleQuote?: true }
+export type Draft = References & {
+  text: string
+  quote?: Quotation
+  mentions?: Mention[]
+  groupVersion?: number
+  recipientId?: string
+  recipientVersion?: number
+  assigned?: boolean
+}
 export type Address = { focus?: string; selected?: string }
 export type ComposeState = {
   drafts: Record<string, Draft>
@@ -12,8 +21,22 @@ export function draftKey(roomId: string, id: string) {
   return roomId + '\0' + id
 }
 
+export function forgetChat(state: ComposeState, roomId: string, contactId: string | undefined, removed: Set<string>) {
+  const drafts = { ...state.drafts }
+  delete drafts[draftKey(roomId,contactId ?? '')]
+  for (const [key,draft] of Object.entries(drafts)) {
+    if (!draft.quote || !removed.has(draft.quote.entryId)) continue
+    const {quote,...rest} = draft
+    if (hasDraft(rest)) drafts[key] = rest
+    else delete drafts[key]
+  }
+  const addresses = { ...state.addresses }
+  if (addresses[roomId]?.focus === contactId) delete addresses[roomId]
+  return {drafts,addresses}
+}
+
 export function hasDraft(draft?: Draft) {
-  return !!(draft?.text || draft?.quote || draft?.staleQuote || draft?.refs || draft?.boardRefs || draft?.planVersion)
+  return !!(draft?.text || draft?.quote || draft?.refs || draft?.boardRefs || draft?.planVersion)
 }
 
 export function draftSlots(drafts: ComposeState['drafts']) {
@@ -157,7 +180,7 @@ export function chatSubmission(
   contact = false,
   approvals?: Post['approvals'],
 ): Extract<Command, { type: 'chat' }> | undefined {
-  if (draft.staleQuote || !hasMessage(draft)) return
+  if (!hasMessage(draft)) return
   const mentions = draft.mentions?.length
     ? draft.mentions.map(({ memberId, version, start }) => ({ memberId, version, start }))
     : undefined
@@ -245,7 +268,6 @@ export function draftBlocker(
   members?: Member[],
   contact = false,
 ) {
-  if (draft.staleQuote) return '引用已失效，请移除后再发送'
   if ((!member || member.archived) && !draft.mentions?.length) return '收件人已不可用'
   if (draft.assigned && member && !teamIds(room).has(member.id))
     return '分工已更改，收件人已移出项目'
@@ -316,30 +338,4 @@ export function confirmDraftVersions(
         }))
       : draft.mentions,
   }
-}
-
-export function storeDrafts(drafts: ComposeState['drafts']): StoredDrafts {
-  return Object.fromEntries(
-    Object.entries(drafts).map(([key, { staleQuote, ...draft }]) => [key, draft]),
-  )
-}
-
-export function restoreDrafts(saved: StoredDrafts, rooms: Room[], entries: Entry[]) {
-  const drafts: ComposeState['drafts'] = {}
-  const ids = new Set(rooms.map((r) => r.id))
-  const sources = new Map(entries.map((e) => [e.id, e]))
-  // Restore older drafts without carrying a hidden session choice into the next message.
-  for (const [key, { context, ...draft }] of Object.entries(saved)) {
-    const roomId = key.slice(0, key.indexOf('\0'))
-    if (!ids.has(roomId) || !hasDraft(draft)) continue
-    const { quote } = draft
-    const source = quote && sources.get(quote.entryId)
-    const stale =
-      quote &&
-      (source?.roomId !== roomId ||
-        source.version < quote.version ||
-        (quote.part === 'result' && (source.version !== quote.version || source.status !== 'done')))
-    drafts[key] = stale ? { ...draft, staleQuote: true } : draft
-  }
-  return drafts
 }

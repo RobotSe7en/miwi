@@ -7,15 +7,17 @@ export { messageProject, messageBlocker, queuedBlockers } from '../core/scheduli
 export { discussionId, discussionRecord } from '../core/discussion.ts'
 export { chatReaders, type ChatSource } from '../core/project-history.ts'
 import type { ChatSource } from '../core/project-history.ts'
-export { groupVersion, contactMemberId, leavesContact, replyTime } from '../core/chat.ts'
-export { inlineParts, proseBlocks, replyBlocks, visibleReply } from '../core/message-text.ts'
+export { groupVersion, contactMemberId, hasConfiguredChat, leavesContact, replyTime, latestMessageTime, savedChatTitle } from '../core/chat.ts'
+export { chatRemoval } from '../core/chat-removal.ts'
+export { replyBlocks, visibleReply, type ReplyBlock, type ReplyPart } from '../core/message-text.ts'
+export { externalLink } from '../core/reply-links.ts'
 // Only user-facing fields cross the renderer boundary.
 import type { Snapshot, ProjectInfo, Driver } from '../core/model.ts'
 import type { ApprovalOption } from '../core/approval.ts'
 export { approvalLabel, approvalProvider, checkApproval, defaultApproval, expandedAccess, retryAccess, roleApproval, staticApprovals, validApproval, type ApprovalProvider } from '../core/approval.ts'
 export type { ApprovalOption }
-import type { Command, Request, StoredDrafts } from './requests.ts'
-export type { Command, Request, StoredDrafts }
+import type { Command, Request } from './requests.ts'
+export type { Command, Request }
 export { canDelegate, projectLeadId, sameTeam, teamIds, teamFor, labelsFor, teamProblem } from '../core/team.ts'
 export { firstSentence, heading, threadTopic } from '../core/labels.ts'
 export { assignmentRooms, authorName, memberNameProblem, normalizeMemberName } from '../core/routing.ts'
@@ -44,6 +46,7 @@ export type {
 export type RoomUpdate = (Snapshot | Omit<Snapshot, 'members'>) & {
   delta?: true
   removedRooms?: string[]
+  removedEntries?: string[]
 }
 
 const chatReads = {
@@ -181,11 +184,6 @@ export type ProjectItem =
 
 export interface RoomAPI {
   selectionMenu?(): Promise<boolean>
-  drafts?: {
-    load(): Promise<{seq:number; data:StoredDrafts; failed:boolean}>
-    save(seq: number, data: StoredDrafts): Promise<{saved:boolean}>
-    onFlush(flush: () => Promise<boolean>): () => void
-  }
   discover?(): Promise<AgentPreset[]>
   mobile?: boolean
   includeContacts?: boolean

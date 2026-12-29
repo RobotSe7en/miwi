@@ -81,6 +81,7 @@ type Props = {
   openProject: () => Promise<string | undefined>
   created: (id: string) => void
   removed: (id: string) => void
+  removeChat: (room: Room, name:string, done:()=>void) => void
   close: () => void
   dispatch: Dispatch
 }
@@ -357,6 +358,8 @@ function SettingsSection(
     return (
       <ProjectSettings
         key={target.id}
+        revision={snapshot.revision}
+        removeChat={()=>props.removeChat(target,thread.title,back)}
         catalog={catalog}
         room={target}
         recent={recentTeam(target, grouped, members)}
@@ -371,13 +374,7 @@ function SettingsSection(
         members={members}
         dispatch={dispatch}
         onClose={back}
-        deleteBlock={
-          phone.roomId === target.id
-            ? '手机共享中'
-            : snapshot.rooms.length === 1
-              ? '最后一个聊天'
-              : undefined
-        }
+        deleteBlock={phone.roomId === target.id ? '手机共享中' : undefined}
         onDeleted={deleted}
       />
     )

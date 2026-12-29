@@ -28,7 +28,13 @@ const packages = {
   git: [],
 }
 
-function allowsPackage(layer, name) {
+function allowsPackage(layer, name, from) {
+  // Only the shared reply parser may use the Markdown grammar and its AST types.
+  if (from === 'core/message-text.ts')
+    return [
+      'mdast', 'mdast-util-from-markdown', 'mdast-util-gfm', 'micromark-extension-gfm',
+      'micromark-extension-cjk-friendly', 'micromark-extension-cjk-friendly-gfm-strikethrough',
+    ].includes(name)
   if (isBuiltin(name)) return ['desktop', 'host', ...adapters].includes(layer)
   return packages[layer].some((pkg) => name === pkg || name.startsWith(pkg + '/'))
 }
@@ -71,7 +77,7 @@ for (const file of files) {
         ? local(resolvedModule.resolvedFileName)
         : null
     if (to) edges.get(from).push(to)
-    if (to ? allowsSource(from, to) : allowsPackage(layer, name)) continue
+    if (to ? allowsSource(from, to) : allowsPackage(layer, name, from)) continue
     const line = text.slice(0, pos).split('\n').length
     errors.push(`越界依赖 ${from}:${line} → ${to || name}`)
   }

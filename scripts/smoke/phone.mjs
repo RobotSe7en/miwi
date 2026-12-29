@@ -1,5 +1,6 @@
 import { checkSurfaces } from '../check-surfaces.mjs'
 import { checkMentionGap } from './mentions.mjs'
+import { chatRemoval } from '../../src/app/public.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -203,6 +204,8 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
       { type:'setScope', roomId, projects:[roomId] },
       { type: 'chat', memberId: 'installed-codex', roomId: 'coordinator', text: 'forbidden' },
       { type: 'setLead', roomId, memberId: 'installed-agy' },
+      { type:'deleteChat',roomId,version:0 },
+      { type:'deleteProject',roomId,revision:0 },
     ]) {
       assert.equal(
         (await post('/api/dispatch', { requestId: crypto.randomUUID(), command })).status(),
@@ -363,8 +366,11 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     assert.equal(chat[1].plan,undefined)
     assert.equal(chat[1].post.quote.text,'查看、编辑')
     assert.equal(chat[2].post.group,true)
+    await input.fill('仅留在手机本页的草稿')
     await page.reload()
     const stopped=page.locator('article[data-status=stopped]')
+    await stopped.waitFor()
+    assert.equal(await input.inputValue(),'')
     await stopped.locator('.progress-line').click()
     await stopped.locator('.step-toggle').filter({hasText:'node --test'}).click()
     await stopped.getByText('准备检查权限').waitFor()
@@ -391,6 +397,7 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     await button(page,'查看讨论结论').waitFor()
     assert.deepEqual((await rounds()).map(e=>e.id),group.map(e=>e.id))
     await checkTouchTargets(page,['查看讨论结论','查看讨论原问题'])
+    assert.equal(await page.getByRole('button',{name:/继续追问|再讨论一轮/}).count(),0)
     assert.equal((await button(page,'查看讨论原问题').innerText()).trim(),'原问题')
     await click('查看讨论原问题')
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.entryId),group[0].id)
@@ -400,15 +407,33 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     await send({type:'editBoard',roomId,baseVersion:0,goal:'手机端查看共享目标'})
     await click('打开右侧栏')
     const panel=page.getByRole('region',{name:'右侧栏'})
-    assert.equal(await panel.getByRole('tab',{name:'文件'}).count(),0)
-    assert.equal(await panel.getByRole('tab',{name:'工作区改动'}).count(),0)
+    const start=panel.getByRole('group',{name:'选择要打开的内容'})
+    await start.waitFor()
+    assert.equal(await panel.getByRole('tab').count(),0)
+    assert.deepEqual(await start.getByRole('button').allTextContents(),['打开消息板','打开方案','打开任务'])
+    await checkTouchTargets(page,['打开消息板','打开方案','打开任务'])
+    await capture(page,ios?'iphone-inspector-start':'android-inspector-start')
+    await click('打开消息板')
     await panel.getByText('手机端查看共享目标').waitFor()
     assert.equal(await panel.getByRole('button',{name:'编辑目标'}).count(),0)
-    await panel.getByRole('tab',{name:'任务'}).click()
+    await checkTouchTargets(page,['关闭消息板标签页'])
+    await click('关闭消息板标签页')
+    await click('打开任务')
     await panel.getByText('还没有实施任务').waitFor()
     await click('收起右侧栏')
     assert.equal(await page.locator('article[data-role=opinion]').count(),2)
     assert.equal(await field(desktop,'消息').inputValue(),'只在桌面的私稿')
+    await input.fill('先讨论 Markdown 预览')
+    await click('发送')
+    const md = page.locator('.reply-prose').filter({ has:page.locator('h1', {hasText:'版本摘要'}) })
+    await md.waitFor()
+    assert.equal(await md.locator('blockquote input:checked').count(),1)
+    assert.equal(await md.locator('td').first().innerText(),'a|b')
+    assert.equal(await md.locator('.file-link,img').count(),0)
+    assert.ok(await md.evaluate(el=>el.scrollWidth<=el.clientWidth),'手机回复不撑开消息列')
+    await md.getByRole('link',{name:'验收',exact:true}).click()
+    await md.locator('h2:focus').waitFor()
+    await capture(page,ios?'iphone-markdown':'android-markdown')
     for(const [prefix,name] of [['An','Antigravity'],['Co','Codex']]){
       await input.pressSequentially('@'+prefix)
       await menu(name).click()
@@ -498,6 +523,13 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
       await input.fill('')
       assert.equal(await page.locator('#entry-'+hidden).count(),0)
       await button(page,'查看讨论结论').waitFor()
+      const previous = await snapshot()
+      const room = previous.rooms.find(r=>r.id===roomId)
+      await send(chatRemoval(room,previous.entries))
+      await button(page,'查看讨论结论').waitFor({state:'hidden'})
+      assert.equal(await page.locator('article').count(),0,'桌面删除群聊后，手机不再显示旧消息')
+      assert.equal((await post('/api/steps',{entryId:group[0].id})).status(),403)
+      assert.ok((await snapshot()).entries.some(e=>e.id===hidden),'未分享的私聊只在电脑保留')
       await button(desktop,'停止共享').click()
     }
     assert.deepEqual(errors,[])

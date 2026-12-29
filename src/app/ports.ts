@@ -29,6 +29,13 @@ export function modified<T>(previous: T[], next: T[]): T[] {
   return next.filter((item, i) => previous[i] !== item)
 }
 
+// Removing an entire room already invalidates all its rows by room ID.
+export function removedEntries(previous: Snapshot, next: Snapshot) {
+  if (next.rooms.length < previous.rooms.length || next.entries.length >= previous.entries.length) return
+  const kept = new Set(next.entries.map(e => e.id))
+  return previous.entries.filter(e => !kept.has(e.id)).map(e => e.id)
+}
+
 export interface Store {
   load(): Snapshot
   transact(

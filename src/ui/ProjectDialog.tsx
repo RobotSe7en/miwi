@@ -141,6 +141,8 @@ export function NewProject({
 
 export function ProjectSettings({
   catalog,
+  revision,
+  removeChat,
   room,
   recent,
   related,
@@ -156,6 +158,8 @@ export function ProjectSettings({
   onDeleted,
 }: Props & {
   catalog: AgentPreset[]
+  revision: number
+  removeChat: () => void
   room: Room
   related: Room[]
   entries: Entry[]
@@ -169,7 +173,7 @@ export function ProjectSettings({
 }) {
   const { run, pending, error } = useAction()
   const nameInput = useRef<HTMLInputElement>(null)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState<number>()
   const [source, setSource] = useState({ room, related })
   const [name, setName] = useState(() => displayName(room))
   const [draft, setDraft] = useState<TeamDraft>(() => ({
@@ -210,7 +214,7 @@ export function ProjectSettings({
   const teamChanged = original.some(r => !sameTeam(r, proposed) ||
     (wholeProject && projectLeadId(r) !== proposed.leadId))
   const dirty = renamed || teamChanged
-  useSettingsChanges(dirty && !!(connecting || creating || deleting || library))
+  useSettingsChanges(dirty && !!(connecting || creating || deleting !== undefined || library))
   const latest = wholeProject ? related : [room]
   const current = new Map(latest.map((r) => [r.id, r]))
   const stale =
@@ -282,14 +286,12 @@ export function ProjectSettings({
       />
     )
   const lastChat = related.length === 1
-  const removal = lastChat ? '移除项目' : '删除聊天'
-  if (deleting)
+  const removal = lastChat ? '移除项目' : room.chat?.participants ? '删除群聊' : '删除聊天'
+  if (deleting !== undefined)
     return (
-      <SettingsPane title={removal} onClose={() => setDeleting(false)}>
+      <SettingsPane title="移除项目" onClose={() => setDeleting(undefined)}>
         <p className="wrap">
-          {lastChat
-            ? '从 wim 移除「' + projectName + '」并删除聊天和本机执行记录？'
-            : '删除「' + title + '」及本机执行记录？其他聊天会保留。'}
+          从 wim 移除「{projectName}」并删除全部聊天、群资料和本机执行记录？
           {room.project && '项目文件会保留。'}
         </p>
         {!!linkedAssistants.length && (
@@ -299,7 +301,7 @@ export function ProjectSettings({
         )}
         <Failure error={error} />
         <div className="action-row">
-          <button className="btn secondary" onClick={() => setDeleting(false)}>
+          <button className="btn secondary" onClick={() => setDeleting(undefined)}>
             取消
           </button>
           <button
@@ -307,12 +309,12 @@ export function ProjectSettings({
             disabled={pending}
             onClick={() =>
               void run(async () => {
-                await dispatch({ type: 'deleteRoom', roomId: room.id })
+                await dispatch({ type: 'deleteProject', roomId: room.id, revision: deleting })
                 onDeleted()
               })
             }
           >
-            {lastChat ? '确认移除' : '确认删除'}
+            确认移除
           </button>
         </div>
       </SettingsPane>
@@ -447,7 +449,7 @@ export function ProjectSettings({
               title={deleteBlock || removal}
               aria-description={deleteBlock}
               disabled={!!deleteBlock || pending}
-              onClick={() => setDeleting(true)}
+              onClick={() => lastChat ? setDeleting(revision) : removeChat()}
             >
               <Trash2 size={16} />
             </button>

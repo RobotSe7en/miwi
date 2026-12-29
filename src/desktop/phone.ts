@@ -62,9 +62,11 @@ export function redact(state: RoomUpdate, roomId: string, includeContacts = fals
   const assistant = state.rooms.some(r=>r.id===roomId && r.kind==='coordinator')
   const rooms = state.rooms
     .filter(r => r.id === roomId && !r.kind)
-    .map(({ coordinated, ...r }) => {
+    .map(({ coordinated, contactTitles, ...r }) => {
       const clean=(value:string)=>withoutPaths(value,r.project?.root,'phone')
       return {...r,project:r.project && {...r.project,root},
+        ...(includeContacts && contactTitles && {contactTitles:Object.fromEntries(
+          Object.entries(contactTitles).map(([id,title])=>[id,clean(title)]))}),
         board:r.chat?.participants && r.board ? {...r.board,goal:clean(r.board.goal),items:r.board.items.map(i=>({...i,text:clean(i.text)}))}:undefined,
         publication:r.chat?.participants && r.publication ? {...r.publication,title:clean(r.publication.title),body:clean(r.publication.body)}:undefined,
       }
@@ -185,8 +187,10 @@ export class PhoneServer {
     }
     if (!this.info.connected || !this.events) return
     const view = redact(state, this.info.roomId!, this.info.includeContacts)
+    const deleted = state.removedEntries?.filter(id => this.entries.delete(id))
+    if (deleted?.length) view.removedEntries = deleted
     for (const row of view.entries) this.entries.add(row.id)
-    if (view.rooms.length || view.entries.length || 'members' in view) this.send('room', view)
+    if (view.rooms.length || view.entries.length || view.removedEntries || 'members' in view) this.send('room', view)
   }
   live(event: LiveEvent) {
     if (!this.entries.has(event.entryId)) return
@@ -286,7 +290,7 @@ export class PhoneServer {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+      "default-src 'self'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     )
     const route = req.url!
     const reject = () => {

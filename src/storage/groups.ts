@@ -150,15 +150,14 @@ export class GroupArchive {
           old?.publication !== room.publication ? room.publication : undefined,
         )
       }
-      if (next.length < previous.length)
-        for (const old of previous) {
-          if (next.some((r) => r.id === old.id) || (!old.board && !old.publication)) continue
-          const dir = this.directory(old.id)!
-          for (const name of ['BOARD.md', 'PLAN.md']) rmSync(join(dir, name), { force: true })
-          for (let i = 1; i <= (old.publication?.version ?? 0); i++)
-            rmSync(join(dir, 'plans', 'v' + i + '.md'), { force: true })
-          for (const path of [join(dir, 'plans'), dir]) if (existsSync(path)) rmdirSync(path)
-        }
+      for (const old of previous) {
+        if ((!old.board && !old.publication) || next.some(r => r.id === old.id && (r.board || r.publication))) continue
+        const dir = this.directory(old.id)!
+        for (const name of ['BOARD.md', 'PLAN.md']) rmSync(join(dir, name), { force: true })
+        for (let i = 1; i <= (old.publication?.version ?? 0); i++)
+          rmSync(join(dir, 'plans', 'v' + i + '.md'), { force: true })
+        for (const path of [join(dir, 'plans'), dir]) if (existsSync(path)) rmdirSync(path)
+      }
     } catch (error) {
       console.warn('群资料文件同步失败，数据库已保存', error)
     }

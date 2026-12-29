@@ -55,7 +55,7 @@ const labels: Record<Status, string> = {
 const historyPage = 60
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 type Actions = {
-  onCite?:(entry:Entry,again?:boolean)=>void
+  onCite?: (messageId: string) => void
   dispatch: Dispatch
   onEdit?: (entry: Entry) => void
   onReply?: (question: Entry) => void
@@ -566,7 +566,7 @@ const EntryView = memo(function EntryView({
   members: Member[]
   live?: Live
 }) {
-  const { id, status, version, text, result } = entry
+  const { id, status, version, text, result, messageId } = entry
   const { run, pending, error } = useAction()
   const [resolve, setResolve] = useState(false)
   const [retryVersion, setRetryVersion] = useState<number>()
@@ -599,11 +599,12 @@ const EntryView = memo(function EntryView({
     )
   const relay = entry.relay
   const incoming = relay?.phase === 'dispatch'
-  const deleted = relay?.phase === 'return' && projectName === undefined
+  const deleted = relay?.phase === 'return' && (!projectName || !projectSource)
+  const missing = projectName ? '已删除聊天' : '已删除项目'
   const sourceLabel = incoming ? '查看' + masterName + '的原消息' : undefined
-  const heading = incoming ? '来自 ' + masterName : turnHeading(entry, deleted ? '已删除项目' : projectName ?? sender)
+  const heading = incoming ? '来自 ' + masterName : turnHeading(entry, deleted ? missing : projectName ?? sender)
   const origins = relay?.removedAssistant ? null : relay && locate ? (
-    <button className="source-link" disabled={deleted} title={deleted ? '已删除项目' : sourceLabel} aria-label={sourceLabel}
+    <button className="source-link" disabled={deleted} title={deleted ? missing : sourceLabel} aria-label={sourceLabel}
       onClick={() => incoming
         ? locate(relay.masterRoomId, relay.rootId)
         : locate(projectSource?.roomId ?? relay.targetRoomId, projectSource?.id ?? relay.id)}>
@@ -760,8 +761,8 @@ const EntryView = memo(function EntryView({
           {retrySource && <button className="discussion-link" aria-label="查看重试的原问题" title="查看重试的原问题"
             onClick={()=>showSource(retrySource)}>原问题<CornerLeftUp size={13}/></button>}
           <time title={new Date(at).toLocaleString()}>{time.format(at)}</time>
-          {onCite && entry.messageId && status==='done' && output && !asked && <button className="group-message-id"
-            aria-label={'引用消息 '+entry.messageId} title="引用完整答复" onClick={()=>onCite(entry)}>{entry.messageId}</button>}
+          {onCite && messageId && status==='done' && output && !asked && <button className="group-message-id"
+            aria-label={'引用消息 '+messageId} title="引用完整答复" onClick={()=>onCite(messageId)}>{messageId}</button>}
           {status === 'done' && output && <CopyAction text={result} />}
           {member.archived && <span className="message-kind">已归档</span>}
           {!report && !post?.quote && origins}
@@ -909,8 +910,6 @@ const EntryView = memo(function EntryView({
           </p>
         )}
         <div className="action-row">
-          {onCite && discussionLink && status==='done' && (entry.role==='conclude'||entry.role==='moderate') && <><button
-            className="btn secondary" onClick={()=>onCite(entry)}>继续追问</button><button className="btn secondary" onClick={()=>onCite(entry,true)}>再讨论一轮</button></>}
           {replying !== undefined && !member.archived && (
             <button
               className="btn secondary"

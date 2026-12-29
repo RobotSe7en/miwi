@@ -1,14 +1,14 @@
 import {missingReport} from '../core/task-state.ts'
 import {advanceTask,answerTask,requestsImplementation,implementers,stopBatch} from '../core/group-tasks.ts'
 import {changeBoard,references} from '../core/board.ts'
-import { audience, configureChat, forgetRecipient, messageEntry, refreshOwner, validateApprovals, validateQuote } from '../core/chat.ts'
+import { audience, configureChat, forgetRecipient, messageEntry, refreshOwner, renameChat, validateApprovals, validateQuote } from '../core/chat.ts'
 import { arrange, discussionId, resumeDiscussion, stopDiscussion } from '../core/discussion.ts'
 import { checkConnection, confirmedConnection, configureProvider } from '../core/providers.ts'
 import { namedProject, renameProject } from '../core/projects.ts'
 import { projectKey } from '../core/labels.ts'
+import { deleteChat, deleteProject, deleteRoom } from '../core/chat-removal.ts'
 import { retryAccess } from '../core/approval.ts'
 import {
-  removeProjectEntries,
   createCoordinator,
   deleteCoordinator,
   isCoordinator,
@@ -122,12 +122,7 @@ export function apply(
     if (isCoordinator(room)) throw Error('请在助理设置中修改称呼')
     return renameProject(state, room, command)
   }
-  if (command.type === 'renameChat') {
-    if (isCoordinator(room)) throw Error('请在助理设置中修改称呼')
-    if ((room.title ?? '') !== command.from) throw Error('聊天名称已更新，请重新打开')
-    if (command.from === command.title) return state
-    return { ...state, rooms: state.rooms.map(r => r === room ? { ...room, title: command.title || undefined } : r) }
-  }
+  if (command.type === 'renameChat') return renameChat(state, room, command)
   if (command.type === 'setScope') {
     const { projects, leadId, handoverText } = command
     if (handoverText !== undefined && (!leadId || leadId === room.leadId || !handoverText.trim()))
@@ -136,23 +131,11 @@ export function apply(
     if (!handoverText || !leadId) return next
     return apply(next, { type: 'chat', roomId: room.id, memberId: leadId, text: handoverText }, id, at)
   }
-  if (isCoordinator(room) && (command.type === 'deleteRoom' || command.type === 'setTeam'))
+  if (command.type === 'deleteChat') return deleteChat(state, room, command, at)
+  if (command.type === 'deleteProject') return deleteProject(state, room, command.revision, at)
+  if (command.type === 'deleteRoom') return deleteRoom(state, room, at)
+  if (isCoordinator(room) && command.type === 'setTeam')
     throw Error('请在助理设置中修改或删除助理')
-  if (command.type === 'deleteRoom') {
-    if (state.rooms.length < 2) throw Error('请至少保留一个项目')
-    const rows = state.entries.filter((e) => e.roomId === room.id)
-    if (rows.some((e) => ['running', 'stopping', 'queued', 'unknown'].includes(e.status)))
-      throw Error('请先停止正在进行的工作，确认中断的执行结果')
-    for (const master of state.rooms) {
-      if (isCoordinator(master) && master.coordinated?.includes(room.id))
-        state = setScope(state, master, master.coordinated.filter(id => id !== room.id), at)
-    }
-    return {
-      ...state,
-      rooms: state.rooms.filter((r) => r.id !== room.id),
-      entries: removeProjectEntries(state.entries, room.id),
-    }
-  }
   if (command.type === 'handover') {
     const changed = apply(
       state,

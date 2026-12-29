@@ -16,8 +16,9 @@ export function receive(current: Snapshot | undefined, event: RoomUpdate): Snaps
   if (!current) return current
   const removed = event.removedRooms
   const rooms = removed ? current.rooms.filter((r) => !removed.includes(r.id)) : current.rooms
-  const entries = removed
-    ? current.entries.filter((e) => !removed.includes(e.roomId))
+  const deleted = event.removedEntries && new Set(event.removedEntries)
+  const entries = removed || deleted
+    ? current.entries.filter(e => !removed?.includes(e.roomId) && !deleted?.has(e.id))
     : current.entries
   return {
     members: 'members' in event ? event.members : current.members,

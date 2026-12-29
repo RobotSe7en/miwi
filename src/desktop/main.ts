@@ -1,28 +1,28 @@
 import {
   app,
   session,
-  safeStorage,
   BrowserWindow,
   ipcMain,
   utilityProcess,
   dialog,
   Menu,
   nativeTheme,
+  shell,
 } from 'electron'
 import { join } from 'node:path'
-import { DraftVault } from './drafts.ts'
 import { PhoneServer } from './phone.ts'
 import { pickContext } from './files.ts'
 import { applicationMenu, editMenu, selectionMenu } from './menu.ts'
 import { parseRequest } from '../app/requests.ts'
-import type { HostAction, PhoneAction } from '../app/public.ts'
+import { externalLink, type HostAction, type PhoneAction } from '../app/public.ts'
+
+// The local UI needs no stored credentials. Keep Chromium off the macOS login keychain.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
 
 let window: BrowserWindow | null = null
 let host: Electron.UtilityProcess | undefined
 let seq = 0
 let closing = false
-let quitting = false
-let draftsActive = false
 const pending = new Map<
   number,
   { resolve: (value: unknown) => void; reject: (err: Error) => void }
@@ -105,34 +105,12 @@ function showRoom() {
     },
   })
   window = win
-  let flushing = false
-  win.webContents.on('did-start-navigation', details => {
-    if (details.isMainFrame && !details.isSameDocument) draftsActive = false
+  win.webContents.setWindowOpenHandler(({ url, disposition }) => {
+    const link = externalLink(url)
+    if (link && ['foreground-tab', 'background-tab', 'new-window'].includes(disposition))
+      void shell.openExternal(link).catch(() => dialog.showErrorBox('无法打开链接', link))
+    return { action: 'deny' }
   })
-  win.on('close', event => {
-    if (!draftsActive || win.webContents.isCrashed()) return
-    event.preventDefault()
-    if (flushing) return
-    flushing = true
-    ipcMain.once('drafts:flushed', async (reply, safe) => {
-      if (reply.sender !== win.webContents) return
-      if (safe !== true) {
-        const result = await dialog.showMessageBox(win, {
-          type: 'warning', message: '草稿更改未保存，关闭后可能丢失新内容或重新显示已清空的草稿。',
-          buttons: ['继续编辑', '仍然关闭'], defaultId: 0, cancelId: 0,
-        })
-        if (result.response !== 1) {
-          quitting = flushing = false
-          return
-        }
-      }
-      draftsActive = false
-      if (quitting) app.quit()
-      else win.close()
-    })
-    win.webContents.send('drafts:flush')
-  })
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('context-menu', (_, params) => {
     if (params.isEditable) Menu.buildFromTemplate(editMenu()).popup({window:win})
     else if (params.selectionText)
@@ -160,23 +138,6 @@ if (!isolated && !app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages([])
     if (process.platform === 'darwin')
       process.env.PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].join(':')
-    const vault = new DraftVault(join(app.getPath('userData'), 'drafts.bin'), {
-      isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
-      getSelectedStorageBackend: process.platform === 'linux'
-        ? () => safeStorage.getSelectedStorageBackend() : undefined,
-      encryptStringAsync: text => safeStorage.encryptStringAsync(text),
-      decryptStringAsync: bytes => safeStorage.decryptStringAsync(bytes),
-    })
-    ipcMain.handle('drafts:load', async event => {
-      if (event.sender !== window?.webContents) throw Error('未知窗口')
-      draftsActive = true
-      const result = await vault.load()
-      return { seq:vault.sequence, ...result }
-    })
-    ipcMain.handle('drafts:save', (event, seq, data) => {
-      if (event.sender !== window?.webContents) throw Error('未知窗口')
-      return vault.save(seq, data)
-    })
     ipcMain.handle('room:selection', (event) => {
       if (!window || event.sender !== window.webContents) throw Error('未知窗口')
       const win = window
@@ -240,13 +201,7 @@ if (!isolated && !app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
-  app.on('before-quit', event => {
-    if (window && draftsActive && !window.webContents.isCrashed()) {
-      event.preventDefault()
-      quitting = true
-      window.close()
-      return
-    }
+  app.on('before-quit', () => {
     closing = true
     phone.stop()
     host?.kill()

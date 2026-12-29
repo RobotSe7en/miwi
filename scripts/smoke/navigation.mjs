@@ -5,6 +5,34 @@ import { install } from '../../fixtures/native/install.mjs'
 import { addProject, checkPicker } from './project-controls.mjs'
 import { checkSurfaces } from '../check-surfaces.mjs'
 
+async function projectBackground(folder) {
+  return folder.evaluate(async name => {
+    const row = name.closest('.project-row')
+    const color = el => getComputedStyle(el).backgroundColor
+    await Promise.all(row.getAnimations({subtree:true})
+      .filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished))
+    const base = color(row.closest('aside'))
+    const fill = color(row)
+    const children = Array.from(row.querySelectorAll(':scope > button'), color)
+    return {
+      fill,
+      highlighted: fill !== base && fill !== 'rgba(0, 0, 0, 0)',
+      overlays: children.filter(c => c !== 'rgba(0, 0, 0, 0)'),
+    }
+  })
+}
+
+async function checkRowGaps(list) {
+  const touching = await list.evaluate(el => {
+    const rows = [...el.children].filter(row => row.getClientRects().length)
+    return rows.slice(1).filter((row,i) =>
+      row.getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom < 2
+    ).map(row => row.className)
+  })
+  assert.deepEqual(touching, [], '相邻行的悬停与选中背景之间留出空隙')
+}
+
 export async function checkManualConnection({ page, bin, snapshot, capture }) {
   const button = (name) => page.getByRole('button', { name, exact: true })
   await install(bin, 'pi')
@@ -123,10 +151,11 @@ export async function checkNavigation({
   const repos = page.locator('.repo-name')
   assert.equal(await repos.count(), 24)
   assert.equal(await page.locator('.repo-toggle').count(), 0)
-  assert.equal(await page.locator('.project-row > .repo-name + .project-settings + .new-chat').count(), 24)
-  const projectSettings = button('星云实验室的项目设置')
+  assert.equal(await page.locator('.project-row > .repo-name + .project-settings ~ .new-chat').count(), 24)
+  const projectSettings = button('星云实验室的项目菜单')
   const previousTitle=await page.locator('header h1').innerText()
   await projectSettings.click()
+  await page.getByRole('menuitem',{name:'设置',exact:true}).click()
   await page.getByRole('region',{name:'项目设置'}).waitFor()
   assert.equal(await page.getByRole('textbox',{name:'项目名称'}).inputValue(),'星云实验室')
   await button('返回聊天').click()
@@ -137,11 +166,22 @@ export async function checkNavigation({
     await page.mouse.move(510,40)
     assert.ok(await pens.evaluateAll(nodes=>nodes.filter(el=>getComputedStyle(el).opacity==='1').length<=1),
       '多项目列表默认不重复展示一列写字按钮')
-    await pens.first().focus()
+    await page.locator('.project-row .project-settings').first().focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await pens.first().evaluate(el=>el===document.activeElement),'键盘可直接访问新聊天')
     assert.equal(await pens.first().evaluate(el=>getComputedStyle(el).opacity),'1')
   }
   const projectButton = button('星云实验室')
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'false')
+  const folderIcon = () => projectButton.locator(':scope > svg').first().evaluate(el => {
+    const { x, y, width, height } = el.getBBox()
+    return {
+      shape: el.innerHTML,
+      bounds: [x, y, width, height].map(value => Math.round(value * 10) / 10),
+      stroke: el.getAttribute('stroke-width'),
+    }
+  })
+  const closedFolder = await folderIcon()
   const align = async (selector) =>
     page
       .locator(selector)
@@ -168,18 +208,46 @@ export async function checkNavigation({
   }
   await button('星云实验室').press('ArrowRight')
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'true')
+  const openFolder = await folderIcon()
+  assert.notEqual(openFolder.shape, closedFolder.shape, '展开项目时显示打开的文件夹')
+  assert.deepEqual(openFolder.bounds, closedFolder.bounds, '开合时图标轮廓的大小和位置保持一致')
+  assert.equal(openFolder.stroke, closedFolder.stroke)
   await button('星云实验室').press('ArrowLeft')
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(await folderIcon(), closedFolder)
+  const actions = [projectButton, projectSettings, button('在星云实验室中新建聊天')]
+  const backgrounds = async () => {
+    const fills = new Set()
+    for (const action of actions) {
+      await action.hover()
+      const { fill, highlighted, overlays } = await projectBackground(projectButton)
+      assert.ok(highlighted, '悬停在文件夹或右侧按钮时，整行高亮')
+      assert.deepEqual(overlays, [], '项目名、设置和新聊天共用同一层背景')
+      fills.add(fill)
+    }
+    assert.equal(fills.size, 1, '移动到行尾的操作按钮时，背景保持一致')
+    return [...fills][0]
+  }
+  const hover = await backgrounds()
   await projectButton.click()
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(await folderIcon(), openFolder)
+  await capture('project-folders')
   await projectButton.click()
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(await folderIcon(), closedFolder, '当前项目收起后也显示合上的文件夹')
+  await page.mouse.move(510,40)
+  const selectedRow = await projectBackground(projectButton)
+  assert.ok(selectedRow.highlighted)
+  assert.notEqual(selectedRow.fill, hover, '选中和悬停易于区分')
+  assert.equal(await backgrounds(), selectedRow.fill, '悬停在已选项目上保留整行选中色')
   await projectButton.click()
   assert.equal(await projectButton.getAttribute('aria-expanded'), 'true')
   const search = page.getByRole('searchbox')
   await search.fill('同名应用')
   const results = page.getByRole('listbox', { name: '搜索结果' })
   assert.equal(await results.getByRole('option').count(), 2)
+  await checkRowGaps(results)
   assert.equal(await page.locator('aside h2').innerText(), '搜索结果')
   assert.equal(await button('添加项目').count(), 0)
   await search.press('ArrowDown')
@@ -197,6 +265,10 @@ export async function checkNavigation({
   assert.equal(await button('拾光').getAttribute('aria-expanded'), 'true')
   assert.equal(await page.locator('.project-person').filter({ hasText: 'Antigravity' }).count(), 1)
   const lead = page.locator('.project-person').filter({ hasText: 'Antigravity' })
+  const activeGroup = page.locator('.thread-group').filter({has:lead})
+  await checkRowGaps(activeGroup)
+  await lead.hover()
+  assert.equal((await projectBackground(button('拾光'))).highlighted, false, '选中子项时不重复选中父文件夹')
   assert.equal(await lead.locator('small').innerText(), '项目负责人')
   assert.ok(await lead.locator('small').evaluate((el) => el.scrollWidth <= el.clientWidth))
   const ordinals=await page.locator('.thread .thread-number').evaluateAll(nodes=>nodes
@@ -267,8 +339,22 @@ export async function checkNavigation({
   assert.equal(await field.inputValue(), '这个名字不应该被忽略')
   fileChoices.push(folder)
   await button('选择目录').click()
+  // Focus search as soon as the sidebar becomes available, before the next frame.
+  await page.evaluate(()=>{
+    const observer = new MutationObserver(()=>{
+      const search = document.querySelector('aside input[type=search]')
+      if (!search?.getClientRects().length) return
+      observer.disconnect()
+      search.focus()
+    })
+    observer.observe(document.body,{childList:true,attributes:true,subtree:true})
+  })
   await openExisting.click()
   await input.waitFor()
+  assert.equal(await search.evaluate(async el=>{
+    await new Promise(resolve=>requestAnimationFrame(resolve))
+    return document.activeElement === el
+  }),true,'回到项目后输入框不能抢走侧栏搜索的焦点')
   assert.equal((await snapshot()).rooms.length, roomCount)
   assert.equal(await button('小维文档').count(), 1)
   await search.fill('小维')

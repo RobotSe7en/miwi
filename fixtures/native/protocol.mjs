@@ -18,6 +18,14 @@ const out = (data) => process.stdout.write(JSON.stringify(data) + '\n')
 const sessionId = 'ea14148d-59fb-4ce0-86d1-98bbc7b644ca'
 const first = mode === 'auto' ? '已收到权限矩阵。' : '第一行\u2028'
 const last = mode === 'auto' ? '现在可以逐项检查角色范围。' : '第二行'
+const markdown = [
+  '# 版本摘要', '', '[验收](#验收) · [文档](https://example.org/docs) · [入口](./roles.ts)',
+  '', '> 本次**已完成** *核对*，~~无效~~。', '>', '> - [x] 测试', '> - [ ] 发布',
+  '', '## 验收', '', '9. **项目**', '   - 嵌套', '12. 复核[^1]',
+  '', '检查项 | 数量', ':---|---:', 'a\\|b | 42', '', '~~~ts', 'const foo = "示例"', '~~~',
+  '', '![截图](https://example.org/test.png) ![项目图片](./tiny.png)', '',
+  '[^1]: 完整结果见下次记录。',
+].join('\n')
 let bridge
 let resumed = false
 let pendingPrompt
@@ -149,6 +157,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       reply({ turn: { id: codexTurn, status: 'inProgress' } })
       if (mode === 'tool-only') {
+        notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
+        continue
+      }
+      if (mode === 'auto' && p.input[0].text.includes('先讨论 Markdown 预览')) {
+        notify('item/completed', { item: { type: 'agentMessage', text: markdown, id: 'answer' } })
         notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
         continue
       }
@@ -383,6 +396,11 @@ for await (const line of createInterface({ input: process.stdin })) {
           ]) out({ method: 'session/update', params: {
             sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: 'one', content },
           } })
+        }
+        if (text.includes('先讨论 Markdown 预览')) {
+          chunk(markdown)
+          reply({stopReason:'end_turn'})
+          continue
         }
         if (text.includes('找出提到验收时间的聊天')) {
           const matches=JSON.parse(call(bridge,'search_project_messages',{query:'验收'}))

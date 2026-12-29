@@ -34,6 +34,10 @@ export function validateQuote(entries: Entry[], roomId: string, quote: Quotation
   return quote
 }
 
+export function hasConfiguredChat(room: Room): room is Room & { chat: Chat } {
+  return !!room.chat && !room.chat.projectOnly
+}
+
 function chatConfig(previous: Chat | undefined, memberId: string, participants?: string[]): Chat {
   const version = (previous?.version ?? 0) + 1
   const chat: Chat = { memberId, version }
@@ -180,10 +184,49 @@ export function replyTime(entry: Entry) {
   )
 }
 
+// A turn can publish a post and a reply at different times. Delivery state,
+// private routing instructions and task progress are not messages.
+export function latestMessageTime(entry: Entry) {
+  if (entry.role !== 'arrange' &&
+      (entry.inference?.firstTextAt != null || (entry.status === 'done' && entry.result)))
+    return replyTime(entry)
+  const {post} = entry
+  if (!entry.text || entry.reportIds || entry.role === 'review' ||
+      (post && (post.id !== entry.id || (post.sender && !post.panel)))) return 0
+  return entry.createdAt
+}
+
 // A quote can point to a different chat. It never decides where a reply belongs.
 export function contactMemberId(entry: Entry) {
   if (entry.cooperation?.contact) return entry.cooperation.leadId
   return entry.post?.contact ? entry.memberId : undefined
+}
+
+export function savedChatTitle(room: Room, contactId?: string) {
+  return contactId ? room.contactTitles?.[contactId] : room.title
+}
+
+export function setChatTitle(state: Snapshot, room: Room, contactId: string | undefined, title: string) {
+  if ((savedChatTitle(room, contactId) ?? '') === title) return state
+  const next = { ...room }
+  if (contactId) {
+    const names = { ...room.contactTitles }
+    if (title) names[contactId] = title
+    else delete names[contactId]
+    if (Object.keys(names).length) next.contactTitles = names
+    else delete next.contactTitles
+  } else if (title) next.title = title
+  else delete next.title
+  return { ...state, rooms: state.rooms.map(r => r === room ? next : r) }
+}
+
+export function renameChat(state: Snapshot, room: Room, change: { contactId?: string; from: string; title: string }) {
+  const { contactId, from, title } = change
+  if (room.kind === 'coordinator') throw Error('请在助理设置中修改称呼')
+  if (contactId && !state.entries.some(e=>e.roomId === room.id && contactMemberId(e) === contactId))
+    throw Error('这段单聊已不存在')
+  if ((savedChatTitle(room, contactId) ?? '') !== from) throw Error('聊天名称已更新，请重新打开')
+  return setChatTitle(state, room, contactId, title)
 }
 
 // A mention of the current contact, even repeated, stays in the private thread.

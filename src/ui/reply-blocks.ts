@@ -1,25 +1,19 @@
-import { inlineParts } from '../app/public'
-export { inlineParts, proseBlocks, replyBlocks } from '../app/public'
+import { visibleReply } from '../app/public'
 
 export function quotePreview(source: string) {
-  const line = source
-    .trimStart()
-    .replace(/^```[^\n]*\n\s*/, '')
-    .split('\n', 1)[0]!
-  return inlineParts(line.replace(/^#{1,6}\s+/, ''))
-    .flatMap((part) => (part.kind === 'bold' ? inlineParts(part.text) : [part]))
-    .map((part) => part.text)
-    .join('')
-    .slice(0, 180)
+  return visibleReply(source).trimStart().split('\n', 1)[0]!.slice(0, 180)
 }
 
-export function relativeFile(root: string, path: string) {
+// Only project-relative names reach the file inspector. Do not let the URL
+// constructor collapse dot segments before we check the original path.
+export function relativeFile(root: string, target: string) {
   try {
-    const absolute = decodeURIComponent(path.split('#')[0]!)
+    const path = decodeURIComponent(target.split(/[?#]/, 1)[0]!.replace(/^file:\/\/(?=\/)/i, ''))
+    if (/[\u0000-\u001f\\]/.test(path) || path.startsWith('//') || /^[a-z][\w+.-]*:/i.test(path)) return
     const base = root.endsWith('/') ? root : root + '/'
-    if (!absolute.startsWith(base)) return
-    const relative = absolute.slice(base.length)
-    if (relative.split('/').every((part) => part && part !== '.' && part !== '..')) return relative
+    if (path.startsWith('/') && !path.startsWith(base)) return
+    const name = path.startsWith('/') ? path.slice(base.length) : path.replace(/^\.\//, '')
+    if (name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '.git')) return name
   } catch {
     return
   }

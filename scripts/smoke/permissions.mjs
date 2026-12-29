@@ -61,7 +61,7 @@ export async function checkPermissions({page,capture,snapshot}) {
   await input.pressSequentially('@Co')
   await input.press('Tab')
   await page.keyboard.insertText('按本次设置，请分别回答')
-  assert.equal(await page.locator('.compose-routing .recipient').count(),0)
+  assert.match(await page.locator('.compose-routing .recipient').innerText(), /群负责人\s*Antigravity/)
   await page.emulateMedia({colorScheme:'dark'})
   await button('执行权限 分别设置').click()
   await role('menuitem','Codex 完全访问').waitFor()

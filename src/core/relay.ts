@@ -1,4 +1,5 @@
 import { projectKey, withoutPaths } from './labels.ts'
+import { contactMemberId } from './chat.ts'
 import type { Entry, Relay, Room, Snapshot } from './model.ts'
 import { decisionFor, matchesTeam, measured, needsHelpReply, reportingGuidance, stillAssigned } from './cooperation.ts'
 import { actor, authorName, normalizeMemberName } from './routing.ts'
@@ -318,13 +319,13 @@ export function advanceRelay(state: Snapshot, current: Entry, at: number, id = '
 
 // Retain only a retry guard on the originating message when its dispatch is deleted.
 // A failed master turn may have already started work even if no report ever arrived.
-export function removeProjectEntries(entries: Entry[], roomId: string): Entry[] {
+export function removeProjectEntries(entries: Entry[], ids: Set<string>, keepContacts = false): Entry[] {
   const origins = new Set<string>()
   for (const e of entries)
-    if (e.roomId === roomId && e.relay?.phase === 'dispatch') origins.add(e.relay.rootId)
-  return entries.filter(e => e.roomId !== roomId).map(e => {
+    if (ids.has(e.roomId) && e.relay?.phase === 'dispatch') origins.add(e.relay.rootId)
+  return entries.filter(e => !ids.has(e.roomId) || (keepContacts && contactMemberId(e))).map(e => {
     if (origins.has(e.id)) return { ...e, removedRelay: true }
-    if (e.relay?.targetRoomId === roomId)
+    if (e.relay && ids.has(e.relay.targetRoomId))
       return { ...e, relay: { ...e.relay, targetRoot: undefined } }
     return e
   })

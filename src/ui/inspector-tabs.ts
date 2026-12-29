@@ -21,7 +21,7 @@ export function tabName(tab: Tab) {
 type Tabs = {
   expanded: boolean
   pages: Tab[]
-  active: Tab
+  active?: Tab
   target: { file?: string }
 }
 
@@ -31,6 +31,7 @@ export function useInspector(room: Room | undefined, focus?: string) {
   const project = !window.room.mobile && room?.project
   const git = !!project && project.kind !== 'folder'
   const root = project ? project.root : undefined
+  const roomId = room?.id
   const panes = useMemo(() => {
     const list: Pane[] = []
     if (group) list.push('board', 'plan', 'tasks')
@@ -51,21 +52,20 @@ export function useInspector(room: Room | undefined, focus?: string) {
     (tab?: Tab, file?: string) => {
       setSessions((all) => {
         const previous = all[key]
-        const pages: Tab[] = previous?.pages ?? panes
-        const active = tab ?? previous?.active ?? pages[0]
-        if (!active) return all
+        const pages = previous?.pages ?? []
         return {
           ...all,
           [key]: {
             expanded: true,
-            active,
-            pages: pages.includes(active) ? pages : [...pages, active],
+            // The header opens the chooser. Only an explicit selection opens a tab.
+            active: tab,
+            pages: tab && !pages.includes(tab) ? [...pages, tab] : pages,
             target: file !== undefined ? { file } : (previous?.target ?? {}),
           },
         }
       })
     },
-    [key, panes],
+    [key],
   )
   function hide(restoreFocus = true) {
     setSessions((all) => (all[key] ? { ...all, [key]: { ...all[key], expanded: false } } : all))
@@ -74,17 +74,8 @@ export function useInspector(room: Room | undefined, focus?: string) {
   function close(tab: Tab) {
     if (!tabs) return
     const pages = tabs.pages.filter((t) => t !== tab)
-    if (!pages.length) {
-      setSessions((all) => {
-        const next = { ...all }
-        delete next[key]
-        return next
-      })
-      returnFocus.current = true
-      return
-    }
     const active =
-      tabs.active !== tab ? tabs.active : (pages[tabs.pages.indexOf(tab)] ?? pages.at(-1)!)
+      tabs.active !== tab ? tabs.active : (pages[tabs.pages.indexOf(tab)] ?? pages.at(-1))
     setSessions((all) => ({
       ...all,
       [key]: { ...tabs, pages, active, target: tab === 'changes' ? {} : tabs.target },
@@ -92,14 +83,18 @@ export function useInspector(room: Room | undefined, focus?: string) {
   }
   const navigation = useMemo(
     () =>
-      root
+      root && roomId
         ? {
             root,
             open: (path: string) => show(`file:${path}`),
+            image: async (path: string) => {
+              const file = await window.room.projectItem?.(roomId, path)
+              if (file?.kind === 'image') return file.src
+            },
             inspect: git ? (path: string) => show('changes', path) : undefined,
           }
         : undefined,
-    [root, git, show],
+    [root, roomId, git, show],
   )
   return { key, panes, tabs, trigger, show, hide, close, navigation }
 }

@@ -88,6 +88,16 @@ test('群聊的收件人由负责人设置唯一确定，输入框不再提供�
   expect(html).not.toMatch(/群聊上下文|接着聊|另起话题|单次独立/)
 })
 
+test('群聊输入框显示群负责人和姓名，不混用项目负责人或私聊对象', () => {
+  const group: Room = { ...room, chat: { memberId: '验收', participants: members.map(m => m.id), version: 2 } }
+  const footer = (focus?: string) => render(focus, [], {}, [group]).html.split('<footer').at(-1)!
+  expect(footer()).toContain('class="group-lead">群负责人</span><span class="truncate">验收</span>')
+  expect(footer()).toMatch(/<button[^>]*aria-label="群负责人 验收"[^>]*aria-haspopup="listbox"[^>]*>/)
+  expect(footer()).not.toContain('aria-label="收件人 ')
+  expect(footer('实施')).not.toContain('class="group-lead"')
+  expect(footer('实施')).toContain('aria-label="收件人 实施"')
+})
+
 test('主持人交接时显示真实活动和模型，交接正文不进入群聊',()=>{
   const group:Room={...room,chat:{memberId:'产品经理',participants:members.map(m=>m.id),version:1}}
   const panel={rootId:'p',ownerId:'产品经理',ownerVersion:0,invited:members.slice(0,2).map(m=>({memberId:m.id,version:0}))}
@@ -200,6 +210,31 @@ test('项目负责人保留自己的协作分支和项目负责人委托，排�
   expect(visibleEntries(all,{...room,kind:'coordinator'},'实施')).toEqual(all)
 })
 
+test('展开项目时聊天行不显示助理协调的链接图标，保留项目的协调说明', () => {
+  const project = {...room, chat: {memberId:room.leadId,version:1}}
+  const master: Room = {id:'master',name:'小维',leadId:room.leadId,createdAt:0,
+    kind:'coordinator',coordinated:[room.id]}
+  const {html} = render(undefined,[],{},[master,project],'',false,room.id,true)
+  expect(html).toContain('class="thread"')
+  expect(html).toContain('aria-description="由小维协调"')
+  expect(html).not.toContain('class="linked"')
+})
+
+test('项目菜单提供设置，普通聊天、群聊和已有单聊提供置顶、重命名、删除菜单', () => {
+  const group: Room = {...room,title:'发布排期',chat:{memberId:'验收',participants:members.map(m=>m.id),version:2}}
+  const single: Room = {...room,id:'s',title:'预算',chat:{memberId:'实施',version:1}}
+  const entry = turn('solo','实施','私下确认',{post:{id:'solo',contact:true}})
+  const {html} = render(undefined,[entry],{},[group,single],'',false,room.id,true)
+  const menu = html.match(/role="menu" aria-label="账本的项目菜单".*?<\/div>/s)?.[0]
+  expect(menu).toMatch(/置顶.*设置.*删除/)
+  for (const name of ['发布排期的群聊菜单','预算的聊天菜单','实施的单聊菜单']) {
+    const actions = html.split('role="menu" aria-label="'+name+'"')[1]?.split('</div>')[0]
+    expect(actions).toMatch(/置顶.*重命名.*删除/)
+  }
+  expect(html).not.toContain('验收的单聊菜单')
+  expect(html).not.toContain('remove-chat')
+})
+
 test('同名目录侧栏保留差异词和完整叶目录，完整路径标签仍可访问', () => {
   const paths = [
     ['wim-test-h6c5v/一人项目','wim/一人项目'], ['工作 小组/一人项目','工作/一人项目'],
@@ -237,6 +272,8 @@ test('小维保留已删除项目的历史回传，禁用已不存在的定位�
   expect(ids).toEqual(['return'])
   expect(html.includes('来自 已删除项目')).toBe(true)
   expect(html).toMatch(/class="source-link" disabled=""/)
+  const retained = render(undefined,[report],{},[master,{...room,id:'gone'}])
+  expect(retained.html).toMatch(/class="source-link" disabled=""/)
 })
 
 test('隐藏的权限与求助入口排在历史失败之前', () => {
@@ -425,6 +462,18 @@ test('独立聊天以原来的议题成群，手动发起和首次点名都不�
     expect(threadGroups([group],rows)[0]?.threads[0]?.title).toBe('先讨论角色管理方案')
 })
 
+test('输入框下的角色和审批方式保留图标与菜单入口，文字右侧不再显示箭头', () => {
+  const { html } = render()
+  const recipient = html.match(/<button[^>]*class="recipient"[^>]*>.*?<\/button>/s)?.[0]
+  const permission = html.match(/<button[^>]*class="permission-picker"[^>]*>.*?<\/button>/s)?.[0]
+  expect(recipient).toContain('aria-haspopup="listbox"')
+  expect(recipient).toContain('class="avatar')
+  expect(permission).toContain('aria-haspopup="menu"')
+  expect(permission).toContain('<svg')
+  for (const button of [recipient, permission])
+    expect(button).toMatch(/<span class="truncate">[^<]+<\/span><\/button>$/)
+})
+
 test('输入框直接显示当前成员的权限，桌面可以切换，未提供工具审批的程序不增加入口',()=>{
   const lead=members[0]!
   const {driver,persona}=lead
@@ -530,7 +579,7 @@ test('负责人发言和每次追问都保留，引用与结论可以定位原�
     turn('ping','实施','什么时候回应？',{post:follow,role:'respond',result:'交付之后'}),
     turn('review','产品经理','',{post:follow,role:'conclude',result:'已发第二次追问',stepCount:1}),
     turn('verify','验收','能按时完成吗？',{post:verify,role:'respond',result:'需要一天'}),
-    turn('end','产品经理','',{post:verify,role:'conclude',result:'交付后及时回应'}),
+    turn('end','产品经理','',{post:verify,role:'conclude',messageId:'M7',result:'交付后及时回应'}),
   ]
   const {html}=render(undefined,entries,{},[group])
   expect(html).toContain('已发送消息等待回复')
@@ -544,6 +593,8 @@ test('负责人发言和每次追问都保留，引用与结论可以定位原�
   expect(html).toContain('aria-label="查看引用原文"')
   expect(html).toContain('aria-label="查看讨论结论"')
   expect(html).toContain('aria-label="查看讨论原问题"')
+  expect(html).toContain('aria-label="引用消息 M7"')
+  expect(html).not.toMatch(/继续追问|再讨论一轮/)
 })
 
 test('旧版讨论保留全部历史发言和插话顺序，跳转直接指向负责人结论',()=>{
@@ -662,6 +713,7 @@ test('助理区、统一设置和委托通知按实际助理分开，项目允�
   expect(html).not.toContain('查看小维的原消息')
   const links=html.match(/<button class="master-link".*?<\/button>/gs)!
   expect(links[0]).not.toContain('待授权')
+  expect(links.join('')).not.toContain('个项目')
   expect(links[1]).toContain('待授权')
   const former=turn('old',room.leadId,'旧委托',{relay:{...dispatch.relay!,removedAssistant:'旧助理',masterRoomId:'old-id',id:'old'}})
   const history=render(undefined,[former],{},[room,assistants[0]!],'',false,room.id)

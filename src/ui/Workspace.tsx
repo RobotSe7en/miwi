@@ -17,7 +17,7 @@ import {
 } from './icons'
 import {
   compactDistinct, canDelegate, contactMemberId, isCoordinator, leavesContact, relaySummaries, projectKey,
-  projectLeadId, DEFAULT_COORDINATOR_ID, authorName,
+  projectLeadId, DEFAULT_COORDINATOR_ID, authorName, hasConfiguredChat,
   sameTeam, needsHelpReply, replacedDelivery, discussionId, visibleReply,
   messageBlocker, messageProject, projectUnavailable,
   queuedBlockers,
@@ -31,8 +31,9 @@ import {
   type Snapshot,
 } from '../app/public'
 import { ChatMembers, ChatTrigger } from './ChatMembers'
+import { RemovalDialog, RenameChatDialog, type ChatTarget, type RemovalTarget } from './ChatDialogs'
 import { permissionRows, rememberPermission, type PermissionMemory } from './permissions'
-import { Avatar, MemberNames, useMemberName, NameLabel, Dialog, type Dispatch, Failure, useAction } from './controls'
+import { Avatar, MemberNames, useMemberName, NameLabel, type Dispatch, Failure, useAction } from './controls'
 import { FileNavigation } from './Reply'
 import { ChatNavigation } from './ExecutionDetails'
 import type { Passage } from './selection'
@@ -58,6 +59,7 @@ import {
   hasDraft,
   pickRecipient,
   clearSubmitted,
+  forgetChat,
   type Draft, type Address, reconcileAddress,
 } from './drafts'
 import {
@@ -74,6 +76,20 @@ function stored(key: string) {
     try { return JSON.parse(localStorage.getItem(key) ?? 'null') as unknown }
     catch { return null }
   }
+}
+
+function usePins(preference: string) {
+  const [pins,setPins] = useState(()=>{
+    const value = stored(preference)
+    return new Set<string>(Array.isArray(value) ? value.filter(key=>typeof key === 'string') : [])
+  })
+  const toggle = useCallback((key:string)=>{
+    setPins(old=>old.has(key) ? new Set([...old].filter(id=>id!==key)) : new Set([key,...old]))
+  },[])
+  useLayoutEffect(()=>{
+    if (!window.room.mobile) localStorage.setItem(preference,JSON.stringify([...pins]))
+  },[pins,preference])
+  return [pins,toggle,setPins] as const
 }
 
 const defaultAddress: Address = {}
@@ -112,6 +128,8 @@ export function Workspace({
       .filter(([, id]) => typeof id === 'string')) : {}
   })
   const [transientOpen, setTransientOpen] = useState<string>()
+  const [pins,togglePin,setPins] = usePins('pinnedProjects')
+  const [chatPins,toggleChatPin,setChatPins] = usePins('pinnedChats')
   const [storedExpanded, setPinnedExpanded] = useState(() => {
     const value = stored('expandedProjects')
     return new Set<string>(Array.isArray(value) ? value.filter(k => typeof k === 'string')
@@ -145,8 +163,10 @@ export function Workspace({
   const [back, setBack] = useState<{ room: Room; address: Address }>()
   const [collapsed, setCollapsed] = useState(mobile)
   const [popup, setPopup] = useState<Popup>()
+  const [renaming, setRenaming] = useState<ChatTarget>()
+  const [removing, setRemoving] = useState<RemovalTarget & {done?:()=>void}>()
   const settingsOpener = useRef<HTMLElement | null>(null)
-  const settings = !mobile && popup && popup !== 'group' && popup !== 'rename' ? popup : undefined
+  const settings = !mobile && popup && popup !== 'group' ? popup : undefined
   const dismissPopup = useCallback(() => setPopup(undefined), [])
   const { run, pending, error } = useAction()
   const creating = useAction()
@@ -155,7 +175,7 @@ export function Workspace({
   const search = useRef<HTMLInputElement>(null)
   const [sent, setSent] = useState<Record<string, number>>({})
   const [permissions,setPermissions] = useState<PermissionMemory>(()=>new Map())
-  const { drafts, addresses, draftRooms, slots, setCompose, focusMember, draftLoadFailed, retryDraftLoad } = useDrafts(rooms, members, snapshot.entries)
+  const { drafts, addresses, draftRooms, slots, setCompose, focusMember } = useDrafts(rooms, members)
   const input = useRef<HTMLTextAreaElement>(null)
   const focusEntry = useRef<(entryId: string, details?: boolean, passage?: Passage) => void>(null)
   const grouped = useMemo(
@@ -217,7 +237,7 @@ export function Workspace({
   const thread = room && threadFor(room.id)
   const previous = back && threadFor(back.room.id)
   const returnPerson = back?.address.focus && snapshot.members.find(m => m.id === back.address.focus)
-  const returnName = returnPerson ? returnPerson.name : previous?.title
+  const returnName = returnPerson ? previous?.room.contactTitles?.[returnPerson.id] ?? returnPerson.name : previous?.title
   const team = useMemo(() => projectMembers(members, room), [members, room])
   const lead = members.find(m => m.id === room?.leadId && (!master || canDelegate(m)))
   const entries = useMemo(
@@ -296,7 +316,17 @@ export function Workspace({
     }
     return alerts.sort((a,b) => a.priority - b.priority || b.entry.updatedAt - a.entry.updatedAt)
   }, [visible, entries, live])
-  const projects = useMemo(() => sidebarProjects(grouped, members, '', marks.contacts), [grouped, members, marks])
+  const projects = useMemo(() => {
+    const list = sidebarProjects(grouped, members, '', marks.contacts)
+    if (!pins.size) return list
+    const index = new Map(list.map(g=>[g.key,g]))
+    return [...[...pins].flatMap(key=>index.get(key) ?? []), ...list.filter(g=>!pins.has(g.key))]
+  }, [grouped, members, marks, pins])
+  useLayoutEffect(()=>{
+    if (mobile || !pins.size) return
+    const active = projects.filter(g=>pins.has(g.key))
+    if (active.length !== pins.size) setPins(new Set(active.map(g=>g.key)))
+  },[mobile,pins,projects])
   const byRoom = useMemo(() => {
     const index = new Map<string, typeof projects[number]>()
     for (const group of projects) for (const t of group.threads) index.set(t.room.id, group)
@@ -307,6 +337,7 @@ export function Workspace({
   const qualifier = current?.threads.find(t => t.room === room)?.qualifier
   const heading = master ? room.name : current && !current.showThreads
     ? current.label : thread?.title || room?.name || 'wim'
+  const contactTitle = person && room?.contactTitles?.[person.id]
   const scope = (room?.coordinated ?? []).flatMap(id => {
     const group = byRoom.get(id)
     return group ? [group.label] : []
@@ -318,7 +349,7 @@ export function Workspace({
   const subtitle = master
     ? !lead ? '未指定角色' : lead.name + ' · ' + (allProjects ? '可查阅全部项目' : scope.length
       ? scope.slice(0, 2).join('、') + (scope.length > 2 ? ' 等' : '') : '未选项目')
-    : [person || label !== heading ? label : undefined, person && title !== label && title, qualifier, branch]
+    : [person || label !== heading ? label : undefined, contactTitle && person?.name, person && title !== label && title, qualifier, branch]
         .filter(Boolean).join(' · ')
   const waits = useMemo(
     () =>
@@ -427,7 +458,7 @@ export function Workspace({
       const origin = navigationVersion.current
       const empty = rooms.find(
         (r) =>
-          projectKey(r) === projectKey(room) && !!r.chat && !r.chat.participants &&
+          projectKey(r) === projectKey(room) && hasConfiguredChat(r) && !r.chat.participants &&
           r.chat.memberId === room.leadId &&
           !snapshot.entries.some((e) => e.roomId === r.id) &&
           !draftRooms.includes(r.id) &&
@@ -510,7 +541,7 @@ export function Workspace({
     const contact = contactMemberId(row)
     const person = contact && snapshot.members.find(m => m.id === contact)
     const label = room?.id === row.roomId && contact === focus ? '当前聊天'
-      : person ? '与 ' + person.name + ' 的单聊' : target.title
+      : person ? target.room.contactTitles?.[person.id] ?? '与 ' + person.name + ' 的单聊' : target.title
     const snippet = text.slice(Math.max(0, start - 24), Math.min(start + 100, end + 40))
     const speaker = part === 'quote' ? '引用' : part === 'text'
       ? row.post?.sender?.name ?? (row.cooperation ? '委托' : row.relay ? '助理' : '我')
@@ -547,7 +578,7 @@ export function Workspace({
   const quoteReply = useCallback((quote: Quotation) => {
     if (!room) return
     setCompose(state => updateDraft(state,room,key,to,{
-      ...(state.drafts[key] ?? emptyDraft), quote, staleQuote:undefined,
+      ...(state.drafts[key] ?? emptyDraft), quote,
     }),key)
     focusInput()
   }, [room,key,to,setCompose,focusInput])
@@ -588,6 +619,12 @@ export function Workspace({
       permissionRooms={permissionRooms}
       permissionTargets={permissionTargets}
       pinnedExpanded={pinnedExpanded}
+      pinned={pins}
+      togglePin={togglePin}
+      chatPins={chatPins}
+      toggleChatPin={toggleChatPin}
+      rename={setRenaming}
+      remove={setRemoving}
       transientOpen={transientOpen}
       expand={expand}
       newThread={newThread}
@@ -629,7 +666,7 @@ export function Workspace({
       }}
     />
   ), [collapsed, activity, snapshot, grouped, projects, marks, draftRooms, selection, focus,
-    pinnedExpanded, transientOpen, permissionRooms, permissionTargets, rememberedThread, room, team, busyMembers, phone, dispatch, select, focusMember])
+    pinnedExpanded, pins, togglePin, chatPins, toggleChatPin, transientOpen, permissionRooms, permissionTargets, rememberedThread, room, team, busyMembers, phone, dispatch, select, focusMember])
 
   return (
     <MemberNames value={memberNames}>
@@ -665,15 +702,15 @@ export function Workspace({
             )}
             <div className="headline" hidden={!room}>
               <div className="title-row">
-                <h1 className="truncate" title={person?.name ?? heading}>
-                  {person ? memberNames.wide.get(person.id) ?? person.name : heading}
+                <h1 className="truncate" title={contactTitle ?? person?.name ?? heading}>
+                  {person ? contactTitle ?? memberNames.wide.get(person.id) ?? person.name : heading}
                 </h1>
                 {!master && !person && !mobile && room && (entries.length > 0 || title) && (
                   <button
                     className="rename"
                     title="重命名聊天"
                     aria-label="重命名聊天"
-                    onClick={() => setPopup('rename')}
+                    onClick={() => setRenaming({room,name:thread?.title ?? heading})}
                   >
                     <PencilLine size={14} />
                   </button>
@@ -761,10 +798,6 @@ export function Workspace({
           </button>
         )}
         <Failure error={error || creating.error} />
-        {draftLoadFailed && <p className="failure" role="alert">
-          无法读取草稿。退出 wim 后，本次编辑的内容可能会丢失。
-          <button className="confirm-version" onClick={retryDraftLoad}>重试恢复</button>
-        </p>}
         {projectError && <p className="failure" role="alert">
           {projectError}
           <button className="confirm-version" onClick={() => retryProject.current?.()}>重试</button>
@@ -828,21 +861,10 @@ export function Workspace({
                 members={snapshot.members}
                 live={live}
                 onQuote={quoteReply}
-                onCite={group && !focus?(row,again)=>{
-                  if(!row.messageId) return
-                  let next:Draft={...draft,refs:[...new Set([...(draft.refs??[]),row.messageId])]}
-                  if(again && row.post?.panel){
-                    for(const invited of row.post.panel.invited.toReversed()){
-                      const member=team.find(m=>m.id===invited.memberId && room.chat?.participants?.includes(m.id))
-                      if(!member || next.mentions?.some(m=>m.memberId===member.id)) continue
-                      const {text,mentions}=insertMention(next,{start:0,end:0},member)
-                      next={...next,text,mentions}
-                    }
-                    next.text+='请根据上轮结论再讨论一轮，聚焦仍未解决的问题。'
-                  }
-                  changeDraft(next)
+                onCite={group && !focus ? messageId => {
+                  changeDraft({ ...draft, refs: [...new Set([...(draft.refs ?? []), messageId])] })
                   focusInput()
-                }:undefined}
+                } : undefined}
                 onEdit={
                   hasDraft(draft)
                     ? undefined
@@ -870,7 +892,7 @@ export function Workspace({
               quoteSource={quoteSource}
               onDirectoryError={watched && window.room.refresh ? () => retryProject.current?.() : undefined}
               directoryBlocked={directoryBlocked}
-              removeQuote={() => changeDraft({ ...draft, quote:undefined, staleQuote:undefined })}
+              removeQuote={() => changeDraft({ ...draft, quote:undefined })}
               onOpen={!master && !mobile && collapsed && !room.project ? enterProject : undefined}
               onSettings={() => setPopup('settings')}
               recipient={to}
@@ -951,38 +973,27 @@ export function Workspace({
             requestAnimationFrame(()=>input.current?.focus())
           }} />
       )}
-      {popup === 'rename' && room && (
-        <Dialog title="重命名聊天" onClose={dismissPopup}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const value = String(new FormData(e.currentTarget).get('title') || '').trim()
-              void run(async () => {
-                await dispatch({ type: 'renameChat', roomId: room.id, from: room.title ?? '', title: value })
-                dismissPopup()
-              })
-            }}
-          >
-            <label className="field">
-              聊天名称
-              <input
-                name="title"
-                maxLength={70}
-                defaultValue={title || thread?.title}
-                onFocus={(e) => e.target.select()}
-              />
-            </label>
-            <div className="action-row">
-              <button className="btn subtle" type="button" onClick={dismissPopup}>
-                取消
-              </button>
-              <button className="btn primary" disabled={pending}>保存</button>
-            </div>
-          </form>
-        </Dialog>
-      )}
+      {renaming && <RenameChatDialog target={renaming} dispatch={dispatch} close={()=>setRenaming(undefined)} />}
     </div>
     </Activity>
+      {removing && <RemovalDialog target={removing} snapshot={snapshot} dispatch={dispatch}
+        keepContacts={marks.contacts.has(removing.room.id)} close={()=>setRemoving(undefined)}
+        removed={(ids,removed)=>{
+          const {room:target,project,contactId} = removing
+          const slot = draftKey(target.id,contactId ?? '')
+          const forgotten = (key:string)=>project ? ids.has(key.split('\0',1)[0]!) : key===slot
+          setChatPins(old=>new Set([...old].filter(key=>!forgotten(key))))
+          for (const key of places.keys()) if (forgotten(key)) places.delete(key)
+          setPermissions(old=>new Map([...old].filter(([key])=>!forgotten(key.slice(0,key.lastIndexOf('\0'))))))
+          if (!project) setCompose(state=>forgetChat(state,target.id,contactId,removed))
+          if (ids.has(room?.id ?? '') && (project || contactId===focus)) {
+            const sibling = !project && !contactId ? byRoom.get(target.id)?.threads.find(t=>t.room.id!==target.id)?.room : undefined
+            const next = project ? rooms.find(isCoordinator) ?? rooms.find(r=>!ids.has(r.id)) : sibling ?? target
+            select(next?.id ?? '')
+          }
+          setRemoving(undefined)
+          removing.done?.()
+        }} />}
     {settings && (
         <Settings
           launch={settings}
@@ -999,6 +1010,7 @@ export function Workspace({
           scanning={pending}
           result={scanError || scanResult}
           openProject={() => openProject({ stay: true })}
+          removeChat={(room,name,done)=>setRemoving({room,name,done})}
           dispatch={dispatch}
           close={() => {
             const trigger = settingsOpener.current
@@ -1009,12 +1021,15 @@ export function Workspace({
           }}
           created={id => {
             settingsOpener.current = null
-            select(id)
-            dismissPopup()
-            requestAnimationFrame(() => input.current?.focus())
+            flushSync(() => {
+              select(id)
+              dismissPopup()
+            })
+            input.current?.focus({preventScroll:true})
           }}
           removed={id => {
             const prefix = draftKey(id, '')
+            setChatPins(old=>new Set([...old].filter(key=>!key.startsWith(prefix))))
             for (const key of places.keys()) if (key.startsWith(prefix)) places.delete(key)
             if (selection.id === id || room?.id === id) {
               const next = rooms.find(r => r.id !== id && isCoordinator(r)) ?? rooms.find(r => r.id !== id)

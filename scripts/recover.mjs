@@ -2,7 +2,7 @@ import { install } from '../fixtures/native/install.mjs'
 import { execFileSync } from 'node:child_process'
 // Kill only the isolated test profile's wim utility process. No production data or account.
 import { strict as assert } from 'node:assert'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { performance } from 'node:perf_hooks'
@@ -99,9 +99,12 @@ try {
   await page.getByRole('button', { name: '手动确认已停止…', exact:true }).click()
   await page.getByRole('button', { name: '确认已停止', exact:true }).click()
   await page.locator('article[data-status=stopped]').waitFor()
+  await page.getByLabel('消息', { exact: true }).fill('重启后不应出现的草稿')
   await app.close()
+  assert.ok(!(await readdir(profile)).some(name => name.startsWith('drafts.bin')))
   const { page: again } = await launch()
   await again.locator('article[data-status=stopped]').waitFor()
+  assert.equal(await again.getByLabel('消息', { exact: true }).inputValue(), '')
   await again.getByLabel('消息', { exact: true }).fill('普通消息')
   await again.getByLabel('消息', { exact: true }).press('Enter')
   await again.locator('article[data-status=done]').waitFor()

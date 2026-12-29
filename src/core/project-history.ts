@@ -1,7 +1,7 @@
 import type { Entry, Room, Snapshot } from './model.ts'
 import { projectKey, projectLabels, threadTopic } from './labels.ts'
 import { discussionRecord } from './discussion.ts'
-import { contactMemberId, publicEntry, replyTime } from './chat.ts'
+import { contactMemberId, hasConfiguredChat, publicEntry, replyTime } from './chat.ts'
 import { authorName } from './routing.ts'
 import { canDelegate, epoch, projectLeadId } from './team.ts'
 import { DEFAULT_COORDINATOR_ID, isCoordinator } from './relay.ts'
@@ -110,7 +110,7 @@ export function projectHistory(state: Snapshot, rooms: Room[], currentId: string
     const group = r.chat?.participants
     const recipient = r.chat?.memberId || r.leadId
     return {
-      title: contact ? '与' + name(contact) + '的单聊' : r.title || '',
+      title: contact ? r.contactTitles?.[contact] ?? '与' + name(contact) + '的单聊' : r.title || '',
       project: labels.get(projectKey(r))!,
       kind: contact ? '单聊' : group ? '群聊' : '聊天',
       participants: contact
@@ -121,7 +121,7 @@ export function projectHistory(state: Snapshot, rooms: Room[], currentId: string
       messages: [],
     }
   }
-  for (const room of rooms) if (room.chat || room.title) main.set(room.id, create(room))
+  for (const room of rooms) if (hasConfiguredChat(room) || room.title) main.set(room.id, create(room))
   for (const saved of state.entries) {
     const room = byRoom.get(saved.roomId)
     if (!room || saved.id === currentId) continue

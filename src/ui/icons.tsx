@@ -51,6 +51,8 @@ export const Ellipsis = symbol(<>
   <circle {...solid} cx="16.2" cy="10" r="1.5" />
 </>, '0 0 20 20')
 export const Plus = symbol(<path d="M3 10h14M10 3v14" />, '0 0 20 20', accented)
+export const Pin = symbol(<path d="M6 2.6h8M7 2.6l-.6 6.1L4 11v1.4h12V11l-2.4-2.3-.6-6.1M10 12.4v5.3" />, '0 0 20 20')
+export const PinOff = symbol(<path d="M7.4 2.6H14M13 2.6l.6 6.1L16 11M6.6 7l-.2 1.7L4 11v1.4h8.4M10 12.4v5.3M2.5 2.5l15 15" />, '0 0 20 20')
 export const X = symbol(<path d="m4.6 4.6 10.8 10.8m0-10.8L4.6 15.4" />, '.25 .25 19.5 19.5')
 export const Square = symbol(<rect {...solid} x="2" y="2" width="16" height="16" rx="4" />, '0 0 20 20')
 export const Maximize2 = symbol(<path d="M11.7 3H17v5.3M17 3l-5.6 5.6M8.3 17H3v-5.3M3 17l5.6-5.6" />, '.5 .5 19 19')
@@ -114,12 +116,19 @@ export const MessageCircleQuestion = symbol(<>
   <circle {...solid} cx="10" cy="13.6" r="1" />
 </>, '-.1 -.25 20 20')
 
-// Folders share a folded back and a separate front pocket.
+// Keep the tab and bottom edge fixed as the front of the folder opens.
+const folderTop = 'M1.7 14.6V5.5c0-1.4.9-2.2 2.2-2.2h3.2q.9 0 1.6.7l1.3 1.4q.4.5 1.4.5'
+const folderBase = 'H4.1q-1.9 0-2.4-2.2Z'
+export const Folder = symbol(<>
+  <path d={folderTop + 'h5.1q2 0 2 2v6.7q0 2.2-2.4 2.2' + folderBase} />
+  <path d="M1.7 8.6h16.8" />
+</>, '0 0 20 20')
+export const FolderOpen = symbol(
+  <path d={folderTop + 'h4.3q2 0 2 2v.6M1.7 14.6l1.8-4.8q.4-1.2 1.9-1.2H17q1.9 0 1.4 1.7L16.7 15q-.6 1.8-2.2 1.8' + folderBase} />,
+  '0 0 20 20')
+
 const tab = <path d="M1.6 11V5.3Q1.6 3 4 3h3q1 0 1.7.8l1 1q.5.5 1.5.5h4.9q2.3 0 2.3 2.3V11" />
 const pocket = <path d="M1.6 8.5h16.8v6.1q0 2.6-2.6 2.6H4.2q-2.6 0-2.6-2.6Z" />
-export const FolderOpen = symbol(
-  <path d="M1.7 14.6V5.5c0-1.4.9-2.2 2.2-2.2h3.2q.9 0 1.6.7l1.3 1.4q.4.5 1.4.5h4.3q2 0 2 2v.6M1.7 14.6l1.8-4.8q.4-1.2 1.9-1.2H17q1.9 0 1.4 1.7L16.7 15q-.6 1.8-2.2 1.8H4.1q-1.9 0-2.4-2.2Z" />,
-  '0 0 20 20')
 export const FolderPlus = symbol(<>{tab}{pocket}<path d="M7.7 12.9h4.6M10 10.6v4.6" /></>, '-.25 .05 20.5 20.5')
 export const FolderInput = symbol(<>{tab}{pocket}<path d="M6 12.9h7.5m-2.3-2.3 2.3 2.3-2.3 2.3" /></>, '-.25 .1 20.5 20.5')
 export const FolderSearch = symbol(<>

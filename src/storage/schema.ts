@@ -23,6 +23,7 @@ export function setupChats(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS chats(roomId TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chat_titles(roomId TEXT PRIMARY KEY, title TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS contact_titles(roomId TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY, roomId TEXT NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS deliveries(entryId TEXT PRIMARY KEY, postId TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS group_plans(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);

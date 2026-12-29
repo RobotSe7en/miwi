@@ -1,6 +1,6 @@
 import {GroupArchive} from './groups.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { initialSnapshot, modified, type Store, type NativeFact } from '../app/ports.ts'
+import { initialSnapshot, modified, removedEntries, type Store, type NativeFact } from '../app/ports.ts'
 import type { Command, Entry, Room, Snapshot, Member, ExecutionStep } from '../app/public.ts'
 
 import { columns, tables, boolean, setup, setupChats, schemaVersion } from './schema.ts'
@@ -18,6 +18,7 @@ const structured = new Set([
   'authority',
   'grant',
   'chat',
+  'contactTitles',
   'post',
   'plan',
   'inference',
@@ -140,7 +141,8 @@ export class SQLiteStore implements Store {
           ? `, (SELECT data FROM chats WHERE roomId=rooms.id) AS chat,
                (SELECT data FROM group_board_versions WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS board,
                (SELECT data FROM group_publications WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS publication,
-               (SELECT title FROM chat_titles WHERE roomId=rooms.id) AS title` : ''
+               (SELECT title FROM chat_titles WHERE roomId=rooms.id) AS title,
+               (SELECT data FROM contact_titles WHERE roomId=rooms.id) AS contactTitles` : ''
       return this.db.prepare(`SELECT *${detail} FROM ${table} ORDER BY rowid`).all().map(decode)
     }
     return {
@@ -204,6 +206,8 @@ export class SQLiteStore implements Store {
       if (!receipt.changes) return current
       const next = change(current)
       if (next.revision !== current.revision + 1) throw new Error('快照版本必须递增一次')
+      if (command?.type === 'deleteChat' && next.rooms.length === current.rooms.length)
+        this.clearChat(current, next, command)
       this.groups.save(next,current)
       this.save(next, current)
       return next
@@ -225,32 +229,57 @@ export class SQLiteStore implements Store {
     }
   }
 
+  private deleteHistory(ids: string, parameter: string) {
+    for (const table of ['attempts','execution_steps','group_tasks','group_plans','inference','deliveries'])
+      this.db.prepare(`DELETE FROM ${table} WHERE entryId IN (${ids})`).run(parameter)
+    this.db.prepare(`DELETE FROM posts WHERE id IN (${ids})`).run(parameter)
+    this.db.prepare(`DELETE FROM entries WHERE id IN (${ids})`).run(parameter)
+  }
+
+  private clearChat(current: Snapshot, next: Snapshot, command: Extract<Command,{type:'deleteChat'}>) {
+    const { roomId, contactId } = command
+    const deleted = removedEntries(current, next)
+    if (deleted) {
+      const list = JSON.stringify(deleted)
+      this.deleteHistory('SELECT value FROM json_each(?)', list)
+      this.db.prepare('UPDATE receipts SET operation=NULL WHERE id IN (SELECT value FROM json_each(?))').run(list)
+    }
+    if (!contactId) {
+      this.groups.remove(roomId)
+      this.db.prepare('DELETE FROM chats WHERE roomId=?').run(roomId)
+    }
+    this.db.prepare(`UPDATE receipts SET operation=NULL WHERE roomId=? AND
+      json_extract(operation,'$.contactId') IS ? AND
+      json_extract(operation,'$.type') IN ('setChat','renameChat','editBoard','answerTask','deleteChat')`)
+      .run(roomId,contactId ?? null)
+    // Native handles can retain a transcript. Delegated work has its own lane,
+    // even when the lead started it in a private conversation.
+    const delegated = new Map<string,string>()
+    for (const e of current.entries)
+      if (e.roomId === roomId && e.cooperation?.contact)
+        delegated.set(e.cooperation.workId, e.cooperation.leadId)
+    const drop = this.db.prepare('DELETE FROM sessions WHERE key=?')
+    const prefix = roomId + '_'
+    for (const row of this.db.prepare('SELECT key FROM sessions WHERE instr(key,?)=1').all(prefix)) {
+      const slot = String(row.key).slice(prefix.length)
+      const contact = slot.match(/^(.+)_contact-/)?.[1]
+      const work = slot.match(/_delegated-([^_]+)/)?.[1]
+      if ((contact ?? (work ? delegated.get(work) : undefined)) === contactId) drop.run(row.key!)
+    }
+  }
+
   private save(next: Snapshot, previous?: Snapshot) {
     this.db.prepare('UPDATE state SET revision = ?').run(next.revision)
     if (previous && next.rooms.length < previous.rooms.length) {
       for (const room of previous.rooms)
         if (!next.rooms.some((r) => r.id === room.id)) {
-          this.db
-            .prepare(
-              'DELETE FROM attempts WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)',
-            )
-            .run(room.id)
+          this.deleteHistory('SELECT id FROM entries WHERE roomId=?',room.id)
           this.db.prepare('DELETE FROM sessions WHERE instr(key,?)=1').run(room.id + '_')
           this.db.prepare('UPDATE receipts SET operation=NULL WHERE roomId=?').run(room.id)
-          this.db
-            .prepare(
-              'DELETE FROM execution_steps WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)',
-            )
-            .run(room.id)
           this.groups.remove(room.id)
-          this.db.prepare('DELETE FROM group_tasks WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
-          this.db.prepare('DELETE FROM group_plans WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
-          this.db.prepare('DELETE FROM inference WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
-          this.db.prepare('DELETE FROM deliveries WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
-          this.db.prepare('DELETE FROM posts WHERE roomId=?').run(room.id)
           this.db.prepare('DELETE FROM chats WHERE roomId=?').run(room.id)
           this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
-          this.db.prepare('DELETE FROM entries WHERE roomId=?').run(room.id)
+          this.db.prepare('DELETE FROM contact_titles WHERE roomId=?').run(room.id)
           this.db.prepare('DELETE FROM rooms WHERE id=?').run(room.id)
         }
     }
@@ -260,6 +289,11 @@ export class SQLiteStore implements Store {
         if (room.title !== old?.title) {
           if (room.title) this.db.prepare('INSERT OR REPLACE INTO chat_titles VALUES (?,?)').run(room.id, room.title)
           else this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
+        }
+        if (room.contactTitles !== old?.contactTitles) {
+          if (room.contactTitles) this.db.prepare('INSERT OR REPLACE INTO contact_titles VALUES (?,?)')
+            .run(room.id, JSON.stringify(room.contactTitles))
+          else this.db.prepare('DELETE FROM contact_titles WHERE roomId=?').run(room.id)
         }
         if (room.chat && room.chat !== old?.chat)
           this.db.prepare('INSERT OR REPLACE INTO chats VALUES (?,?)').run(room.id, JSON.stringify(room.chat))

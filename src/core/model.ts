@@ -50,6 +50,7 @@ export interface Room {
   publication?: PublishedPlan
   chat?: Chat
   title?: string
+  contactTitles?: Record<string, string>
   authority?: Grant & { seq: number; projectLeadId?: string }
   kind?: 'coordinator'
   coordinated?: string[]
@@ -65,6 +66,8 @@ export interface Room {
 export interface Chat {
   /** Stable membership when the project has no directory. */
   projectId?: string
+  /** Only the directoryless project association remains after clearing this chat. */
+  projectOnly?: true
   /** Sole contact in a chat, or its coordinator when participants exist. */
   memberId: string
   version: number

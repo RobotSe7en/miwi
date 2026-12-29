@@ -1,0 +1,95 @@
+.reply-prose { min-width:0; white-space:normal; }
+.reply-prose :where(h1,h2,h3,h4,h5,h6,p,ul,ol,blockquote,hr) { margin:0; }
+.reply-prose :is(h1,h2,h3,h4,h5,h6) {
+  display:block;
+  line-height:1.4;
+  font-weight:620;
+  letter-spacing:normal;
+  user-select:text;
+}
+.reply-prose h1 { font-size:1.42em; letter-spacing:-.025em; }
+.reply-prose h2 { font-size:1.24em; letter-spacing:-.015em; }
+.reply-prose h3 { font-size:1.1em; }
+.reply-prose h4 { font-size:1em; }
+.reply-prose h5 { font-size:.94em; }
+.reply-prose h6 { font-size:.9em; color:var(--muted); }
+.reply-prose p { white-space:pre-wrap; }
+.reply-prose > * + *, .reply-prose blockquote > * + *, .reply-prose .reply-item > * + * { margin-top:.72em; }
+.reply-prose > * + :is(h1,h2,h3,h4,h5,h6) { margin-top:1.12em; }
+.reply-prose > :is(h1,h2,h3,h4,h5,h6) + * { margin-top:.45em; }
+.reply-prose hr { border:0; border-top:1px solid var(--line); }
+.reply-prose blockquote { padding-left:.9em; border-left:3px solid var(--control); color:var(--muted); }
+.reply-prose del { color:var(--muted); }
+.reply-prose sup { line-height:0; }
+.reply-prose :not(pre) > code {
+  padding:.1em .32em;
+  border-radius:5px;
+  background:var(--panel);
+  font:.9em ui-monospace, "SFMono-Regular", Menlo, monospace;
+  white-space:pre-wrap;
+}
+.snippet { border:1px solid var(--line); border-radius:12px; overflow:hidden; color:var(--ink); }
+.snippet > div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding-inline:14px 5px;
+  background:var(--panel);
+  color:var(--muted);
+  font-size:12px;
+  user-select:none;
+}
+.snippet pre { margin:0; padding:14px; overflow:auto; font:13px/1.6 ui-monospace,monospace; tab-size:4; }
+.snippet pre code { font:inherit; }
+
+.reply-prose ul { padding-left:1.3em; }
+.reply-prose ol {
+  display:grid;
+  grid-template-columns:max-content minmax(0, 1fr);
+  padding:0;
+  list-style:none;
+}
+.reply-prose ol > li { display:grid; grid-column:span 2; grid-template-columns:subgrid; }
+.reply-marker { text-align:right; white-space:pre; color:var(--muted); padding-right:.2em; font-variant-numeric:tabular-nums; }
+.reply-item { min-width:0; }
+.reply-prose li::marker { color:var(--faint); }
+.reply-prose li + li, .reply-prose .reply-item > * + :is(ol,ul) { margin-top:.25em; }
+.reply-prose [data-loose] > li + li { margin-top:.7em; }
+.reply-prose li[data-task] { list-style:none; }
+.reply-prose [data-task] > .reply-item { position:relative; }
+.reply-prose ol > [data-task] > .reply-item { padding-left:1.35em; }
+.reply-item > input[type=checkbox] {
+  position:absolute;
+  margin:0 0 0 -1.3em;
+  top:calc(.5lh - .475em);
+  width:.95em;
+  height:.95em;
+  opacity:1;
+}
+.reply-prose .reply-item > input + * { margin-top:0; }
+.reply-prose .reply-notes { font-size:.9em; padding-top:.8em; border-top:1px solid var(--line); }
+.reply-notes .reply-item > p:last-of-type { display:inline; }
+.reply-prose .reply-notes .reply-item > a { margin:0 0 0 .45em; vertical-align:middle; }
+
+.reply-table { overflow:auto; border-radius:10px; border:1px solid var(--line); max-width:100%; width:fit-content; }
+.reply-table table { border-spacing:0; font-size:.94em; }
+.reply-table th, .reply-table td { padding:5px 14px; text-align:left; min-width:4em; vertical-align:top; }
+.reply-table [data-align=center] { text-align:center; }
+.reply-table [data-align=right] { text-align:right; }
+.reply-table th { font-weight:560; background:var(--panel); }
+.reply-table td { border-top:1px solid var(--line); }
+.reply-table :is(th,td) + :is(th,td) { border-left:1px solid var(--line); }
+
+:is(.reply-prose,.step-note) a, .file-link, .reply-image-load {
+  color:light-dark(#20588e,#b3d6ff);
+  text-underline-offset:3px;
+  text-decoration-color:light-dark(#20588e66,#b3d6ff88);
+  user-select:text;
+}
+:is(.reply-prose,.step-note) a:hover { text-decoration-color:currentColor; }
+.file-link { display:inline; border-radius:4px; font:.93em ui-monospace,monospace; overflow-wrap:anywhere; }
+.file-link:hover { text-decoration:underline; }
+.reply-image-load { max-width:100%; padding:3px 8px; background:var(--panel); border-radius:7px; font-size:.93em; }
+.reply-image-load::after { content:attr(data-source); color:var(--muted); font-size:.9em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.reply-image { display:inline-block; max-width:100%; color:var(--muted); font-size:.93em; }
+.reply-image img { display:block; max-width:100%; max-height:60vh; border-radius:8px; }

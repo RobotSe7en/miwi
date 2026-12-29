@@ -21,7 +21,7 @@ export function revealPassage(article: HTMLElement, passage: Passage) {
   const nodes: { node: Text; at: number }[] = []
   let text = ''
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!(node instanceof Text) || node.parentElement?.closest('button:not(.cited),[aria-hidden=true]'))
+    if (!(node instanceof Text) || node.parentElement?.closest('[data-quote-ignore],[aria-hidden=true]'))
       continue
     const words = node.data.replace(/\s+/gu, '')
     if (!words) continue
