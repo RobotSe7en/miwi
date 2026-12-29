@@ -378,6 +378,258 @@ const handoff = (context = '', workspace = false) =>
 const discuss = JSON.stringify({ mode: 'discuss', workspace: false })
 const separate = JSON.stringify({ mode: 'separate', workspace: false })
 
+test('同群主持跨聊天、交接和多轮总结续接，只补发新信息，独立发言仍隔离', async () => {
+  const hosts: Job[] = [],
+    members: Job[] = []
+  const { send, store, done, close } = setup(async (job) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    job.onSession?.(job.sessionId ?? 'native-' + job.id)
+    if (row.role === 'opinion') {
+      if (row.memberId === 'planner') members.push(job)
+      return '新意见-' + row.post!.id
+    }
+    hosts.push(job)
+    if (row.role === 'arrange') return discuss
+    if (row.role === 'moderate') return '结论-' + row.post!.id
+    return '已了解'
+  })
+  const wait = (id: string) =>
+    vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toBe('结论-' + id))
+  try {
+    send('group', {
+      type: 'setChat',
+      roomId: 'home',
+      memberId: 'planner',
+      participants: ['planner', 'coder'],
+      version: 0,
+    })
+    send('intro', { ...chat, text: '记住青桐标记' })
+    await done('intro')
+    send('board', { type: 'editBoard', roomId: 'home', baseVersion: 0, goal: '保留离线草稿' })
+    const ask = {
+      ...chat,
+      mentions: [
+        { memberId: 'planner', version: 0 },
+        { memberId: 'coder', version: 0 },
+      ],
+    }
+    send('one', { ...ask, text: '讨论黄铜方案' })
+    await wait('one')
+    send('board2', {
+      type: 'editBoard',
+      roomId: 'home',
+      baseVersion: 1,
+      items: [{ section: 'question', text: '能否合并冲突' }],
+    })
+    send('two', { ...ask, text: '讨论修订方案' })
+    await wait('two')
+    send('after', { ...chat, text: '最后的选择是什么' })
+    await done('after')
+    expect(hosts.map((j) => j.sessionId)).toEqual([undefined, ...Array(5).fill('native-intro')])
+    expect(members.map((j) => j.sessionId)).toEqual([undefined, 'native-' + members[0]!.id])
+    expect(hosts[1]!.text).toContain('保留离线草稿')
+    expect(hosts[2]!.text).toContain('新意见-one')
+    expect(hosts[2]!.text).not.toMatch(/黄铜方案|离线草稿/)
+    expect(hosts[3]!.text).toContain('能否合并冲突')
+    expect(hosts.slice(3).every((j) => !/青桐标记|新意见-one|结论-one|离线草稿/.test(j.text))).toBe(
+      true,
+    )
+    expect(hosts[5]!.text).not.toMatch(/新意见-two|结论-two|能否合并冲突/)
+    const schema = (job: Job) =>
+      leadActions(job.group, undefined, job.resources).map((t) => [
+        t.name,
+        t.description,
+        t.input.toJSONSchema(),
+      ])
+    for (const job of hosts.slice(1)) expect(schema(job)).toEqual(schema(hosts[0]!))
+    const tools = leadActions(hosts[1]!.group, undefined, hosts[1]!.resources)
+    await expect(
+      tools.find((t) => t.name === 'update_board')!.run({ baseVersion: 2, goal: '禁止' }),
+    ).rejects.toThrow()
+    await expect(
+      tools.find((t) => t.name === 'mention_member')!.run({ memberId: 'coder', text: '禁止' }),
+    ).rejects.toThrow()
+  } finally {
+    close()
+  }
+})
+
+test('消息板删改和新方案按版本补发一次，长板按需读取，续接不重发方案正文', async () => {
+  const jobs: Job[] = []
+  const { send, done, close } = setup(async (job) => {
+    jobs.push(job)
+    job.onSession?.(job.sessionId ?? job.id)
+    if (job.id === 'with-board')
+      job.resources!.handlers.publish_plan!({
+        baseVersion: 0,
+        boardVersion: 1,
+        title: '原子发布方案',
+        body: '具体方案长正文',
+      })
+    return '收到'
+  })
+  try {
+    send('set', {
+      type: 'setChat',
+      roomId: 'home',
+      memberId: 'planner',
+      participants: ['planner', 'coder'],
+      version: 0,
+    })
+    const items = Array.from({ length: 30 }, (_, i) => ({
+      section: 'question' as const,
+      text: '历史问题' + i + '甲'.repeat(490),
+    }))
+    send('board', { type: 'editBoard', roomId: 'home', baseVersion: 0, goal: '保持版本', items })
+    send('with-board', chat)
+    await done('with-board')
+    send('edit', {
+      type: 'editBoard',
+      roomId: 'home',
+      baseVersion: 1,
+      items: [{ section: 'question', id: 'Q3', text: '精简后的问题' }],
+      remove: ['Q1'],
+    })
+    send('updated', chat)
+    await done('updated')
+    send('again', chat)
+    await done('again')
+    expect(jobs[0]!.text.length).toBeLessThan(9000)
+    expect(jobs[0]!.text).toContain('read_board')
+    expect(jobs[1]!.text).toContain('已移除 Q1')
+    expect(jobs[1]!.text).toContain('精简后的问题')
+    expect(jobs[1]!.text).toContain('原子发布方案')
+    expect(jobs[1]!.text).not.toMatch(/保持版本|历史问题|具体方案长正文/)
+    expect(jobs[2]!.text).not.toMatch(/原子发布方案|精简后的问题|已移除/)
+  } finally {
+    close()
+  }
+})
+
+test('首次点名后主持人回到普通聊天，沿用会话并只补一次角色要求', async () => {
+  const calls: Job[] = []
+  const { send, store, done, close } = setup(async (job) => {
+    calls.push(job)
+    job.onSession?.(job.sessionId ?? job.id)
+    const role = store.load().entries.find((e) => e.id === job.id)!.role
+    if (role === 'arrange') return handoff()
+    return role ? '交付文件名' : '收到'
+  })
+  try {
+    send('set', {
+      type: 'savePersona',
+      mode: 'edit',
+      memberId: 'planner',
+      name: 'Antigravity',
+      instructions: '说明设计取舍',
+      version: 0,
+    })
+    send('first', mention)
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toBe('交付文件名'))
+    send('after', chat)
+    await done('after')
+    send('more', chat)
+    await done('more')
+    expect(calls[0]!.text).not.toContain('说明设计取舍')
+    expect(calls[2]!.sessionId).toBe('first')
+    expect(calls[2]!.text).toContain('说明设计取舍')
+    expect(calls[2]!.text).toContain('你维护本群消息板')
+    expect(calls[2]!.text).toContain('交付文件名')
+    expect(calls[3]!.text).not.toMatch(/说明设计取舍|你维护本群消息板|交付文件名/)
+  } finally {
+    close()
+  }
+})
+
+test('先排队的下一条晚于讨论收尾执行，后续增量以执行顺序为准', async () => {
+  const jobs = new Map<string, Job>()
+  const { send, store, done, close } = setup(async (job) => {
+    jobs.set(job.id, job)
+    job.onSession?.(job.sessionId ?? 'host-' + job.id)
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'arrange') {
+      send('queued', { ...chat, text: '排队的消息' })
+      return discuss
+    }
+    if (row.role === 'moderate') {
+      job.resources!.handlers.update_board!({ baseVersion: 0, goal: '收尾时新增的目标' })
+      return '第一轮结论'
+    }
+    return '答复' + job.id
+  })
+  try {
+    send('first', architects)
+    await done('queued')
+    send('late', { ...chat, text: '第三轮' })
+    await done('late')
+    expect(jobs.get('queued')!.sessionId).toBe('host-first')
+    expect(jobs.get('queued')!.text).toContain('收尾时新增的目标')
+    expect(jobs.get('late')!.sessionId).toBe('host-first')
+    expect(jobs.get('late')!.text).not.toMatch(/收尾时新增的目标|第一轮结论|排队的消息/)
+  } finally {
+    close()
+  }
+})
+
+test('Codex 交接和只读主持共用连接，回到可写聊天时重新核对沙箱并恢复原线程', async () => {
+  const launched: Job[] = [],
+    appended: Job[] = []
+  const { send, store, done, close } = setup(async (job) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'opinion') return '成员答案'
+    launched.push(job)
+    job.onSession?.(job.sessionId ?? 'thread')
+    if (row.role !== 'arrange') return '已回复'
+    const peer = await connectReader(job)
+    job.onIdle?.({
+      sessionId: 'thread',
+      available: true,
+      close() {
+        peer.destroy()
+      },
+      async append(next) {
+        appended.push(next)
+        expect(next.mcp).toBe(job.mcp)
+        expect(next.resources?.handlers.update_board).toBeDefined()
+        expect(next.resources?.handlers.dispatch_tasks).toBeUndefined()
+        return '主持完成'
+      },
+    })
+    return discuss
+  })
+  try {
+    send('set', {
+      type: 'setChat',
+      roomId: 'home',
+      memberId: 'coder',
+      participants: ['planner', 'coder'],
+      version: 0,
+    })
+    const message = { ...chat, memberId: 'coder' }
+    send('begin', message)
+    await done('begin')
+    send('topic', {
+      ...message,
+      mentions: [
+        { memberId: 'coder', version: 0 },
+        { memberId: 'planner', version: 0 },
+      ],
+    })
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.status).toBe('done'))
+    send('after', message)
+    await done('after')
+    expect(launched.map((j) => [j.id, j.readOnly, j.sessionId])).toEqual([
+      ['begin', false, undefined],
+      ['topic', true, 'thread'],
+      ['after', false, 'thread'],
+    ])
+    expect(appended).toHaveLength(1)
+    expect(appended[0]).toMatchObject({ sessionId: 'thread', readOnly: true })
+  } finally {
+    close()
+  }
+})
+
 test('群负责人敲定方案后再点名：负责人交接，成员收到用户原话和必要决定，私聊不经由群聊', async () => {
   const calls: Job[] = []
   const { send, store, done, close } = setup(async (job) => {
@@ -447,7 +699,9 @@ test('群负责人敲定方案后再点名：负责人交接，成员收到用�
     expect(store.steps(rows[3]!.id)).toMatchObject([
       { kind: 'thinking', state: 'done', detail: '核对实现', revision: 2 },
     ])
-    expect(lead!.text).toContain('青瓷方案')
+    expect(lead!.sessionId).toBe('native-decide')
+    expect(lead!.text).toContain('2=' + rows[1]!.messageId)
+    expect(lead!.text).not.toContain('青瓷方案')
     expect(lead!.text).not.toMatch(/私人行程|仅私聊可见/)
     expect(worker!.text).toContain('@Codex 按刚才的方案实施')
     expect(worker!.text).toContain('采用青瓷方案，取消同步写入')
@@ -768,7 +1022,7 @@ test('当方案雷同时，主持人可安排一次重新构思。新会话只�
   const { send, store, close, done } = setup(async (job) => {
     if (job.id === 'reference') return '只允许按需查阅。无关的上文不要发送。'
     received.push(job)
-    job.onSession?.('session-' + job.id)
+    job.onSession?.(job.sessionId ?? 'session-' + job.id)
     const turn = store.load().entries.find((e) => e.id === job.id)!
     if (turn.role === 'arrange') return discuss
     if (turn.role === 'opinion')
@@ -816,9 +1070,13 @@ test('当方案雷同时，主持人可安排一次重新构思。新会话只�
       'conclude',
     ])
     const jobs = rows.map((row) => received.find((j) => j.id === row.id)!)
-    expect(new Set(jobs.map((j) => j.cwd)).size).toBe(jobs.length - 1)
-    expect(jobs[5]?.sessionId).toBe('session-' + jobs[3]!.id)
-    for (const task of jobs.slice(0, 5)) {
+    expect(new Set(jobs.map((j) => j.cwd)).size).toBe(jobs.length - 2)
+    for (const task of [jobs[3]!, jobs[5]!]) {
+      expect(task.sessionId).toBe('session-' + jobs[0]!.id)
+      expect(task.text).not.toContain(architects.text)
+      expect(task.text).not.toContain('只允许按需查阅')
+    }
+    for (const task of [jobs[0]!, jobs[1]!, jobs[2]!, jobs[4]!]) {
       expect(task.text).toContain(architects.text)
       expect(task.text).toContain('只允许按需查阅')
       expect(task.text).not.toMatch(/无关的上文|我的个人倾向/)
@@ -1008,6 +1266,7 @@ test('讨论先独立作答，再由负责人按分歧引用追问一位受邀�
       expect(job.group).toBeUndefined()
     }
     expect(jobs[3]?.text).toContain('支持事务')
+    expect(jobs[3]?.text).toContain('{"memberId":"成员编号","text":"具体问题","refs":["发言编号"]}')
     expect(jobs[3]?.text).toContain('文件易读')
     expect(jobs[3]?.group?.memberIds.sort()).toEqual(['coder', 'outside'])
     expect(jobs[4]?.memberId).toBe('coder')
@@ -1021,8 +1280,9 @@ test('讨论先独立作答，再由负责人按分歧引用追问一位受邀�
     expect(jobs[4]?.text).not.toContain(architects.text)
     expect(jobs[4]?.text).not.toContain('支持事务')
     expect(jobs[4]?.text).toContain('文件易读')
-    expect(jobs[3]!.sessionId).toBeUndefined()
-    expect(jobs[5]!.sessionId).toBe('native-' + jobs[3]!.id)
+    expect(jobs[3]!.sessionId).toBe('native-topic')
+    expect(jobs[3]!.text).not.toContain(architects.text)
+    expect(jobs[5]!.sessionId).toBe('native-topic')
     expect(jobs[5]!.text).not.toContain('支持事务')
     expect(jobs[4]?.text).not.toContain('选择 JSON')
     expect(jobs[4]?.text).toContain('如何保证导出后易读？')
@@ -1201,10 +1461,8 @@ test('不同议题、受邀者和失败的追加请求互相隔离。首稿成�
           expect(job.cwd).toBe(calls.get(own.id)!.cwd)
           expect(job.text).not.toMatch(/存储方案|首稿|细节/)
           expect(job.text).toContain('争点')
-        } else if (e.role === 'conclude')
-          expect(job.sessionId).toBe(
-            'handle-' + panel.find((r) => r.role === 'moderate' && r.status === 'done')!.id,
-          )
+        } else if (e.role === 'moderate' || e.role === 'conclude')
+          expect(job.sessionId).toBe('handle-' + root)
         else expect(job.sessionId).toBeUndefined()
       }
     }
@@ -1310,15 +1568,27 @@ test('负责人未给出有效选择时只重试决策。负责人也被点名�
     return '选择 SQLite · ' + job.memberId
   })
   try {
+    send('set-effort', {
+      type: 'savePersona',
+      mode: 'edit',
+      memberId: 'planner',
+      name: 'Antigravity',
+      instructions: '',
+      effort: 'xhigh',
+      version: 0,
+    })
     send('first', {
       ...architects,
+      text: '@Antigravity @Codex 你们两个讨论一下接下来应该做什么？',
       mentions: [
-        { memberId: 'planner', version: 0 },
-        { memberId: 'coder', version: 0 },
+        { memberId: 'planner', version: 1, start: 0 },
+        { memberId: 'coder', version: 0, start: 13 },
       ],
     })
     await vi.waitFor(() => expect(store.load().entries[0]).toMatchObject({ status: 'failed' }))
     const first = store.load().entries[0]!
+    expect(first.role).toBe('arrange')
+    expect(attempts[0]).toMatchObject({ memberId: 'planner', effort: 'xhigh' })
     expect(store.load().entries).toHaveLength(1)
     expect(first.error).toMatch(/负责人/)
     const retry = {
@@ -1339,6 +1609,7 @@ test('负责人未给出有效选择时只重试决策。负责人也被点名�
       'planner',
     ])
     expect(attempts[1]?.sessionId).toBeUndefined()
+    expect(attempts[1]?.effort).toBe('xhigh')
     expect(attempts[1]?.cwd).not.toBe(attempts[0]?.cwd)
     expect(() => send('duplicate', retry)).toThrow()
     send('more', { ...chat, text: '这个结论的依据是什么？' })

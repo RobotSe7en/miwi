@@ -148,13 +148,17 @@ for await (const line of createInterface({ input: process.stdin })) {
         if (p.input[0].text.startsWith('你的角色是「评审」')) assert.equal(p.effort, 'low')
       }
       reply({ turn: { id: codexTurn, status: 'inProgress' } })
+      if (mode === 'tool-only') {
+        notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
+        continue
+      }
       if (mode === 'auto' && p.input[0].text.includes('发布清单由我整理')) {
         notify('item/completed', { item: { type: 'agentMessage', text:'好，我会提前准备验收环境。', id: 'answer' } })
         notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
         continue
       }
       if (mode === 'auto' && p.input[0].text.startsWith('你是群负责人。现在只负责交接')) {
-        assert.equal(bridge, undefined)
+        assert.ok(bridge)
         const text = coordinate(p.input[0].text)
         notify('item/completed', { item: { type: 'agentMessage', text, id: 'answer' } })
         notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
@@ -362,7 +366,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         call(bridge, 'send_to_project', { projectId: firstRecipient(bridge, 'send_to_project'), text: '检查项目' })
       const prompt = p.prompt[0].text
       if (mode === 'team' && prompt.startsWith('你是群负责人。现在只负责交接')) {
-        assert.equal(bridge, undefined)
+        assert.ok(bridge)
         chunk(coordinate(prompt))
         reply({stopReason:'end_turn'})
         continue

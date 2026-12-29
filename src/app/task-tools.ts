@@ -50,7 +50,7 @@ export function taskTools(
     }
   } else if (task && task.phase !== 'help') {
     const publish = (patch: Parameters<typeof reportTask>[2], text: string) => {
-      update((s) => reportTask(s, entry, patch))
+      update((s) => reportTask(s, entry, patch, Date.now()))
       return text
     }
     handlers.publish_progress = ({ summary }) => publish({ progress: summary }, '已更新进度')
@@ -88,18 +88,15 @@ function projectGuidance(task: GroupTask, git: boolean) {
   )
 }
 
-export function taskPrompt(entry: Entry, state: Snapshot) {
+export function taskPrompt(entry: Entry, state: Snapshot, previous?: Entry) {
   const room = state.rooms.find((r) => r.id === entry.roomId)!
   const task = entry.task
   if (!task) {
     const roster = implementers(state, room, entry.post!.implementation!.assignees)
     return [
-      '用户已明确发起实施。你是本群负责人，本轮只负责分工，不直接改动文件。按用户点名、已发布方案、可用群成员的顺序决定分工。用 dispatch_tasks 一次性提交任务及依赖，然后向用户说明并结束。无需另设复验或等待交付。只用下列成员编号。',
+      '用户已明确发起实施。你是本群负责人，本轮只负责分工，不直接改动文件。按用户点名、已发布方案、可用群成员的顺序决定分工。用 dispatch_tasks 一次性提交 tasks 数组。每项使用 key、memberId、title、instruction 和可选的 dependsOn。然后向用户说明并结束。无需另设复验或等待交付。只用下列成员编号。',
       ...roster.map((m) => m.id + ' | ' + m.name + ' | ' + m.description),
-      !entry.post?.planVersion &&
-        !entry.post?.refs &&
-        !entry.post?.boardRefs &&
-        coordinatorNotes(entry, state),
+      coordinatorNotes(entry, state, previous),
       !entry.post?.planVersion &&
         room.board &&
         '本群消息板 v' +
@@ -154,12 +151,12 @@ export function taskReply(entry: Entry, result: string, save: (fn: Change) => vo
   if (!entry.task || entry.task.phase === 'help') return result
   const parsed = resourceInputs.report_delivery.safeParse(value?.delivery)
   if (parsed.success) {
-    save((state) => reportTask(state, entry, { delivery: parsed.data }))
+    save((state) => reportTask(state, entry, { delivery: parsed.data }, Date.now()))
     return parsed.data.summary
   }
   const help = resourceInputs.request_help.safeParse(value)
   if (help.success) {
-    save((state) => reportTask(state, entry, { help: help.data.question }))
+    save((state) => reportTask(state, entry, { help: help.data.question }, Date.now()))
     return help.data.question
   }
   return result

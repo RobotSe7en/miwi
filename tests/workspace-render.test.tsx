@@ -52,9 +52,13 @@ test('会话是否续接和缓存读取各自显示在姓名提示中，未回�
   const {html}=render('实施',[
     turn('first','实施','首次',{capability:'model-one',inference:{usage:{scope:'last',input:1260,cached:0}}}),
     turn('next','实施','追问',{capability:'model-two',inference:{continuation:'restored',usage:{scope:'turn',input:320,cached:310}}}),
+    turn('acp','实施','单列',{capability:'model-acp',inference:{usage:{scope:'turn',input:9266,cached:49030,totalInput:58296}}}),
+    turn('hit','实施','部分',{capability:'model-hit',inference:{usage:{scope:'last',input:1000,cached:710}}}),
     turn('missing','实施','无回报',{capability:'model-three',inference:{continuation:'restored'}}),
   ])
-  expect(html).toMatch(/title="model-one[^"]*最近一次请求[^"]*输入 1260[^"]*缓存读取 0"/)
+  expect(html).toMatch(/title="model-one[^"]*最近一次请求[^"]*输入 1260[^"]*缓存读取 0[^"]*缓存读取占比 0.0%"/)
+  expect(html).toMatch(/title="model-acp[^"]*本轮[^"]*总输入 58296[^"]*缓存读取 49030[^"]*缓存读取占比 84.1%"/)
+  expect(html).toMatch(/title="model-hit[^"]*缓存读取占比 71.0%"/)
   expect(html).toMatch(/title="model-two[^"]*已恢复原会话[^"]*本轮[^"]*缓存读取 310"/)
   expect(html).toMatch(/title="model-three[^"]*已恢复原会话[^"]*未报告缓存用量"/)
   expect(html).not.toContain('展开执行过程')
@@ -81,6 +85,22 @@ test('群聊的收件人由负责人设置唯一确定，输入框不再提供�
   const {html}=render(undefined,[],{},[group])
   expect(html).toContain('群负责人 产品经理')
   expect(html).not.toContain('aria-label="收件人 ')
+  expect(html).not.toMatch(/群聊上下文|接着聊|另起话题|单次独立/)
+})
+
+test('主持人交接时显示真实活动和模型，交接正文不进入群聊',()=>{
+  const group:Room={...room,chat:{memberId:'产品经理',participants:members.map(m=>m.id),version:1}}
+  const panel={rootId:'p',ownerId:'产品经理',ownerVersion:0,invited:members.slice(0,2).map(m=>({memberId:m.id,version:0}))}
+  const row=turn('p','产品经理','请你们讨论一下',{role:'arrange',status:'running',result:'',post:{id:'p',group:true,panel}})
+  const view=(p:Live)=>render(undefined,[row],{p},[group]).html
+  expect(view({})).toContain('正在准备交接')
+  const thinking=view({model:'Gemini Neon (XHigh)',activity:'正在思考'})
+  expect(thinking).toContain('正在思考')
+  expect(thinking).toContain('Gemini Neon (XHigh)')
+  expect(thinking).not.toContain('正在安排回复')
+  const writing=view({activity:'正在回复',text:'内部交接内容'})
+  expect(writing).toContain('正在整理交接内容')
+  expect(writing).not.toContain('内部交接内容')
 })
 
 test('手机上只共享当前聊天时，保留群里主动引用的片段，隐藏无法跳转的原文入口',()=>{

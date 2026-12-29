@@ -38,7 +38,7 @@ export function groupTools(
   state: Snapshot,
   save: (change: (state: Snapshot) => Snapshot) => void,
   load: () => Snapshot,
-): (GroupTools & { readonly followup?: Followup }) | undefined {
+): GroupTools | undefined {
   const { post } = parent
   const chat = room.chat
   if (
@@ -100,9 +100,6 @@ export function groupTools(
         }
       : undefined
   if (!choices.length && !panel) return
-  const invited = panel?.invited
-    .filter((m) => m.memberId !== parent.memberId)
-    .map((m) => recipient(state.members, m.memberId))
   const roster = (members: typeof choices) =>
     members.map((m) => m.id + ' | ' + sanitizeRosterText(m.name)).join('\n')
   const sender = {
@@ -118,7 +115,6 @@ export function groupTools(
     memberIds: choices.map((m) => m.id),
     followupFrom: panel ? (response ? 'response' : 'discussion') : undefined,
     roster: roster(choices),
-    chair: invited && { roster: roster(invited), ids: invited.map((m) => m.id) },
     describeCall(name, input) {
       if (!input || typeof input !== 'object') return
       const { memberId, text, quote, refs, boardRefs, planVersion } = input as Record<
@@ -218,26 +214,31 @@ export function groupMessage(
   tools?: GroupTools,
   continued = false,
   previous?: Entry,
+  updates?: string,
 ) {
   const panel = entry.post?.panel
-  if (entry.task || entry.post?.implementation) return taskPrompt(entry, state)
-  if (entry.role === 'arrange')
-    return arrangementPrompt(entry, state, continued ? previous : undefined)
-  if (!panel)
+  const last = continued ? previous : undefined
+  if (entry.task || entry.post?.implementation) return taskPrompt(entry, state, last)
+  if (entry.role === 'arrange') return arrangementPrompt(entry, state, last, updates)
+  if (!panel) {
+    const returning = last && (last.role || last.task || last.post?.implementation)
+    const introduce =
+      !continued || returning || last?.post?.groupVersion !== entry.post?.groupVersion
     return [
-      !continued &&
+      introduce &&
         (entry.post?.sender
           ? '群负责人请你接手以下工作，直接在群里答复。'
           : '你是群负责人。直接回答用户，掌握团队的已交付成果，不要把成员建议当作已确认的决定。'),
-      !continued &&
+      introduce &&
         tools &&
         '需要请另一位群成员接手时，调用一次 mention_member，可引用本条原文。在 text 中附上接手人需要的上下文。正文中的 @ 不会投递，勿等待或轮询。群成员编号仅供工具使用。',
-      !continued && tools?.roster,
-      !entry.post?.sender && coordinatorNotes(entry, state, continued ? previous : undefined),
+      introduce && tools?.roster,
+      !entry.post?.sender && coordinatorNotes(entry, state, last),
       addressedText(entry),
     ]
       .filter(Boolean)
       .join('\n\n')
+  }
 
   return discussionPrompt(discussionContext(entry, state, continued, previous), tools)
 }

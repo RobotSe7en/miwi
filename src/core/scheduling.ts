@@ -5,7 +5,9 @@ type Intent = Pick<Entry, 'project' | 'roomId' | 'memberId' | 'role' | 'task'>
 export function nativeReadOnly(entry: Intent, member?: Member) {
   return (
     member?.driver === 'codex' &&
-    ['opinion', 'moderate', 'respond', 'conclude', 'alternative'].includes(entry.role ?? '')
+    ['arrange', 'opinion', 'moderate', 'respond', 'conclude', 'alternative'].includes(
+      entry.role ?? '',
+    )
   )
 }
 

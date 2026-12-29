@@ -65,7 +65,7 @@ export function discussionPrompt(input: DiscussionContext, tools?: GroupTools) {
       }),
     ])
   return join([
-    '你是本次讨论的群负责人。只讨论，不修改文件。先以原问题确定判断标准，再对照各条发言中的机制、依据、代价和最强反例。不要偏向先后顺序、身份、自己的发言或多数。不要把成员的偏好写成用户要求。',
+    '你是本次讨论的群负责人。交接完成，本轮用自然语言回答。只讨论，不修改文件。先以原问题确定判断标准，再对照各条发言中的机制、依据、代价和最强反例。不要偏向先后顺序、身份、自己的发言或多数。不要把成员的偏好写成用户要求。',
     '直接回答原问题，遵守篇幅限制。意见一致且证据充分时直接给结论。未解决的分歧保留各自理由和验证办法，缺少前提就点明，不编造共识。',
     boundary,
     !!input.absent.length &&
@@ -78,7 +78,7 @@ export function discussionPrompt(input: DiscussionContext, tools?: GroupTools) {
         ? '如果刚才的回应或新方案仍有关键疑点，可以最后请另一位受邀者核实。quote 只摘录这份最新答复中的原话。'
         : '如果关键分歧影响结论或用户明确要求质询，可以追问一位受邀者。quote 原样摘录原问题或公开意见中的一句话。'),
     !!tools?.memberIds.length &&
-      '需要追问时调用一次 mention_member，text 只写具体问题。可用 refs 引用 M 编号或 boardRefs 引用条目，代替复制 quote。使用下表第一列的成员编号。调用转交或重新构思工具后结束本轮，不要重复或等待，答复会送回。',
+      '需要追问时调用一次 mention_member，参数格式 {"memberId":"成员编号","text":"具体问题","refs":["发言编号"]}。成员编号取下表第一列，发言编号取对应发言的 M 编号。也可用 quote 原话或 boardRefs 条目代替 refs。调用转交或重新构思工具后结束本轮，不要重复或等待，答复会送回。',
     tools?.roster,
     request,
     '本轮发言。独立意见次序与发言先后、优先级无关。',

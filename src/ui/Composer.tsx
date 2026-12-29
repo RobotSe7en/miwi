@@ -23,7 +23,6 @@ import {
   useMemberName,
   NameLabel,
   Avatar,
-  Select,
   type Dispatch,
   Failure,
   useAction,
@@ -538,12 +537,6 @@ export function Composer({
                   <ChevronDown size={13} />
                 </button>
               )}
-              {groupOwner && <Select className="group-context" chevronSize={13} title="仅影响本条群消息" aria-label="群聊上下文"
-                value={draft.context??''} onChange={event=>onChange({...draft,context:(event.target.value||undefined) as Draft['context']})}>
-                <option value="">接着聊</option>
-                <option value="fresh">另起话题</option>
-                <option value="independent">单次独立</option>
-              </Select>}
               {!!permissions.length && (
                 <PermissionPicker
                   rows={permissions}

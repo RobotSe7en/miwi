@@ -11,7 +11,18 @@ export function reportUsage(
   scope: 'last' | 'turn',
   input: unknown,
   cached: unknown,
+  turn?: { totalTokens?: unknown; outputTokens?: unknown; cachedWriteTokens?: unknown },
 ) {
   if (!count(input) || !count(cached) || (scope === 'last' && cached > input)) return
+  // agy counts reads separately. Check the complete accounting before
+  // publishing a denominator. Thought tokens are already included in output.
+  if (turn) {
+    const { totalTokens, outputTokens, cachedWriteTokens = 0 } = turn
+    if (count(totalTokens) && count(outputTokens) && count(cachedWriteTokens)) {
+      const totalInput = totalTokens - outputTokens
+      if (totalInput === input + cached + cachedWriteTokens)
+        return job?.onUsage?.({ scope, input, cached, totalInput })
+    }
+  }
   job?.onUsage?.({ scope, input, cached })
 }

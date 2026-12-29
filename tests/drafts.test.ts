@@ -38,6 +38,17 @@ const pm = draftKey(room.id, '')
 const slot = draftKey(room.id, dev.id)
 const state: ComposeState = { addresses: {}, drafts: { [slot]: original } }
 
+test('旧群草稿恢复正文和引用，不再暗中另开会话或仅凭旧选项显示草稿', () => {
+  const saved = storedDraftsSchema.parse({
+    [pm]: { text: '继续看看', refs: ['M1'], context: 'independent' },
+    [slot]: { text: '', context: 'fresh' },
+  })
+  const drafts = restoreDrafts(saved, [room], [])
+  expect(drafts[slot]).toBeUndefined()
+  expect(drafts[pm]).toEqual({ text: '继续看看', refs: ['M1'] })
+  expect(chatSubmission(room, lead, false, saved[pm]!)).not.toHaveProperty('context')
+})
+
 test('下方选角色保持草稿和引用，@ 只绑定输入中的文字，不替换草稿或默认对象', () => {
   const d = updateDraft(state, room, pm, lead, { text: '之前 @', quote })
   const bound = insertMention(d.drafts[pm]!, { start: 3, end: 4 }, dev)

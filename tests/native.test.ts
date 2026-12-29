@@ -245,3 +245,14 @@ it.each(['acp', 'codex'] as const)(
     }
   },
 )
+
+it('主持工具已安排追问后允许原生回合只完成调用，没有安排时仍拒绝空回复', async () => {
+  const agent = harness('codex', 'tool-only')
+  const group = {
+    roster: 'peer | 同事', memberIds: ['peer'], followupFrom: 'discussion' as const,
+    describeCall: vi.fn(), mention: vi.fn(),
+  }
+  await expect(run(agent, { group })).rejects.toThrow('没有收到可显示的回复')
+  const scheduled = { ...group, followup: { kind: 'question' as const, memberId: 'peer', text: '还有什么？' } }
+  await expect(run(agent, { group: scheduled })).resolves.toBe('')
+})

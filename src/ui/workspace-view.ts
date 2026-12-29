@@ -331,12 +331,16 @@ export function discussionView(entries: Entry[]) {
 export function modelDetails(entry: Entry, model: string) {
   const { continuation, usage } = entry.inference ?? {}
   if (!continuation && !usage) return model
+  const total = usage?.scope === 'last' ? usage.input : usage?.totalInput
+  const share = usage && total ? ' · 缓存读取占比 ' + (100 * usage.cached / total).toFixed(1) + '%' : ''
   return [
     model,
     continuation === 'live' && '原进程继续对话',
     continuation === 'restored' && '已恢复原会话',
     usage
-      ? (usage.scope === 'last' ? '最近一次请求' : '本轮') + '（token） · 输入 ' + usage.input + ' · 缓存读取 ' + usage.cached
+      ? (usage.scope === 'last' ? '最近一次请求' : '本轮') + '（token） · ' +
+        (usage.totalInput === undefined ? '输入 ' + usage.input : '总输入 ' + usage.totalInput) +
+        ' · 缓存读取 ' + usage.cached + share
       : '未报告缓存用量',
   ].filter(Boolean).join('\n')
 }

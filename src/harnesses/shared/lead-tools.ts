@@ -77,12 +77,46 @@ const resourceHelp: Record<keyof ResourceHandlers, string> = {
   publish_plan:
     '定稿本群实施方案。baseVersion 是最新方案版本，boardVersion 是当前消息板版本，无版本填 0。body 是可执行的完整 Markdown。',
 }
-function resourceActions({ handlers }: GroupResources) {
+function unavailable(): never {
+  throw new ToolInputError('本轮未开放此操作，请按当前职责处理。')
+}
+
+// The MCP schema is part of the model's cached prefix. Keep it independent
+// of the stage and roster. Only the current turn's handlers can do any work.
+function chairActions(tools?: GroupTools) {
+  return [
+    action(
+      'mention_member',
+      '普通群聊可转交一人，主持讨论可按要求引用追问一人。使用本轮提供的 memberId，不能扩大名单。交接和实施时禁用。',
+      z.strictObject({
+        memberId: id,
+        text,
+        quote: text.optional(),
+        ...referenceFields,
+        fresh: z.boolean().optional(),
+      }),
+      (args) => {
+        if (!tools) return unavailable()
+        if (tools.followupFrom && (args.text.length > 600 || (args.quote?.length ?? 0) > 1000))
+          throw new ToolInputError('请将追问和引用分别缩短至 600 和 1000 字以内。')
+        return tools.mention(args)
+      },
+    ),
+    action(
+      'explore_alternative',
+      '仅首次主持讨论时可请一名受邀者重新构思，和追问二选一。',
+      z.strictObject({ memberId: id }),
+      ({ memberId }) => tools?.explore?.(memberId) ?? unavailable(),
+    ),
+  ]
+}
+
+function resourceActions({ handlers, chair }: GroupResources) {
   function bind<K extends keyof ResourceHandlers>(name: K) {
-    const perform = handlers[name]!
+    const perform = handlers[name] ?? unavailable
     return action(name, resourceHelp[name], resourceInputs[name], (args) => perform(args))
   }
-  return (Object.keys(handlers) as (keyof ResourceHandlers)[]).map(bind)
+  return (Object.keys(chair ? resourceInputs : handlers) as (keyof ResourceHandlers)[]).map(bind)
 }
 export function leadActions(
   tools?: CollaborationTools,
@@ -90,7 +124,11 @@ export function leadActions(
   resources?: GroupResources,
 ) {
   const actions = [
-    ...(tools ? collaborationTools(tools) : []),
+    ...(resources?.chair
+      ? chairActions(tools && 'mention' in tools ? tools : undefined)
+      : tools
+        ? collaborationTools(tools)
+        : []),
     ...(resources ? resourceActions(resources) : []),
   ]
   if (!chats) return actions
@@ -130,43 +168,20 @@ export function leadActions(
 
 function collaborationTools(tools: CollaborationTools) {
   if ('mention' in tools) {
-    const roster = tools.chair?.roster ?? tools.roster
-    const ids = tools.chair?.ids ?? tools.memberIds
-    const explore =
-      tools.explore ??
-      (tools.chair
-        ? async () => {
-            throw new ToolInputError('本轮不能再邀请重新构思。')
-          }
-        : undefined)
+    if (tools.followupFrom || tools.explore) return chairActions(tools)
     return [
       action(
         'mention_member',
-        (tools.followupFrom
-          ? '只在本轮允许时追问一人。text 写问题，quote 按当前轮次要求原样摘录。'
-          : '向群内另一位成员发消息。text 只写给对方的内容。quote 可摘录收到的原文或随附引用。') +
-          '可用 refs 引用 M 编号，boardRefs 引用消息板条目，planVersion 引用方案，fresh 请求新会话。仅可转交一次。使用下表第一列的 memberId。\n' +
-          roster,
+        '向群内另一位成员发消息。使用下表第一列的 memberId，仅可转交一次。\n' + tools.roster,
         z.strictObject({
-          memberId: z.enum(ids),
-          text: tools.followupFrom ? text.max(600) : text,
-          quote: tools.followupFrom ? text.max(1000).optional() : text.optional(),
+          memberId: z.enum(tools.memberIds),
+          text,
+          quote: text.optional(),
           ...referenceFields,
           fresh: z.boolean().optional(),
         }),
         (args) => tools.mention(args),
       ),
-      ...(explore
-        ? [
-            action(
-              'explore_alternative',
-              '思路雷同时请一位受邀者在新会话中重新构思。仅指定 memberId，不能传入任何方案或暗示。与追问二选一。\n' +
-                roster,
-              z.strictObject({ memberId: z.enum(ids) }),
-              ({ memberId }) => explore(memberId),
-            ),
-          ]
-        : []),
     ]
   }
   if ('publish' in tools) {

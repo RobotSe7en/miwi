@@ -91,6 +91,17 @@ test('ACP 只采用本次 prompt 完成时的 usage，缺失或无效不记成�
   }
 })
 
+test('ACP 缓存读取单列时用本轮总量扣除输出，口径无法核对时保留原始计数', () => {
+  const usage = { inputTokens:9266, outputTokens:4637, cachedReadTokens:49030, cachedWriteTokens:0, thoughtTokens:4457 }
+  for (const [totalTokens, totalInput] of [[62933,58296],[62934,undefined],[undefined,undefined]]) {
+    const onUsage=vi.fn()
+    const { receive }=open(acp,{onUsage})
+    receive({id:2,result:{sessionId:'session'}})
+    receive({id:4,result:{stopReason:'end_turn',usage:{...usage,totalTokens}}})
+    expect(onUsage.mock.calls[0]?.[0]).toEqual({scope:'turn',input:9266,cached:49030,totalInput})
+  }
+})
+
 test('Codex 的 wim 工具审批仅受理当前回合已挂载的动作，只回复本次决定', async () => {
   const onPermission = vi.fn(async () => true).mockResolvedValueOnce(false)
   const projectChats = { scope: '全部项目' as const, list: vi.fn(), read: vi.fn(), search: vi.fn() }

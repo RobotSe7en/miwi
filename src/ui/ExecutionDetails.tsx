@@ -544,6 +544,13 @@ const Steps = memo(function Steps({
   )
 })
 
+function handoffStatus(activity?: string, model?: string) {
+  const stage = activity === '正在回复' ? '正在整理交接内容'
+    : activity === '正在思考' ? '正在思考如何交接'
+    : activity || (model ? '正在判断协作方式' : '正在准备交接')
+  return model ? stage + ' · ' + model : stage
+}
+
 export function ExecutionDetails({
   entry,
   live,
@@ -576,7 +583,7 @@ export function ExecutionDetails({
           : step
             ? step.progress || (showingStep ? '执行中' : '正在' + latest)
             : entry.role === 'arrange'
-              ? '正在安排回复'
+              ? handoffStatus(live?.activity, model)
               : live?.activity || (live?.text ? '正在回复' : '正在处理')
   const info = (
     <>

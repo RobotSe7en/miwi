@@ -3,7 +3,8 @@ import { nativeReadOnly } from '../core/scheduling.ts'
 import { groupResources, resourceGuidance } from '../app/group-resources.ts'
 import { discussionWatch } from './discussion-watch.ts'
 import { addressedText, groupMessage, groupTools } from '../app/group.ts'
-import { actorSession } from '../core/group-memory.ts'
+import { chairUpdates } from '../app/chair-updates.ts'
+import { actorSession, chairTurn } from '../core/group-memory.ts'
 import { neutralRole } from '../core/discussion-context.ts'
 import { Permissions } from './permissions.ts'
 import { mkdir } from 'node:fs/promises'
@@ -142,6 +143,8 @@ export class Runtime implements Coordinator {
     const approval = messageApproval(entry, agent, state.entries)
     // A native thread may retain tool decisions as well as the conversation.
     const permissionKey = approval && approval !== roleApproval(agent) ? '_mode-' + approval : ''
+    const chair = chairTurn(entry)
+    const readOnly = nativeReadOnly(entry, agent)
     const discussion = actorSession(entry, room, agent, state.entries)
     const keyFor = (slot: string) =>
       [roomId, memberId, slot].join('_') + (entry.actor ? '_v' + entry.actor.version : '')
@@ -149,7 +152,9 @@ export class Runtime implements Coordinator {
     const key = slot + permissionKey
     const saved = discussion?.append ? this.store.session(key) : undefined
     const directory =
-      discussion?.append && !saved && !this.waiting.ready(slot) ? keyFor(lane(entry)) : key
+      !chair && discussion?.append && !saved && !this.waiting.ready(slot)
+        ? keyFor(lane(entry))
+        : key
     let cwd = project?.root || join(this.root, 'sessions', directory)
     // A non-writing chair still needs the starting branch for its workers.
     const workspace = project ?? (entry.post?.implementation ? room.project : undefined)
@@ -185,6 +190,7 @@ export class Runtime implements Coordinator {
     const liveScope = [
       key,
       cwd,
+      readOnly,
       room.authority?.team?.[memberId],
       entry.grant && room.authority?.seq,
     ].join('\0')
@@ -253,15 +259,18 @@ export class Runtime implements Coordinator {
       if (needsBridge && !bridge) bridge = await toolBridge(this.root, tools, chats, resources)
       signal.throwIfAborted()
       const parent = !rebuild && discussion?.append ? (connection?.sessionId ?? saved) : undefined
+      const previous = parent ? discussion?.previous : undefined
+      const updates = chair ? chairUpdates(entry, state, previous, this.store) : undefined
       const message = entry.post?.group
-        ? groupMessage(entry, state, group, !!parent, discussion?.previous)
+        ? groupMessage(entry, state, group, !!parent, discussion?.previous, updates?.text)
         : addressedText(entry)
       const duty =
         entry.cooperation?.workerId === memberId
           ? entry.cooperation.duty
           : room.team?.find((row) => row.memberId === memberId)?.duty
+      const introduce = (!connection && !parent) || (chair && !discussion?.introduced)
       const prompt =
-        !connection && !parent && !neutralRole(entry) && (agent.persona || duty)
+        introduce && !neutralRole(entry) && (agent.persona || duty)
           ? [
               '你的角色是「' + agent.name + '」。',
               agent.persona?.instructions,
@@ -291,13 +300,19 @@ export class Runtime implements Coordinator {
             ? deliveryGuidance + '\n\n' + prompt
             : prompt
       const mainText = connection
-        ? message
+        ? prompt
         : chats && (!nativeBridge || bridge)
           ? readingGuidance(chats) + '\n\n' + instructions
           : instructions
       const available = nativeBridge && !bridge ? undefined : resources
-      const guidance = resourceGuidance(entry, state, available, this.store, !!parent)
-      const text = [guidance, mainText, !available && fallbackFormat(entry)]
+      const guided = !!parent && (!chair || !!discussion?.guided)
+      const guidance = resourceGuidance(entry, state, available, this.store, guided)
+      const text = [
+        guidance,
+        entry.role !== 'arrange' && updates?.text,
+        mainText,
+        !available && fallbackFormat(entry),
+      ]
         .filter(Boolean)
         .join('\n\n')
       // Permissions can change while waiting for mkdir, Git or the MCP bridge.
@@ -315,15 +330,16 @@ export class Runtime implements Coordinator {
       }
       const standalone = !!entry.post?.group || retired
       const sessionId = standalone ? parent : (connection?.sessionId ?? this.store.session(key))
-      let opinionHandle: string | undefined
+      let groupHandle: string | undefined
       const inference: Inference = {}
+      if (updates?.seen) inference.seen = updates.seen
       let rejected = false
       const job: Job = {
         onResumeRejected: () => {
           rejected = true
         },
         ...events,
-        readOnly: nativeReadOnly(entry, agent),
+        readOnly,
         publicActivity: entry.role !== 'arrange',
         id,
         memberId,
@@ -353,7 +369,7 @@ export class Runtime implements Coordinator {
             : undefined,
         onSession: (handle) => {
           if (sessionId && handle === sessionId && !connection) inference.continuation = 'restored'
-          if (discussion) opinionHandle = handle
+          if (discussion) groupHandle = handle
           else if (!standalone) this.store.remember(key, handle)
         },
         onUsage: (usage) => {
@@ -376,7 +392,7 @@ export class Runtime implements Coordinator {
       }
       signal.throwIfAborted()
       if (connection) inference.continuation = 'live'
-      if (opinionHandle) this.store.remember(key, opinionHandle)
+      if (groupHandle) this.store.remember(key, groupHandle)
       const answer =
         (!available || agent.driver === 'local') && (entry.task || entry.post?.implementation)
           ? taskReply(entry, result, this.record)
@@ -384,7 +400,8 @@ export class Runtime implements Coordinator {
       return {
         result: answer,
         followup: group?.followup,
-        inference: inference.continuation || inference.usage ? inference : undefined,
+        inference:
+          inference.continuation || inference.usage || inference.seen ? inference : undefined,
       }
     } catch (cause) {
       const status = this.store.fact(id).state

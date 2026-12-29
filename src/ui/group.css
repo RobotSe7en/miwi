@@ -1,16 +1,10 @@
-.group-context,.group-message-id,.group-citations button {
+.group-message-id,.group-citations button {
   display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px;
   font-size:12px; color:var(--muted); background:transparent; border:none; border-radius:14px;
   min-height:29px; padding:0 9px;
 }
-.group-context:hover,.group-message-id:hover,
+.group-message-id:hover,
 .group-citations button,.group-panel button.icon:hover { background:var(--tint); color:var(--ink); }
-.compose-routing .select-control { flex:none; width:75px; }
-.compose-routing .select-control > svg { right:4px; }
-.select-control > .group-context {
-  min-height:35px; padding:0 19px 0 4px; font-size:13px; font-weight:400;
-  border-radius:var(--button-radius);
-}
 .group-message-id,.group-question-id,.board-key,.board-links button,.group-version { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
 .group-message-id { padding:0 5px; min-height:20px; border-radius:var(--button-radius); }
 .group-question-id { display:block; margin-bottom:2px; }
@@ -55,4 +49,3 @@
 .board-task summary { cursor:pointer; }
 .mobile .group-panel button { min-height:44px; }
 .mobile .group-panel .icon { min-width:44px; }
-.mobile .group-context { min-height:44px; }

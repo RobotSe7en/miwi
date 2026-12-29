@@ -155,11 +155,13 @@ export interface Relay {
 
 // Only measured facts cross into the transcript. Native handles remain private.
 export interface Inference {
+  /** Versions included in this chair prompt. Updates during the turn remain pending. */
+  seen?: { board: number; plan: number }
   absent?: 'timeout' | 'skipped'
   /** The first public reply chunk, independent of execution start and completion. */
   firstTextAt?: number
   continuation?: 'live' | 'restored'
-  usage?: { scope: 'last' | 'turn'; input: number; cached: number }
+  usage?: { scope: 'last' | 'turn'; input: number; cached: number; totalInput?: number }
 }
 
 /** An internal routing decision. Recipient identities always come from the user's post. */

@@ -102,6 +102,7 @@ export function reportTask(
   state: Snapshot,
   entry: Entry,
   patch: Partial<Pick<GroupTask, 'workspace' | 'progress' | 'help' | 'delivery'>>,
+  at: number,
 ) {
   const row = state.entries.find((r) => r.id === entry.id)
   const task = row?.task
@@ -126,7 +127,9 @@ export function reportTask(
   }
   return {
     ...state,
-    entries: state.entries.map((e) => (e === row ? { ...row, task: { ...task, ...patch } } : e)),
+    entries: state.entries.map((e) =>
+      e === row ? { ...row, updatedAt: at, task: { ...task, ...patch } } : e,
+    ),
   }
 }
 

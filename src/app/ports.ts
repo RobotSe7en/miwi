@@ -4,6 +4,7 @@ import type { ResourceHandlers } from './group-input.ts'
 export { referenceFields, resourceInputs, type ResourceHandlers } from './group-input.ts'
 export interface GroupResources {
   scope:string
+  chair?:boolean
   handlers:ResourceHandlers
 }
 export interface GroupRecords {
@@ -160,9 +161,9 @@ export interface ParticipantTools {
   answerHelp?(answer: string): Promise<string>
 }
 export interface GroupTools {
+  readonly followup?: RunReport['followup']
   roster: string
   memberIds: string[]
-  chair?: { roster: string; ids: string[] }
   followupFrom?: 'discussion' | 'response'
   explore?(memberId: string): Promise<string>
   describeCall(name: string, input: unknown): string | undefined

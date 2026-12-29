@@ -1,4 +1,5 @@
 import { taskTools } from './task-tools.ts'
+import { chairTurn } from '../core/group-memory.ts'
 import { changeBoard, groupMessages, publishPlan } from '../core/board.ts'
 import type { Entry, Snapshot, ChatSource } from './public.ts'
 import {
@@ -40,8 +41,10 @@ export function groupResources(
   records: GroupRecords,
   lookup?: (name: string, sources: ChatSource[]) => void,
 ): GroupResources | undefined {
-  if (!entry.post?.group || entry.post.contact || entry.role === 'arrange') return
+  if (!entry.post?.group || entry.post.contact) return
   const { roomId, memberId } = entry
+  const chairResources = { scope: roomId + '-chair', chair: true }
+  if (entry.role === 'arrange') return { ...chairResources, handlers: {} }
   const roomOf = (state: Snapshot) => {
     const room = state.rooms.find((r) => r.id === roomId)
     if (
@@ -214,6 +217,7 @@ export function groupResources(
     handlers,
   )
   if (entry.task || entry.post.implementation) {
+    if (chairTurn(entry)) return { ...chairResources, handlers }
     return { scope: roomId + '-' + (entry.task?.phase ?? 'dispatch'), handlers }
   }
   const chair =
@@ -229,7 +233,7 @@ export function groupResources(
       return '已发布方案 v' + (input.baseVersion + 1) + '，由用户发起实施。'
     }
   }
-  return { scope: roomId + '-' + (chair ? 'chair' : 'member'), handlers }
+  return chair ? { ...chairResources, handlers } : { scope: roomId + '-member', handlers }
 }
 
 export function resourceGuidance(

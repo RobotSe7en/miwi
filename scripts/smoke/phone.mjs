@@ -252,7 +252,7 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     assert.match(await recipient.innerText(),/群负责人\s*Antigravity/)
     assert.equal(await recipient.locator('.avatar').getAttribute('data-brand'),'agy')
     assert.equal(await button(page,'收件人 Antigravity').count(),0)
-    await checkTouchTargets(page,['群聊上下文'],'combobox')
+    assert.equal(await page.getByLabel('群聊上下文').count(),0)
     assert.equal(await page.locator('.composer').evaluate(el=>getComputedStyle(el).borderRadius),'20px')
     await capture(page,ios?'iphone':'android')
     await click('发送')

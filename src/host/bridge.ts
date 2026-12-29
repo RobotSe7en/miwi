@@ -91,7 +91,8 @@ async function response(line: string, actions?: ReturnType<typeof leadActions>) 
 
 // Native clients can cache the list of tools including their input enums.
 // Keep only the definition and discard every handler while the client is idle.
-function definition(tools?: CollaborationTools) {
+function definition(tools?: CollaborationTools, resources?: GroupResources) {
+  if (resources?.chair) return { kind: 'host', roster: '', ids: [] }
   if (!tools) return { kind: 'none', roster: '', ids: [] }
   if ('delegate' in tools)
     return {
@@ -99,7 +100,6 @@ function definition(tools?: CollaborationTools) {
       roster: tools.roster,
       ids: tools.projectIds ?? [],
     }
-  if ('mention' in tools && tools.chair) return { kind: 'chair', ...tools.chair }
   if ('mention' in tools && !tools.followupFrom && !tools.explore)
     return { kind: 'group', roster: tools.roster, ids: tools.memberIds }
 }
@@ -115,7 +115,7 @@ export async function toolBridge(
   const command = await nodePath()
   if (!command) return
   let actions: ReturnType<typeof leadActions> | undefined = leadActions(tools, chats, resources)
-  const stable = definition(tools)
+  const stable = definition(tools, resources)
   const scope = chats?.scope
   const groupScope = resources?.scope
   const dir = await mkdtemp(join(root, 'tools-')).catch(() => undefined)
@@ -168,7 +168,7 @@ export async function toolBridge(
     return true
   }
   const attach = (next?: CollaborationTools, history?: ProjectChats, records?: GroupResources) => {
-    const fresh = definition(next)
+    const fresh = definition(next, records)
     if (
       !sealed ||
       actions ||

@@ -124,7 +124,8 @@ export function discussionContext(
         !replies.some((r) => r.row.role === e.role && r.row.memberId === e.memberId),
     )
     .map(speaker)
-  return { role, question: append ? undefined : question, views, absent }
+  const knowsQuestion = continued && previous?.post?.panel?.rootId === panel.rootId
+  return { role, question: knowsQuestion ? undefined : question, views, absent }
 }
 
 export type DiscussionContext = ReturnType<typeof discussionContext>

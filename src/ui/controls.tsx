@@ -245,15 +245,12 @@ export function memberLabel(m: Member, name = m.name) {
 
 // Keep the native picker and its full hit area. The shared chevron and optional
 // avatar are decorative, including when the selected text is truncated.
-export function Select({member, chevronSize = 14, ...props}: ComponentPropsWithRef<'select'> & {
-  member?: Member
-  chevronSize?: number
-}) {
+export function Select({member, ...props}: ComponentPropsWithRef<'select'> & {member?: Member}) {
   return (
     <span className="select-control">
       {member && <Avatar member={member} />}
       <select {...props} />
-      <ChevronDown size={chevronSize} />
+      <ChevronDown size={14} />
     </span>
   )
 }

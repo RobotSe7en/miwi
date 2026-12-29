@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { testRoom } from '../fixtures/agents.ts'
 import { apply } from '../src/app/commands.ts'
+import { chairUpdates } from '../src/app/chair-updates.ts'
 import { RoomEngine } from '../src/app/engine.ts'
 import { Runtime } from '../src/host/coordination.ts'
 import { leadActions } from '../src/harnesses/shared/lead-tools.ts'
@@ -110,6 +111,8 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
   const seed = fixture()
   db.transact('seed', (s) => ({ ...seed, rooms: [...s.rooms, ...seed.rooms], revision: 1 }))
   const calls: Entry[] = []
+  const hosts: (string | undefined)[] = []
+  let after = ''
   const project = seed.rooms[0]!.project!
   const runtime = new Runtime(
     dir,
@@ -118,6 +121,12 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
     () => ({
       async run(job) {
         const row = db.load().entries.find((e) => e.id === job.id)!
+        if (row.memberId === 'planner') hosts.push(job.sessionId)
+        job.onSession?.(job.sessionId ?? 'session-' + job.id)
+        if (row.id === 'after') {
+          after = job.text
+          return '状态已确认'
+        }
         calls.push(row)
         const tools = leadActions(job.group, undefined, job.resources)
         const call = (name: string, params: unknown) =>
@@ -160,19 +169,51 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
     engine.dispatch({ requestId: 'start', command: chat })
     await vi.waitFor(() => expect(db.load().entries.at(-1)?.result).toBe('集成完毕'))
     expect(calls.map((e) => e.task?.key)).toEqual([undefined, 'a', 'b', 'c', 'integrate'])
+    expect(hosts).toEqual([undefined, 'session-start', 'session-start'])
+    engine.dispatch({ requestId: 'after', command: { ...chat, text: '其他成员交付了什么？' } })
+    await vi.waitFor(() => expect(db.load().entries.at(-1)?.result).toBe('状态已确认'))
+    expect(hosts.at(-1)).toBe('session-start')
+    expect(after).not.toContain('commit-c')
+    expect(after).not.toContain('实现a')
     const state = db.load()
-    expect(taskStatus(state.entries.at(-1)!, state.entries)).toBe('integrated')
+    expect(taskStatus(state.entries.at(-2)!, state.entries)).toBe('integrated')
     expect(state.entries[1]!.task?.progress).toBe('实现中')
     db.close()
     db = new SQLiteStore(file)
     const run = vi.fn()
     const recovered = new RoomEngine(db, vi.fn(), { run }).start()
-    expect(recovered.entries.at(-1)?.task?.delivery?.commit).toBe('final')
+    expect(recovered.entries.at(-2)?.task?.delivery?.commit).toBe('final')
     expect(run).not.toHaveBeenCalled()
   } finally {
     db.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('按主持人上轮开始时间补发其他成员的进展和交付，跳过旧权限及已收到的结果', () => {
+  const initial = started()
+  const state = dispatchTasks(initial, initial.entries[0]!, [a], 3)
+  const [host, worker] = state.entries
+  Object.assign(host!, { status: 'done', startedAt: 2, updatedAt: 4 })
+  Object.assign(worker!, { status: 'running', updatedAt: 6 })
+  worker!.task!.progress = '正在实现子目录'
+  const next = apply(state, { ...chat, text: '做到哪了' }, 'update', 8).entries.at(-1)!
+  const records = { board: vi.fn(), plan: vi.fn(), steps: vi.fn() }
+  const read = (last: Entry) => chairUpdates(next, state, last, records).text
+  expect(read(host!)).toContain('正在实现子目录')
+  next.startedAt = 8
+  expect(read(next)).toBeUndefined()
+  Object.assign(worker!, { status: 'done', updatedAt: 10 })
+  worker!.task!.delivery = { summary: '子目录已完成', commit: 'revision-7', cleanup: 'none' }
+  expect(read(next)).toContain('子目录已完成 revision-7')
+  expect(read(next)).not.toMatch(/正在实现子目录|实现a/)
+  next.startedAt = 11
+  expect(read(next)).toBeUndefined()
+  worker!.post!.authority = 19
+  expect(read(host!)).toBeUndefined()
+  worker!.post!.authority = host!.post!.authority
+  worker!.post!.groupVersion = 0
+  expect(read(host!)).toBeUndefined()
 })
 
 test('接到协助答复仍沿用同一任务，重复答复不会重复排队，依赖完成前不抢占普通消息', async () => {

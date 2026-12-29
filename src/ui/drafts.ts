@@ -13,7 +13,7 @@ export function draftKey(roomId: string, id: string) {
 }
 
 export function hasDraft(draft?: Draft) {
-  return !!(draft?.text || draft?.quote || draft?.staleQuote || draft?.refs || draft?.boardRefs || draft?.planVersion || draft?.context)
+  return !!(draft?.text || draft?.quote || draft?.staleQuote || draft?.refs || draft?.boardRefs || draft?.planVersion)
 }
 
 export function draftSlots(drafts: ComposeState['drafts']) {
@@ -176,7 +176,6 @@ export function chatSubmission(
     mentions,
     ...(approvals && { approvals }),
     quote: draft.quote,
-    ...(draft.context && {context:draft.context}),
     ...(draft.refs && {refs:draft.refs}),
     ...(draft.boardRefs && {boardRefs:draft.boardRefs,boardVersion:draft.boardVersion}),
     ...(draft.planVersion && {planVersion:draft.planVersion,section:draft.section}),
@@ -329,7 +328,8 @@ export function restoreDrafts(saved: StoredDrafts, rooms: Room[], entries: Entry
   const drafts: ComposeState['drafts'] = {}
   const ids = new Set(rooms.map((r) => r.id))
   const sources = new Map(entries.map((e) => [e.id, e]))
-  for (const [key, draft] of Object.entries(saved)) {
+  // Restore older drafts without carrying a hidden session choice into the next message.
+  for (const [key, { context, ...draft }] of Object.entries(saved)) {
     const roomId = key.slice(0, key.indexOf('\0'))
     if (!ids.has(roomId) || !hasDraft(draft)) continue
     const { quote } = draft

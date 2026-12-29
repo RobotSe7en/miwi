@@ -13,28 +13,33 @@ export interface GroupMaterial {
   text: string
 }
 
-// These are separate capabilities of one actor. A chair must not inject a
-// routing transaction, its tools, or another person's opinion into a blind turn.
+// Speaking independently never inherits the chair's view of other members.
+// A chair's authority comes from the delivery, not the native session.
+export function chairTurn(row: Entry) {
+  if (!row.post?.group || row.post.contact) return false
+  if (row.task) return row.memberId === row.task.ownerId
+  return (
+    row.role === 'arrange' ||
+    row.role === 'moderate' ||
+    row.role === 'conclude' ||
+    (!row.role && !row.post.sender)
+  )
+}
+
 function activity(row: Entry) {
   if (!row.post?.group) return
+  if (chairTurn(row)) return 'host'
   if (row.task) return 'task-' + row.task.workId + '-' + row.task.phase
-  if (row.post.implementation) return 'implementation-' + row.id
   switch (row.role) {
-    case 'moderate':
-    case 'conclude':
-      return 'chair-' + row.post.panel!.rootId
-    case 'arrange':
-      return 'coordination'
     case 'opinion':
     case 'individual':
     case 'respond':
-      return 'member'
     case undefined:
-      return row.post.sender ? 'member' : 'owner'
+      return 'member'
   }
 }
 
-function sameScope(row: Entry, current: Entry, room: Room) {
+export function sameGroupScope(row: Entry, current: Entry, room: Room) {
   return (
     row.roomId === current.roomId &&
     row.post?.group &&
@@ -52,15 +57,22 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
   // This actor has one handle for an uninterrupted series of compatible
   // deliveries. Never reuse a directory belonging to a failed attempt.
   const eligible = (e: Entry) =>
-    e.memberId === entry.memberId && activity(e) === kind && sameScope(e, entry, room)
+    e.memberId === entry.memberId && activity(e) === kind && sameGroupScope(e, entry, room)
   const approval = messageApproval(entry, member, entries)
   let generation = entry.id
   let previous: Entry | undefined
   let append = false
+  let introduced = false
+  let guided = false
   const topic = entry.post?.panel?.rootId ?? entry.post?.id
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const row = entries[i]!
-    if (row.id === entry.id || row.status === 'queued' || !eligible(row)) continue
+  // Replies to an earlier message can be inserted after the next queued
+  // question. The native thread follows completion order, not insertion order.
+  const history = entries.filter(
+    (row) => row.id !== entry.id && row.status !== 'queued' && eligible(row),
+  )
+  if (kind === 'host') history.sort((a, b) => a.updatedAt - b.updatedAt)
+  for (let i = history.length - 1; i >= 0; i--) {
+    const row = history[i]!
     const sameTopic = (row.post?.panel?.rootId ?? row.post?.id) === topic
     if (!sameTopic && entry.post?.context) break
     if (!sameTopic && row.post?.context === 'independent') continue
@@ -70,7 +82,7 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
       row.post?.context !== 'fresh'
     )
       break
-    if (nativeReadOnly(row, member) !== nativeReadOnly(entry, member)) break
+    if (kind !== 'host' && nativeReadOnly(row, member) !== nativeReadOnly(entry, member)) break
     if (
       row.status !== 'done' ||
       row.actor?.version !== entry.actor?.version ||
@@ -79,16 +91,22 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
       break
     previous ??= row
     if (
-      row.project?.root !== entry.project?.root ||
+      (kind === 'host'
+        ? row.project && row.project.root !== room.project?.root
+        : row.project?.root !== entry.project?.root) ||
       (entry.post!.authority ?? 0) !== (room.authority?.seq ?? 0)
     )
       break
     generation = row.id
     append = true
+    if (kind === 'host') {
+      introduced ||= !row.role
+      guided ||= row.role !== 'arrange' && !row.task && !row.post?.implementation
+    }
     if (row.post?.context === 'fresh') break
   }
   const key = ['group', since, kind, generation].join('-')
-  return { key, append, previous }
+  return { key, append, previous, introduced, guided }
 }
 
 export function groupPlan(entry: Entry, entries: Entry[]) {
@@ -111,11 +129,12 @@ export function groupMaterials(entry: Entry, state: Snapshot) {
   if (entry.post.context) return materials
   const users = new Set<string>()
   const members = new Map(state.members.map((m) => [m.id, m]))
-  for (const row of state.entries) {
+  const completed = state.entries.filter(
+    (row) => row.roomId === entry.roomId && row.status === 'done',
+  )
+  for (const row of completed.sort((a, b) => a.updatedAt - b.updatedAt)) {
     if (
       row.post?.context === 'independent' ||
-      row.roomId !== entry.roomId ||
-      row.status !== 'done' ||
       !row.post ||
       row.post.contact ||
       row.cooperation ||
@@ -126,7 +145,7 @@ export function groupMaterials(entry: Entry, state: Snapshot) {
     )
       continue
     if (row.post.group) {
-      if (!sameScope(row, entry, room)) continue
+      if (!sameGroupScope(row, entry, room)) continue
     } else {
       // Promotion advances the chat version once. Later invitations preserve
       // the owner's join version, while a change of owner or identity resets it.

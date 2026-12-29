@@ -412,7 +412,7 @@ export const acp: Protocol = (wire, member, job) => {
         })
         if (result.stopReason !== 'end_turn')
           return wire.fail('ACP 未正常完成（' + result.stopReason + '）')
-        reportUsage(job, 'turn', result.usage?.inputTokens, result.usage?.cachedReadTokens)
+        reportUsage(job, 'turn', result.usage?.inputTokens, result.usage?.cachedReadTokens, result.usage)
         wire.finish(reply.finish(answer), sessionId ? { sessionId, model, nativeThinking } : undefined)
       }
     },
