@@ -84,7 +84,6 @@
   display: flex;
   padding: 5px 6px;
   margin: -5px -6px;
-  border-radius: 7px;
   gap: 6px;
   align-items: baseline;
   min-width: 0;
@@ -125,13 +124,12 @@
 .step-output { max-height: min(25dvh, 210px); overflow: auto; }
 .step-drawer .test-outcome { margin-top: 6px; }
 .exit-code[data-error] { color: var(--red); }
-.step-file { min-width: 0; max-width: 100%; text-align: left; border-radius: 4px; }
+.step-file { min-width: 0; max-width: 100%; text-align: left; }
 .step-file code { color: light-dark(#20588e,#b3d6ff); }
 .step-file:hover code { text-decoration: underline; text-underline-offset: 3px; }
 .step-source {
   min-width: 0;
   max-width: 100%;
-  border-radius: 6px;
   color: var(--muted);
   padding: 4px 6px;
   margin: -4px -6px;

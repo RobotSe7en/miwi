@@ -258,7 +258,7 @@ export function Sidebar({
               setPosition({ ...position, activeKey: keys[index] })
             }
           }} />
-        {query ? <button aria-label="清空搜索" onClick={() => changeQuery('')}><CircleX size={15} /></button>
+        {query ? <button className="icon" aria-label="清空搜索" onClick={() => changeQuery('')}><CircleX size={15} /></button>
           : <kbd aria-hidden="true">{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd>}
       </div>
       {!term && <>

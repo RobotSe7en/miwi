@@ -7,7 +7,7 @@
 .note code, .code { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; }
 .warning { color: var(--warning); }
 .note.warning { background: var(--gold-soft); }
-.waiting { border-radius: 0; color: var(--warning); background: var(--gold-soft); padding: 9px; font-size: 13px; }
+.waiting { color: var(--warning); background: var(--gold-soft); padding: 9px; font-size: 13px; }
 
 dialog {
   --edge: var(--line);
@@ -70,10 +70,10 @@ dialog h2 .icon:last-child:hover { background: var(--tint); }
 .project-name:hover,.project-name:focus { background:var(--panel); }
 .project-name:focus { outline:1px solid var(--focus); }
 .project-root { direction:rtl; text-align:left; }
-.identity .reuse-team { margin-inline-start:auto; padding:8px 10px; min-height:34px; flex:none; font-size:13px; font-weight:510; color:var(--ink); background:var(--panel); border-radius:18px; }
+.identity .reuse-team { margin-inline-start:auto; padding:8px 10px; min-height:34px; flex:none; font-size:13px; font-weight:510; color:var(--ink); background:var(--panel); }
 .identity .reuse-team:hover { background:var(--tint); }
 .role-actions { margin-top:20px; background:var(--panel); border-radius:17px; padding:3px 5px; }
-.role-actions button { width:100%; min-height:42px; gap:10px; padding:0 11px; border-radius:12px; justify-content:flex-start; }
+.role-actions button { width:100%; min-height:42px; gap:10px; padding:0 11px; justify-content:flex-start; }
 .role-actions svg { color:var(--muted); }
 .role-actions svg:last-child { margin-left:auto; }
 .role-actions button:active { transform:none; }
@@ -206,7 +206,7 @@ dialog .diff-view { --canvas:var(--surface); }
 .diff-index { min-height:0; overflow:auto; overscroll-behavior:contain; background:var(--canvas); }
 .diff-index button {
   display:flex; width:100%; min-height:32px; gap:8px; padding:5px 8px;
-  border-radius:8px; font-size:13px; text-align:left;
+  font-size:13px; text-align:left;
 }
 .diff-index svg, .diff-status { color:var(--muted); }
 .diff-index :focus-visible, .diff-index:focus-visible, .diff-detail:focus-visible { outline-offset:-2px; }
@@ -222,7 +222,7 @@ dialog .diff-view { --canvas:var(--surface); }
 .diff-toolbar strong { display:flex; align-items:baseline; gap:6px; margin-inline:4px; font-size:13px; color:var(--ink); font-weight:550; }
 .diff-toolbar strong span + span { flex:1; }
 .diff-toolbar > span { margin-inline:4px; }
-.diff-toolbar button, .diff-filter button { width:26px; height:26px; border-radius:7px; }
+.diff-toolbar button, .diff-filter button { width:26px; height:26px; }
 @container (min-width:680px) {
   .diff-browser { flex-direction:row; }
   .diff-files {

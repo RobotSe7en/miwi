@@ -37,7 +37,7 @@ aside {
 .section-title .row { gap:0; }
 .sidebar-lists nav :where(.thread-group, .member-line, .chat-row) > button:not(:where(.chat-actions)) {
   justify-content:flex-start; padding:0 12px; gap:10px; width:100%; text-align:left;
-  min-height:36px; border-radius:18px; font-size:14px; font-weight:400;
+  min-height:36px; font-size:14px; font-weight:400;
 }
 .thread-group .spin,.draft-flag { margin-left:auto; font-size:11px; flex:none; color:var(--muted); }
 .sharing { color:var(--green); }
@@ -48,7 +48,7 @@ aside {
 .workspace:not(.mobile) .members { overflow:auto; max-height:32vh; flex:none; }
 .member-line { position:relative; display:flex; align-items:center; }
 .member-line > button:first-child { min-width:0; flex:1; padding:0 9px; height:41px; }
-.members .member-line > .icon { width:27px; min-height:28px; padding:0; justify-content:center; }
+.members .member-line > .icon { width:28px; height:28px; padding:0; justify-content:center; }
 .member-name { display:grid; min-width:0; gap:2px; font-weight:470; }
 .member-name small { color:var(--muted); font-size:12px; font-weight:400; }
 .member-name small:empty { display:none; }
@@ -91,7 +91,7 @@ h1 { font-size:16px; font-weight:600; letter-spacing:-.2px; }
 main > .failure { align-self:center; padding-inline:var(--gutter); }
 .lead-picker {
   position:relative; min-width:0; display:inline-flex; align-items:center; flex:none;
-  gap:3px; padding-inline:5px; height:30px; border-radius:16px; font-size:12px; color:var(--muted);
+  gap:3px; padding-inline:5px; height:30px; border-radius:var(--button-radius); font-size:12px; color:var(--muted);
 }
 .lead-picker:focus-within { outline:2px solid var(--focus); }
 .lead-picker strong { font-weight:510; max-width:9em; }
@@ -163,7 +163,6 @@ button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { 
   padding-inline: 10px;
   justify-content: flex-start;
   gap: 9px;
-  border-radius: 10px;
   font-size: 14px;
   font-weight: 430;
 }
@@ -186,7 +185,7 @@ button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { 
 .chat-row { display:flex; align-items:center; border-radius:var(--button-radius); }
 .chat-row > button:first-child { flex:1; min-width:0; }
 .chat-row > button:enabled:hover { background:none; }
-.chat-row > .chat-actions { flex:none; width:27px; height:28px; color:var(--muted); margin-right:1px; }
+.chat-row > .chat-actions { flex:none; width:28px; height:28px; color:var(--muted); }
 .chat-row > .chat-actions:is(:hover,:focus-visible) { color:var(--ink); }
 .sidebar-lists .projects :is(.thread,.project-person) {
   padding:0 8px 0 38px; min-height:34px; gap:7px; font-size:13.5px; border-radius:var(--button-radius);
@@ -222,7 +221,7 @@ button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { 
 
 .entry-heading .message-kind { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 
-.projects .results > button { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:6px 7px; line-height:18px; border-radius:10px; }
+.projects .results > button { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:6px 7px; line-height:18px; }
 .result-row,.result-badge { display:flex; align-items:center; gap:5px; min-width:0; }
 .result-badge {
   flex:none; margin-left:auto; max-width:56%; min-width:0; overflow:hidden;
@@ -242,7 +241,7 @@ button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { 
 .projects .thread .qualifier { flex:0 0 100%; font-size:12px; color:var(--muted); font-weight:400; padding-left:21px; }
 .projects .thread-number { flex:none; font-size:12px; color:var(--muted); font-weight:400; font-variant-numeric:tabular-nums; }
 
-.project-row :is(.project-settings,.new-chat) { width:27px; height:30px; color:var(--muted); }
+.project-row :is(.project-settings,.new-chat) { width:28px; height:28px; color:var(--muted); }
 .project-row :is(.project-settings,.new-chat):is(:hover,:focus-visible) { color:var(--ink); }
 @media (hover:hover) and (pointer:fine) {
   aside :is(.project-title,.project-row):not(:hover,:has(> button:focus-visible,> .project-menu:popover-open)) :is(.icon,.project-pin) {

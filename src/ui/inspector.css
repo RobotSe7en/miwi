@@ -76,7 +76,7 @@
 .inspector-tab[data-file] { flex-shrink:1; min-width:82px; }
 .inspector-tab[data-file] [role=tab] { min-width:0; flex-shrink:1; }
 .inspector-tab [role=tab]:focus-visible { outline-offset:-2px; }
-.inspector-tab .tab-close { width:21px; height:21px; border-radius:7px; color:var(--muted); }
+.inspector-tab .tab-close { width:21px; height:21px; color:var(--muted); }
 .inspector-tab .tab-close:hover { color:var(--ink); background:var(--line); }
 @media (hover:hover) {
   .inspector-tab:not([data-current]):hover { background:var(--hover); color:var(--ink); }
@@ -100,11 +100,11 @@
   border-bottom:1px solid var(--line);
 }
 .inspector-heading strong { flex:1; font-weight:550; font-size:13px; padding-left:4px; }
-.inspector-heading .icon { width:27px; height:27px; border-radius:8px; }
+.inspector-heading .icon { width:27px; height:27px; }
 .project-files-list { min-height:0; overflow:auto; overscroll-behavior:contain; }
 .project-files-list button {
   min-height:34px; padding:4px 9px; gap:9px; width:100%; text-align:left;
-  border-radius:9px; font-size:13px;
+  font-size:13px;
 }
 .project-files-list button:focus-visible { outline-offset:-2px; }
 .project-files-list button span { flex:1; }
@@ -135,7 +135,7 @@
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .mobile .inspector-tools { gap:0; padding-inline:9px; }
-.mobile .inspector-tools > .icon { width:44px; }
+.mobile .inspector-tools > .icon { width:44px; height:44px; }
 .mobile .inspector-tab [role=tab] { padding-inline:12px; font-size:14px; }
 .mobile .inspector-tab { padding-right:0; }
 .mobile .inspector-tab [role=tab][aria-selected=true] { padding-right:0; }

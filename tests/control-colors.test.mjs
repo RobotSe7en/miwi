@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { test, expect } from 'vitest'
 
 const css = name => readFileSync('src/ui/'+name+'.css','utf8')
-const desktop = ['base','composer','panels','team'].map(css).join('\n')
+const desktop = ['base','conversation','composer','panels','team'].map(css).join('\n')
 const pairing = css('pair')
 
 // Only the flat color declarations of these controls participate, in source order.
@@ -36,7 +36,20 @@ const cases = [
   ['.primary'], ['.send'], ['.send[data-queued]'], ['.stop-control'], ['[data-busy-draft] .stop-control'],
   ['#pair button'], [selected,' .library-check'], [toggle+':checked'], [toggle],
 ]
+test('桌面与独立配对页的文字按钮共用 8px 圆角',()=>{
+  for (const [sheet,scope,button] of [[desktop,':root','button'],[pairing,'#pair','#pair button']]) {
+    expect(declarations(sheet,[scope])['--button-radius']).toBe('8px')
+    expect(declarations(sheet,[button])['border-radius']).toBe('var(--button-radius)')
+  }
+})
 for (const dark of [false,true]) {
+  test((dark?'深':'浅')+'色下回到最新消息的箭头在悬停前后都清晰可见',()=>{
+    const vars = declarations(desktop,[':root'])
+    for (const selectors of [['.icon.jump'],['.icon.jump','.jump:enabled:hover']]) {
+      const style = declarations(desktop,selectors)
+      expect(contrast(rgb(style.color,dark,vars),rgb(style.background,dark,vars))).toBeGreaterThanOrEqual(3)
+    }
+  })
   test.each(cases)((dark?'深':'浅')+'色 %s 实色、状态与对比度', (target,suffix='')=>{
     const sheet = target.startsWith('#') ? pairing : desktop
     const vars = declarations(sheet,[':root','#pair'])

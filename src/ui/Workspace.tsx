@@ -707,7 +707,7 @@ export function Workspace({
                 </h1>
                 {!master && !person && !mobile && room && (entries.length > 0 || title) && (
                   <button
-                    className="rename"
+                    className="icon rename"
                     title="重命名聊天"
                     aria-label="重命名聊天"
                     onClick={() => setRenaming({room,name:thread?.title ?? heading})}

@@ -214,7 +214,7 @@ function TabStrip({ state }: { state: InspectorState }) {
                 <span className="truncate">{label}</span>
               </button>
               <button
-                className="tab-close"
+                className="icon tab-close"
                 title="关闭标签页"
                 aria-label={'关闭' + name + '标签页'}
                 onClick={() => state.close(tab)}

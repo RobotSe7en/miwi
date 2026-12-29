@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkJump } from '../check-surfaces.mjs'
 
 export async function checkReading({ page, capture, snapshot }) {
   const button = (name) => page.getByRole('button', { name, exact: true })
@@ -49,10 +50,16 @@ export async function checkReading({ page, capture, snapshot }) {
   await atEnd()
   await input.focus()
   const pos = () => log.evaluate((el) => el.scrollTop)
+  const area = () => log.evaluate(el=>[el.clientWidth,el.clientHeight,el.firstElementChild.clientWidth,el.scrollHeight])
+  const before = await area()
   await log.evaluate((el) => {
     el.scrollTop -= 36
   })
   await frame()
+  await jump.waitFor()
+  await capture('jump-before-stream')
+  assert.deepEqual(await area(),before,'返回按钮出现不能压缩阅读区、改变换行或截去底部文字')
+  await checkJump(page)
   const saved = await pos()
   await write('\n\n补充了最新一项。')
   await page.getByText('补充了最新一项。', { exact: true }).waitFor()

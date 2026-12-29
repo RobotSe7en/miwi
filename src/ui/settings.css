@@ -21,7 +21,6 @@
   padding-inline: 12px;
   gap: 10px;
   height: 38px;
-  border-radius: 12px;
   text-align: left;
 }
 .settings-navigation .return-chat { margin-top: 4px; }
@@ -131,7 +130,6 @@ dialog .settings-leave { margin-block: 0 16px; }
   text-align: left;
   padding: 0 10px;
   gap: 11px;
-  border-radius: 13px;
 }
 .settings-row:enabled:hover { background: var(--panel); }
 .settings-row .avatar { width: 23px; height: 23px; }

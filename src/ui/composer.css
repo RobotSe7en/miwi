@@ -64,29 +64,31 @@ main[data-starter] .composer :is(textarea,.mention-mirror) { font-size:16px; }
 main[data-starter] .expanded .footer-inner { max-width: var(--measure); }
 main .expanded .composer textarea { height: min(47dvh, 560px); max-height: none; }
 .key-hint { color: var(--muted); font-size: 12px; margin-inline: 4px 9px; }
-.recipient {
-  padding: 0 11px;
+.compose-routing > :is(.recipient,.permission-picker,.open-project) {
+  height: var(--icon-size);
   font-size: 13px;
   font-weight: 400;
-  height: 35px;
+}
+.recipient {
+  padding: 0 11px 0 6px;
   color: var(--ink);
   background: transparent;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  max-width:100%;
+  min-width:0;
+  flex-shrink:1;
 }
-.recipient { max-width: 100%; min-width: 0; flex-shrink: 1; }
-.recipient { padding-left:6px; display:inline-flex; align-items:center; gap:6px; }
 .recipient:has(.name-label) { flex-shrink:1; max-width:min(100%, 18em); }
 button.recipient:hover { background:var(--hover); }
 .recipient .group-lead { flex:none; color:var(--muted); font-weight:400; }
 .recipient .avatar { width:18px; height:18px; }
 .permission-picker {
   anchor-name: --permission;
-  height: 35px;
   padding: 0 9px;
-  min-width: 34px;
+  min-width: var(--icon-size);
   max-width: min(49%, 208px);
-  font-size: 13px;
-  font-weight: 400;
-  border-radius: var(--button-radius);
   color: var(--muted);
 }
 .permission-picker[aria-expanded=true] { background: var(--hover); color: var(--ink); }
@@ -117,7 +119,7 @@ button.recipient:hover { background:var(--hover); }
   }
 }
 .permission-menu button[role], .mode-heading {
-  justify-content:flex-start; width:100%; min-height:35px; padding:6px 11px; gap:8px; border-radius:12px;
+  justify-content:flex-start; width:100%; min-height:35px; padding:6px 11px; gap:8px;
 }
 .permission-menu button[role]:focus-visible { outline:none; background:var(--hover); }
 .permission-menu strong { font-weight:550; }
@@ -131,18 +133,18 @@ button.recipient:hover { background:var(--hover); }
 .mode-confirm strong, .mode-confirm p { overflow-wrap:anywhere; }
 .mode-confirm p { margin:8px 0 16px; line-height:1.55; color:var(--muted); }
 .mode-confirm .action-row { display:flex; gap:6px; justify-content:flex-end; }
+.open-project { color:var(--muted); padding:0 9px; }
+.open-project:hover { color:var(--ink); }
 @container (width < 480px) {
-  .compose-routing:has(.permission-picker) .open-project { max-width:35px; padding:0 9px; font-size:0; gap:0; }
+  .compose-routing:has(.permission-picker) .open-project { width:var(--icon-size); padding:0; font-size:0; gap:0; border-radius:50%; }
 }
 @container (width < 384px) {
   .permission-picker { padding:0 6px; gap:4px; }
 }
 @container (width < 274px) {
-  .permission-picker { max-width:35px; padding:0; }
+  .permission-picker { max-width:var(--icon-size); padding:0; border-radius:50%; }
   .permission-picker .truncate { display:none; }
 }
-.open-project { color: var(--muted); padding: 0 10px; font-size: 13px; height: 35px; }
-.open-project:hover { color: var(--ink); }
 .send, .stop-control {
   width: 36px;
   height: 36px;
@@ -158,12 +160,12 @@ button.recipient:hover { background:var(--hover); }
   color: var(--control-disabled-ink);
   box-shadow: none;
 }
-.send[data-queued] { width:auto; border-radius:100px; padding:0 11px 0 16px; gap:4px; }
+.send[data-queued] { width:auto; border-radius:var(--button-radius); padding:0 11px 0 16px; gap:4px; }
 .stop-control { anchor-name: --stop; }
 .compose-submit .stop-control:has(span) {
   width: auto;
   max-width: 116px;
-  border-radius: 100px;
+  border-radius: var(--button-radius);
   padding-inline: 11px 13px;
   font-size: 13px;
   font-weight: 500;
@@ -180,7 +182,7 @@ button.recipient:hover { background:var(--hover); }
   color: var(--ink);
 }
 .stop-options p { font-size: 13px; padding: 8px 10px; color: var(--muted); }
-.stop-options button { width: 100%; min-height: 40px; padding: 4px 10px; gap: 9px; border-radius: 12px; }
+.stop-options button { width: 100%; min-height: 40px; padding: 4px 10px; gap: 9px; }
 .stop-options button > svg { margin-left: auto; }
 @supports (position-area: top) {
   .stop-options { position-anchor: --stop; position-area: top span-left; justify-self: end; margin: 0 0 8px; }
@@ -202,7 +204,7 @@ button.recipient:hover { background:var(--hover); }
 }
 @keyframes reveal { from { transform: translateY(4px); } }
 .mention-list[data-below] { bottom:auto; top:calc(100% + 8px); }
-.mention-list button { justify-content: flex-start; gap: 9px; width: 100%; padding: 8px 10px; border-radius: 12px; }
+.mention-list button { justify-content: flex-start; gap: 9px; width: 100%; padding: 8px 10px; }
 .mention-list button[aria-selected=true] { background: var(--tint); }
 .mention-list button > span.truncate { flex:none; max-width:calc(100% - 76px); }
 .mention-list[data-owner] { width:min(252px,100%); border-radius:18px; }
@@ -227,7 +229,6 @@ main .expanded .composer[data-context] textarea { height:min(35dvh, 490px); }
   .composer:has(.expand):has(.quote details[open]) textarea { max-height:4lh; }
   main .expanded .composer:has(.quote details[open]) textarea { max-height:6lh; }
 }
-.open-project { border-radius:10px; padding-inline:9px; }
 @container (max-width: 600px) {
   .key-hint { display:none; }
   .compose-routing { gap: 1px; }

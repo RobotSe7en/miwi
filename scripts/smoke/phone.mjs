@@ -1,4 +1,4 @@
-import { checkSurfaces } from '../check-surfaces.mjs'
+import { checkButtonShapes, checkJump, checkSurfaces } from '../check-surfaces.mjs'
 import { checkMentionGap } from './mentions.mjs'
 import { chatRemoval } from '../../src/app/public.ts'
 import assert from 'node:assert/strict'
@@ -21,6 +21,7 @@ async function settle(locator) {
   })
 }
 async function capture(page, name) {
+  if (name !== 'phone-failure') await checkButtonShapes(page)
   if (!process.env.WIM_SHOTS) return
   await settle(page.locator('body'))
   await page.screenshot({ path: join(process.env.WIM_SHOTS, name + '.png'),scale:'css' })
@@ -100,13 +101,17 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     const manifest = await response.json()
     assert.equal(manifest.name, 'wim')
     assert.equal(manifest.short_name, 'wim')
+    await page.goto(origin)
+    await button(page, '连接电脑').waitFor()
+    await checkButtonShapes(page)
     await page.goto(url)
-    assert.equal(await page.title(), 'wim')
-    assert.equal(await page.getByRole('heading').innerText(), 'wim')
+    // Opening the invite from the manual form changes the hash and reloads the page.
     await page
       .locator('#pin')
       .filter({ hasText: /^\d{6}$/ })
       .waitFor()
+    assert.equal(await page.title(), 'wim')
+    assert.equal(await page.getByRole('heading').innerText(), 'wim')
     assert.equal(page.url(), origin + '/')
     assert.equal(
       await page.locator('#pin').textContent(),
@@ -302,8 +307,7 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
         const height=(await log.boundingBox())?.height??0
         assert.ok(height>=60,'键盘、长草稿、引用与停止并存时保留至少两行历史记录，当前 '+height)
         await checkTouchTargets(page,['停止','回到最新消息','收起键盘','移除引用'])
-        const latest = await button(page,'回到最新消息').boundingBox()
-        assert.ok(latest.y+latest.height<=(await page.locator('.composer').boundingBox()).y)
+        await checkJump(page)
         const copy=log.locator('.copy-reply').first()
         await copy.evaluate(el=>el.scrollIntoView({block:'center'}))
         assert.ok(await copy.evaluate(el=>{

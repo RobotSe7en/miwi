@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { chromium } from 'playwright-core'
+import { checkButtonShapes } from '../check-surfaces.mjs'
 import { install } from '../../fixtures/native/install.mjs'
 import { parseRequest } from '../../src/app/requests.ts'
 import { selectionMenu } from '../../src/desktop/menu.ts'
@@ -158,6 +159,7 @@ export async function inProject(browser,test,{empty=false}={}) {
     await page.addInitScript({content:preloadScript+await readFile(join(dist,'desktop/preload.cjs'),'utf8')+'\n})()'})
     await page.goto(origin+'/index.html')
     const capture=async name=>{
+      if (name !== 'failure') await checkButtonShapes(page)
       if (process.env.WIM_SHOTS) await page.screenshot({
         path:join(process.env.WIM_SHOTS,name+'.png'),animations:'disabled',
       })

@@ -12,6 +12,7 @@ body.pairing {
 }
 body.pairing #root { width: 100%; height: auto; }
 #pair {
+  --button-radius: 8px;
   --control: light-dark(#dedfe3, #d6d7dc);
   --control-ink: light-dark(#383b42, #34363c);
   --control-hover: light-dark(#d1d3d9, #e2e3e8);
@@ -49,10 +50,11 @@ body.pairing #root { width: 100%; height: auto; }
   letter-spacing: .15em;
 }
 #pair form { margin-top: 24px; }
-#pair form > * { width: 100%; box-sizing: border-box; border-radius: 26px; padding: 13px 17px; font: inherit; }
-#pair input { background: light-dark(#f2f2f2, #303030); border: 1px solid transparent; color: inherit; }
+#pair form > * { width: 100%; box-sizing: border-box; padding: 13px 17px; font: inherit; }
+#pair input { background: light-dark(#f2f2f2, #303030); border: 1px solid transparent; border-radius: 26px; color: inherit; }
 #pair input:focus { outline: 2px solid currentColor; }
 #pair button {
+  border-radius: var(--button-radius);
   background: var(--control);
   color: var(--control-ink);
   font-weight: 600;

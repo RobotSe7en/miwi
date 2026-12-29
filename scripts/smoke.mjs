@@ -3,6 +3,7 @@ import { inProject, shell } from './smoke/session.mjs'
 import { checkChat, checkGroupOwner } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
 import { checkReading } from './smoke/reading.mjs'
+import { checkButtons } from './smoke/buttons.mjs'
 import { checkProjectDraft, checkProjectHistory } from './smoke/project-history.mjs'
 import { checkPermissions } from './smoke/permissions.mjs'
 import { checkProviders } from './smoke/providers.mjs'
@@ -33,6 +34,7 @@ try {
     checkPermissions,
     checkExecution,
     checkReading,
+    checkButtons,
     checkProjectHistory,
     checkProjectDraft,
     checkCollaboration,

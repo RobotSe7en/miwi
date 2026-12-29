@@ -7,7 +7,6 @@
 }
 .roster-heading { margin: 0 0 6px 3px; font-weight: 550; }
 .roster-heading button, .roster-actions button {
-  border-radius: 18px;
   padding: 7px 12px;
   font-size: 13px;
   font-weight: 500;
@@ -23,7 +22,6 @@
   align-items: center;
   justify-content: flex-start;
   gap: 9px;
-  border-radius: 12px;
 }
 .roster-row strong { min-width: 0; font-weight: 540; }
 .roster-row > .avatar, .library-item .avatar { width: 25px; height: 25px; }
@@ -69,7 +67,6 @@
   width: 100%;
   gap: 11px;
   padding: 10px 11px;
-  border-radius: 12px;
   text-align: left;
 }
 .library-identity { display: grid; gap: 3px; min-width: 0; font-weight: 500; }
@@ -96,7 +93,7 @@
   gap: 5px;
   min-height: 36px;
   padding: 0 11px;
-  border-radius: 18px;
+  border-radius: var(--button-radius);
   font-size: 14px;
   color: var(--ink);
 }

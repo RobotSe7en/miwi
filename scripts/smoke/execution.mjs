@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkJump } from '../check-surfaces.mjs'
 
 export async function checkExecution({ page, capture, snapshot }) {
   const button = (name) => page.getByRole('button', { name, exact: true })
@@ -91,22 +92,12 @@ export async function checkExecution({ page, capture, snapshot }) {
   await log.evaluate(el=>{el.scrollTop=44})
   await jump.waitFor()
   assert.equal(await page.locator('header .jump').count(),0,'阅读导航不属于标题栏')
-  const checkPosition=async () => {
-    const box=await jump.boundingBox()
-    const main=await page.locator('main').boundingBox()
-    const composer=await page.locator('.composer').boundingBox()
-    const messages=await log.boundingBox()
-    assert.ok(Math.abs(box.x+box.width/2-main.x-main.width/2)<2)
-    assert.ok(box.y>=messages.y+messages.height && box.y+box.height<=composer.y,
-      '回到最新应位于消息区和输入框之间，不遮挡内容')
-    assert.ok(composer.y-box.y-box.height<=20)
-  }
-  await checkPosition()
+  await checkJump(page)
   await capture('jump-history')
   await input.fill('边看边记\n'.repeat(4))
   await page.emulateMedia({colorScheme:'dark'})
   await page.setViewportSize({width:690,height:610})
-  await checkPosition()
+  await checkJump(page)
   await capture('jump-draft-dark')
   assert.equal(await log.evaluate(el=>el.scrollTop),44)
   await jump.click()

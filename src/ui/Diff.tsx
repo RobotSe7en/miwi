@@ -188,7 +188,7 @@ export function Diff({
                   onChange={(event) => filter(event.target.value)}
                 />
                 {query && (
-                  <button type="button" aria-label="清空筛选" onClick={() => { filter(''); input.current?.focus() }}>
+                  <button type="button" className="icon" aria-label="清空筛选" onClick={() => { filter(''); input.current?.focus() }}>
                     <X size={14} />
                   </button>
                 )}
@@ -223,7 +223,7 @@ export function Diff({
         <div className="diff-detail" tabIndex={-1} ref={detail}>
           <div className="diff-toolbar">
             {hasList && (
-              <button type="button" className="diff-fold" title={fold} aria-label={fold} aria-expanded={!collapsed}
+              <button type="button" className="icon diff-fold" title={fold} aria-label={fold} aria-expanded={!collapsed}
                 onClick={() => setCollapsed(!collapsed)}>
                 <List size={16} />
               </button>
@@ -233,17 +233,17 @@ export function Diff({
             {matches.length > 1 && index >= 0 && (
               <>
                 <span>{index + 1} / {matches.length}</span>
-                <button type="button" aria-label="上一个文件" title="上一个文件" disabled={index === 0}
+                <button type="button" className="icon" aria-label="上一个文件" title="上一个文件" disabled={index === 0}
                   onClick={() => onSelectFile(matches[index - 1]!)}>
                   <ChevronUp size={15} />
                 </button>
-                <button type="button" aria-label="下一个文件" title="下一个文件" disabled={index + 1 >= matches.length}
+                <button type="button" className="icon" aria-label="下一个文件" title="下一个文件" disabled={index + 1 >= matches.length}
                   onClick={() => onSelectFile(matches[index + 1]!)}>
                   <ChevronDown size={15} />
                 </button>
               </>
             )}
-            <button type="button" title={toggle} aria-label={toggle} disabled={!current} onClick={() => setRaw(!raw)}>
+            <button type="button" className="icon" title={toggle} aria-label={toggle} disabled={!current} onClick={() => setRaw(!raw)}>
               {raw ? <ListTree size={15} /> : <CodeXml size={15} />}
             </button>
           </div>
