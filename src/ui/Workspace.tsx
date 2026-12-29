@@ -1,3 +1,5 @@
+import { Inspector } from './Inspector'
+import { useInspector } from './inspector-tabs'
 import { Activity, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
@@ -30,7 +32,6 @@ import {
 } from '../app/public'
 import { ChatMembers, ChatTrigger } from './ChatMembers'
 import { permissionRows, rememberPermission, type PermissionMemory } from './permissions'
-import { ChangePanel } from './ChangePanel'
 import { Avatar, MemberNames, useMemberName, NameLabel, Dialog, type Dispatch, Failure, useAction } from './controls'
 import { FileNavigation } from './Reply'
 import { ChatNavigation } from './ExecutionDetails'
@@ -147,7 +148,6 @@ export function Workspace({
   const settingsOpener = useRef<HTMLElement | null>(null)
   const settings = !mobile && popup && popup !== 'group' && popup !== 'rename' ? popup : undefined
   const dismissPopup = useCallback(() => setPopup(undefined), [])
-  const [inspection, setInspection] = useState<{ id: string; file?: string }>()
   const { run, pending, error } = useAction()
   const creating = useAction()
   const navigationVersion = useRef(0)
@@ -176,7 +176,12 @@ export function Workspace({
   const master = room && isCoordinator(room)
   const [projectError, setProjectError] = useState('')
   const retryProject = useRef<() => void>(null)
-  const watched = room?.project && !inspection ? room.id : undefined
+  const address = (!master && room ? addresses[room.id] : undefined) ?? defaultAddress
+  const focus = address.focus
+  const inspector = useInspector(room, focus)
+  const { tabs, navigation } = inspector
+  const watchingChanges = tabs?.expanded && tabs.active === 'changes'
+  const watched = room?.project && !watchingChanges ? room.id : undefined
   useEffect(() => {
     setProjectError('')
     const check = window.room.refresh
@@ -202,16 +207,6 @@ export function Workspace({
       window.removeEventListener('focus', refresh)
     }
   }, [watched])
-  const navigation = useMemo(
-    () =>
-      room?.project && room.project.kind !== 'folder' && !mobile
-        ? {
-          root: room.project.root,
-          inspect: (file: string) => setInspection({ id: room.id, file }),
-        }
-        : undefined,
-    [room, mobile],
-  )
   const title = room?.title
   function threadFor(id: string) {
     for (const group of grouped) {
@@ -244,9 +239,9 @@ export function Workspace({
   // A stream of message text must not drive a stream of Git processes.
   const projectRuns = useMemo(
     () =>
-      inspection &&
-      snapshot.entries.filter((e) => e.project?.root === room?.project?.root && e.startedAt),
-    [inspection, snapshot.entries, room?.project?.root],
+      tabs?.expanded && room?.project ?
+      snapshot.entries.filter((e) => e.project?.root === room?.project?.root && e.startedAt) : undefined,
+    [tabs?.expanded, snapshot.entries, room?.project?.root],
   )
   const latestWrite = projectRuns?.find((e) => e.status === 'running' || e.status === 'stopping')
   const lastEdit =
@@ -254,7 +249,6 @@ export function Workspace({
     live[latestWrite.id]?.steps?.findLast(
       (step) => step.state !== 'running' && ['edit', 'move', 'delete'].includes(step.kind),
     )
-  const address = (!master && room ? addresses[room.id] : undefined) ?? defaultAddress
   const target = room && destination(room, address)
   const key = target?.key ?? ''
   const marks = useMemo(() => draftIndicators(slots, key), [slots, key])
@@ -262,7 +256,6 @@ export function Workspace({
   const to = master ? lead : snapshot.members.find(m => m.id === target?.id)
   const mentioned = useMemo(() => mentionedMembers(draft,team),[draft,team])
   const recipients = useMemo(() => mentioned.length ? mentioned : to ? [to] : [], [mentioned,to])
-  const focus = address.focus
   // The private draft stays put until it is sent. The displayed permissions
   // always belong to the conversation that will receive this message.
   const toGroup = leavesContact(focus, draft.mentions)
@@ -484,9 +477,8 @@ export function Workspace({
     if (mobile) setCollapsed(true)
     else if (id) localStorage.setItem('lastRoom', id)
     else localStorage.removeItem('lastRoom')
-    if (id !== room?.id) setInspection(undefined)
     setSelection({ id })
-  }, [mobile, room?.id])
+  }, [mobile])
 
   const locate = useCallback((roomId: string, entryId: string, details = false, passage?: Passage) => {
     const target = rooms.find(r => r.id === roomId)
@@ -605,7 +597,8 @@ export function Workspace({
       busy={busyMembers}
       phone={phone}
       open={page => {
-        if (page === 'project' && document.activeElement instanceof HTMLButtonElement)
+        if ((page === 'project' || (typeof page === 'object' && 'projectRoomId' in page)) &&
+            document.activeElement instanceof HTMLButtonElement)
           settingsOpener.current = document.activeElement
         setPopup(page)
       }}
@@ -643,7 +636,7 @@ export function Workspace({
     <Activity mode={settings ? 'hidden' : 'visible'}>
     <div
       className={'workspace' + (collapsed ? ' collapsed' : '') + (mobile ? ' mobile' : '')}
-      data-inspecting={(!!inspection && inspection.id === room?.id) || undefined}
+      data-inspecting={tabs?.expanded || undefined}
       onKeyDown={(event) => {
         if (mobile && event.key === 'Escape') setCollapsed(true)
       }}
@@ -653,7 +646,7 @@ export function Workspace({
       )}
       {sidebar}
       <main
-        inert={mobile && !collapsed}
+        inert={mobile && (!collapsed || !!tabs?.expanded)}
         data-starter={(!!team.length && !visible.length) || undefined}
       >
         <header>
@@ -701,19 +694,6 @@ export function Workspace({
               )}
             </div>
           </div>
-          {room?.project && room.project.kind !== 'folder' && !mobile && (
-            <button
-              className="icon diff-trigger"
-              aria-label="查看改动"
-              title="查看改动"
-              aria-pressed={inspection?.id === room.id}
-              onClick={() =>
-                setInspection(inspection?.id === room.id ? undefined : { id: room.id })
-              }
-            >
-              <PanelRight size={18} />
-            </button>
-          )}
           {room && !mobile && (
             <div className="project-controls">
               {collapsed && (!master || phone.active) && window.room.phone && (
@@ -722,19 +702,31 @@ export function Workspace({
               {!room.chat && leadPicker}
               {!master && !focus && team.length>1 &&
                 <ChatTrigger room={room} members={team} open={()=>setPopup('group')}/>}
-              <button
-                className={master ? 'scope-trigger' : 'icon team-settings'}
-                title={master ? room.name + "设置" : "项目设置"}
-                aria-label={master ? room.name + "设置" : "项目设置"}
+              {master && <button
+                className="scope-trigger"
+                title={room.name + "设置"}
+                aria-label={room.name + "设置"}
                 onClick={() => setPopup('settings')}
               >
-                <Sliders size={18} />{master && <span>助理设置</span>}
-              </button>
+                <Sliders size={18} /><span>助理设置</span>
+              </button>}
             </div>
           )}
           {!mobile && collapsed && (
             <button className="icon" title="设置" aria-label="设置" onClick={() => setPopup('preferences')}>
               <Gear size={18} />
+            </button>
+          )}
+          {!!inspector.panes.length && !tabs?.expanded && (
+            <button
+              ref={inspector.trigger}
+              className="icon inspector-toggle"
+              aria-label="打开右侧栏"
+              title="打开右侧栏"
+              aria-expanded={false}
+              onClick={() => inspector.show()}
+            >
+              <PanelRight size={18} />
             </button>
           )}
         </header>
@@ -836,6 +828,21 @@ export function Workspace({
                 members={snapshot.members}
                 live={live}
                 onQuote={quoteReply}
+                onCite={group && !focus?(row,again)=>{
+                  if(!row.messageId) return
+                  let next:Draft={...draft,refs:[...new Set([...(draft.refs??[]),row.messageId])]}
+                  if(again && row.post?.panel){
+                    for(const invited of row.post.panel.invited.toReversed()){
+                      const member=team.find(m=>m.id===invited.memberId && room.chat?.participants?.includes(m.id))
+                      if(!member || next.mentions?.some(m=>m.memberId===member.id)) continue
+                      const {text,mentions}=insertMention(next,{start:0,end:0},member)
+                      next={...next,text,mentions}
+                    }
+                    next.text+='请根据上轮结论再讨论一轮，聚焦仍未解决的问题。'
+                  }
+                  changeDraft(next)
+                  focusInput()
+                }:undefined}
                 onEdit={
                   hasDraft(draft)
                     ? undefined
@@ -909,14 +916,31 @@ export function Workspace({
           </div>
         )}
       </main>
-      {room && room.project?.kind !== 'folder' && inspection?.id === room.id && (
-        <ChangePanel
-          target={inspection}
-          key={room.id}
-          roomId={room.id}
+      {room && tabs && (
+        <Inspector
+          key={inspector.key}
+          state={inspector}
+          room={room}
+          entries={entries}
+          members={members}
+          dispatch={dispatch}
           completed={(projectRuns?.length ?? 0) - Number(!!latestWrite)}
           lastEdit={lastEdit}
-          onClose={() => setInspection(undefined)}
+          open={id => {
+            if (mobile || innerWidth < 1100) inspector.hide(false)
+            locate(room.id, id)
+          }}
+          cite={refs => {
+            changeDraft({
+              ...draft,
+              ...refs,
+              ...(refs.boardRefs && {
+                boardRefs: [...new Set([...(draft.boardRefs ?? []), ...refs.boardRefs])],
+              }),
+            })
+            if (mobile || innerWidth < 1100) inspector.hide(false)
+            focusInput()
+          }}
         />
       )}
       {popup === 'group' && room && !master && (

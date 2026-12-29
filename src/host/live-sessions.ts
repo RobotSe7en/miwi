@@ -18,8 +18,8 @@ export class LiveSessions {
   >()
 
   constructor(
-    private limit = 4,
-    private idleMs = 180_000,
+    private limit = 6,
+    private idleMs = 330_000,
   ) {}
 
   park(

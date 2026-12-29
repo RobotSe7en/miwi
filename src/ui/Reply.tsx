@@ -3,7 +3,7 @@ import { replyBlocks, inlineParts, proseBlocks, relativeFile } from './reply-blo
 import { CopyAction } from './controls'
 
 export const FileNavigation = createContext<
-  { root: string; inspect: (name: string) => void } | undefined
+  { root: string; open: (name: string) => void; inspect?: (name: string) => void } | undefined
 >(undefined)
 
 export function Inline({ text }: { text: string }) {
@@ -24,10 +24,10 @@ export function Inline({ text }: { text: string }) {
           return (
             <button
               className="file-link"
-              title={'查看改动 · ' + name}
-              aria-label={'查看 ' + name + ' 的改动'}
+              title={'打开文件 ' + name}
+              aria-label={'打开文件 ' + name}
               key={i}
-              onClick={() => navigation.inspect(name)}
+              onClick={() => navigation.open(name)}
             >
               <code>{part.text}</code>
             </button>

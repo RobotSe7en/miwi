@@ -1,3 +1,9 @@
+import {
+  referenceFields,
+  resourceInputs,
+  type GroupResources,
+  type ResourceHandlers,
+} from '../../app/ports.ts'
 import { collaborationAction, isChatRead } from '../../app/public.ts'
 import { ToolInputError, UnknownRecipient } from '../../app/ports.ts'
 import { z } from 'zod'
@@ -47,8 +53,46 @@ function action<T extends z.ZodObject>(
 }
 
 // Only the host chooses a room, sender and authority. All transports share this allowlist.
-export function leadActions(tools?: CollaborationTools, chats?: ProjectChats) {
-  const actions = tools ? collaborationTools(tools) : []
+const resourceHelp: Record<keyof ResourceHandlers, string> = {
+  dispatch_tasks:
+    '按本轮授权一次性分派实施任务。每项包含唯一 key、成员 memberId、title、instruction、可选 dependsOn 任务 key 数组。成员按依赖自动接力。',
+  read_task: '查看本批任务分工、进度、工作区、求助与交付。可填任务 key。',
+  read_delivery: '查看本批任务交付，按 key 选择。',
+  publish_progress: '用一句话更新当前实施任务的进度。',
+  request_help: '报告无法继续的具体问题并结束本轮，交给群负责人或用户解决。',
+  report_workspace:
+    '仅在已完成隔离并且不再写入原目录时报告 isolated 和分支；使用当前目录时报告 current。',
+  report_delivery:
+    '实际完成时报告 summary、提交号 commit、是否已集成 integrated 及清理 cleanup。多人分项可 pending，保留时写明 notes。',
+  read_message: '按 M 编号读取群消息原文。用 nextOffset 翻页。',
+  search_discussion: '按关键词搜索本群公开消息。可选 memberId，用户为 user。返回 M 编号。',
+  read_session: '按 memberId 查阅在本群发表的公开记录，用 nextCursor 续读。用户为 user。',
+  read_execution:
+    '列出成员答复 M 编号的公开执行步骤。指定 stepIndex 查看这次调用的参数、进展和结果。列表和结果用 nextOffset 翻页。',
+  read_board: '查阅本群消息板，按 version 或 section 选择。用 nextOffset 翻页。',
+  read_plan:
+    '查阅已发布的实施方案，按 version 或 Markdown 章节标题 section 选择。用 nextOffset 翻页。',
+  update_board:
+    '仅增量维护本群消息板。baseVersion 是当前版本。items 新增时不传 id，更新时保留 id。sources 填 M 编号。remove 是待删除条目编号。',
+  publish_plan:
+    '定稿本群实施方案。baseVersion 是最新方案版本，boardVersion 是当前消息板版本，无版本填 0。body 是可执行的完整 Markdown。',
+}
+function resourceActions({ handlers }: GroupResources) {
+  function bind<K extends keyof ResourceHandlers>(name: K) {
+    const perform = handlers[name]!
+    return action(name, resourceHelp[name], resourceInputs[name], (args) => perform(args))
+  }
+  return (Object.keys(handlers) as (keyof ResourceHandlers)[]).map(bind)
+}
+export function leadActions(
+  tools?: CollaborationTools,
+  chats?: ProjectChats,
+  resources?: GroupResources,
+) {
+  const actions = [
+    ...(tools ? collaborationTools(tools) : []),
+    ...(resources ? resourceActions(resources) : []),
+  ]
   if (!chats) return actions
   const project = z.string().trim().min(1).max(150).optional()
   const offset = z.int().nonnegative().optional()
@@ -86,21 +130,29 @@ export function leadActions(tools?: CollaborationTools, chats?: ProjectChats) {
 
 function collaborationTools(tools: CollaborationTools) {
   if ('mention' in tools) {
-    const explore = tools.explore
+    const roster = tools.chair?.roster ?? tools.roster
+    const ids = tools.chair?.ids ?? tools.memberIds
+    const explore =
+      tools.explore ??
+      (tools.chair
+        ? async () => {
+            throw new ToolInputError('本轮不能再邀请重新构思。')
+          }
+        : undefined)
     return [
       action(
         'mention_member',
         (tools.followupFrom
-          ? '只追问一人。text 写问题，quote 必须原样摘录' +
-            (tools.followupFrom === 'response' ? '上一次的回应' : '原问题或一条公开意见') +
-            '。'
+          ? '只在本轮允许时追问一人。text 写问题，quote 按当前轮次要求原样摘录。'
           : '向群内另一位成员发消息。text 只写给对方的内容。quote 可摘录收到的原文或随附引用。') +
-          '仅可转交一次。使用下表第一列的 memberId。\n' +
-          tools.roster,
+          '可用 refs 引用 M 编号，boardRefs 引用消息板条目，planVersion 引用方案，fresh 请求新会话。仅可转交一次。使用下表第一列的 memberId。\n' +
+          roster,
         z.strictObject({
-          memberId: z.enum(tools.memberIds),
+          memberId: z.enum(ids),
           text: tools.followupFrom ? text.max(600) : text,
-          quote: tools.followupFrom ? text.max(1000) : text.optional(),
+          quote: tools.followupFrom ? text.max(1000).optional() : text.optional(),
+          ...referenceFields,
+          fresh: z.boolean().optional(),
         }),
         (args) => tools.mention(args),
       ),
@@ -109,8 +161,8 @@ function collaborationTools(tools: CollaborationTools) {
             action(
               'explore_alternative',
               '思路雷同时请一位受邀者在新会话中重新构思。仅指定 memberId，不能传入任何方案或暗示。与追问二选一。\n' +
-                tools.roster,
-              z.strictObject({ memberId: z.enum(tools.memberIds) }),
+                roster,
+              z.strictObject({ memberId: z.enum(ids) }),
               ({ memberId }) => explore(memberId),
             ),
           ]

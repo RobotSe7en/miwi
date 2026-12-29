@@ -13,6 +13,8 @@ import './panels.css'
 import './team.css'
 import './settings.css'
 import './mobile.css'
+import './group.css'
+import './inspector.css'
 
 if (!window.room?.mobile && navigator.platform.startsWith('Mac')) {
   document.documentElement.classList.add('mac')

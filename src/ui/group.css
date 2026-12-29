@@ -1,0 +1,58 @@
+.group-context,.group-message-id,.group-citations button {
+  display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px;
+  font-size:12px; color:var(--muted); background:transparent; border:none; border-radius:14px;
+  min-height:29px; padding:0 9px;
+}
+.group-context:hover,.group-message-id:hover,
+.group-citations button,.group-panel button.icon:hover { background:var(--tint); color:var(--ink); }
+.compose-routing .select-control { flex:none; width:75px; }
+.compose-routing .select-control > svg { right:4px; }
+.select-control > .group-context {
+  min-height:35px; padding:0 19px 0 4px; font-size:13px; font-weight:400;
+  border-radius:var(--button-radius);
+}
+.group-message-id,.group-question-id,.board-key,.board-links button,.group-version { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
+.group-message-id { padding:0 5px; min-height:20px; border-radius:var(--button-radius); }
+.group-question-id { display:block; margin-bottom:2px; }
+.group-citations { display:flex; gap:6px; flex-wrap:wrap; margin:0 7px 8px; }
+.group-citations button { max-width:100%; overflow-wrap:anywhere; }
+.task-label { font-size:13px; color:var(--muted); line-height:1.6; margin:5px 0 9px; overflow-wrap:anywhere; }
+.task-label strong { color:var(--ink); }
+.group-panel { padding:0 19px; font-size:14px; overflow-wrap:anywhere; }
+.group-scroll { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:0 2px 26px; }
+.group-version { display:flex; align-items:center; gap:10px; min-height:32px; margin:2px 0 11px; }
+.group-version select { font-size:12px; border-radius:12px; background:var(--canvas); border:1px solid var(--line); padding:4px 6px; }
+.board-goal { padding:12px 14px 16px; background:var(--sidebar); border-radius:15px; margin:0 0 9px; }
+.group-panel h3 { display:flex; gap:7px; align-items:center; min-height:28px; font-size:14px; font-weight:600; }
+.group-panel h3 small { font-weight:450; color:var(--muted); }
+.group-panel h3 .icon { margin-left:auto; width:26px; height:26px; color:var(--muted); }
+.group-panel p { white-space:pre-wrap; line-height:1.65; margin:5px 0 0; user-select:text; }
+.board-section { padding:11px 3px; border-bottom:1px solid var(--line); }
+.board-item { margin:9px 0; }
+.board-key { display:inline-block; padding:2px 6px; margin-right:8px; border-radius:7px; line-height:1.4; background:var(--sidebar); }
+.board-links { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px; }
+.board-links button,.task-batch { font-size:12px; padding:3px 1px; color:var(--muted); }
+.board-links button:hover,.group-version button:hover,.board-task h3 button:hover,.task-batch:hover { color:var(--ink); text-decoration:underline; }
+.confirmed,.board-task [data-state=integrated],.board-task [data-state=delivered] { color:var(--green); }
+.confirmed { display:inline-flex; align-items:center; gap:3px; font-size:12px; }
+.board-editor textarea { width:100%; min-height:80px; field-sizing:content; background:var(--canvas); border:1px solid var(--line); border-radius:10px; padding:10px; resize:vertical; margin:8px 0; }
+.board-editor .row { justify-content:end; font-size:13px; }
+.board-editor .row > button { border-radius:var(--button-radius); line-height:19px; }
+.board-editor .row > button:first-child { padding-inline:5px; }
+.group-empty { padding:18vh 15px 0; text-align:center; color:var(--muted); font-size:13px; }
+.group-empty strong { color:var(--ink); font-weight:550; font-size:15px; }
+.board-plan h2 { font-size:18px; margin-bottom:15px; }
+.board-plan .body-text { font-size:14px; line-height:1.65; user-select:text; }
+.group-bottom { display:flex; gap:9px; align-items:center; justify-content:flex-end; border-top:1px solid var(--line); padding:16px 0 22px; }
+.task-batch { margin-top:10px; }
+.board-task { padding:12px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.board-task > span { font-size:12px; color:var(--muted); }
+.board-task h3 { justify-content:space-between; }
+.board-task h3 button { font-weight:590; text-align:left; overflow-wrap:anywhere; }
+.board-task h3 small { flex:none; }
+.board-task [data-state=failed],.board-task [data-state=blocked],.board-task [data-state=unknown] { color:var(--warning); }
+.board-task details { padding:7px 0 2px; color:var(--muted); font-size:12px; }
+.board-task summary { cursor:pointer; }
+.mobile .group-panel button { min-height:44px; }
+.mobile .group-panel .icon { min-width:44px; }
+.mobile .group-context { min-height:44px; }

@@ -182,17 +182,6 @@ export function memberBrand(member: Pick<Member, 'id' | 'driver' | 'description'
   return 'terminal'
 }
 
-export function lastActivity(timestamp: number | Date, now: Date | number = new Date()) {
-  const date = new Date(timestamp)
-  const today = new Date(now)
-  if (date.toDateString() === today.toDateString()) return date.toTimeString().slice(0, 5)
-  // A local calendar day may have 23 or 25 hours.
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 12)
-  if (date.toDateString() === yesterday.toDateString()) return '昨天'
-  const year = date.getFullYear() === today.getFullYear() ? '' : date.getFullYear() + '/'
-  return year + (date.getMonth() + 1) + '/' + date.getDate()
-}
-
 export { repositoryLabels } from '../app/public.ts'
 
 export function projectMembers(members: Member[], room?: Room) {
@@ -505,11 +494,6 @@ function titleQualifiers(threads: Thread[], people: Map<string, Member>) {
         const member = people.get(id)
         if (member) values.add(role(member.name))
       }
-      const date = new Date(room.createdAt)
-      const day = [date.getFullYear(), date.getMonth()+1, date.getDate()].join('/')
-      const time = date.toTimeString().slice(0,5)
-      values.add(time)
-      values.add(day + ' ' + time)
       for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
       return [...values]
     })

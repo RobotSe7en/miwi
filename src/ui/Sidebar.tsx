@@ -1,7 +1,7 @@
 import { useCallback, useContext, type ReactNode, type RefObject, useState, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   ChevronRight, ChevronDown, CircleX, SquarePen, LoaderCircle, Clock3, Square, FolderOpen,
-  MessageCircleQuestion, ShieldAlert, CircleAlert, MessagesSquare, MessageSquare, Search, Plus, Companion, Gear, Link2,
+  MessageCircleQuestion, ShieldAlert, CircleAlert, MessagesSquare, MessageSquare, Search, Ellipsis, Plus, Companion, Gear, Link2,
 } from './icons'
 import { isCoordinator, labelsFor, teamIds } from '../app/public'
 import type { Member, PhoneState, Room } from '../app/public'
@@ -11,11 +11,11 @@ import { PairTrigger } from './PairDialog'
 import { ProjectMenu } from './ProjectMenu'
 import {
   compactHistory, ongoingStatus, type RunningStatus, type SearchPosition, reconcileSearch,
-  type ChatActivity, type threadGroups, lastActivity, sidebarProjects, searchTargets, preferredThread, memberSubtitle,
+  type ChatActivity, type threadGroups, sidebarProjects, searchTargets, preferredThread, memberSubtitle,
 } from './workspace-view'
 
 export type Popup =
-  'group' | 'pair' | 'project' | 'member' | 'lead' | 'rename' | 'settings' | 'preferences' | 'newAssistant' | Member
+  'group' | 'pair' | 'project' | 'member' | 'lead' | 'rename' | 'settings' | 'preferences' | 'newAssistant' | Member | { projectRoomId: string }
 
 function DraftDot() {
   return <span className="draft-dot" role="img" aria-label="有未发草稿" title="有未发草稿" />
@@ -310,6 +310,7 @@ export function Sidebar({
           </div>}
           {groups.map(group => {
             const { key, label, threads } = group
+            const coordinators = [...new Set(threads.flatMap(t => owners.get(t.room.id) ?? []))]
             const closed = !(pinnedExpanded.has(key) || transientOpen === key)
             const current = threads.find(t => t.room === room)
             const target = preferredThread(group, room, rememberedThread)
@@ -342,6 +343,7 @@ export function Sidebar({
               <div className="project-row" data-current={!!current || undefined}>
                 <button className="repo-name" title={assistantNames.has(label) ? '项目 · ' + label : label}
                   aria-label={assistantNames.has(label) ? '项目 ' + label : label} aria-current={rootSelected || undefined}
+                  aria-description={coordinators.length ? '由' + coordinators.join('、') + '协调' : undefined}
                   aria-expanded={expandable ? !closed : undefined}
                   onClick={() => {
                     if (current && expandable && (!focus || target.singleChats.length)) expand(key, closed)
@@ -362,8 +364,11 @@ export function Sidebar({
                     threads={closed ? threads : target.main ? [target.main] : []}
                     permission={closed ? threads.some(t=>permissionRooms.has(t.room.id)) :
                       permissionTargets.has(draftKey(target.room.id,''))}
-                    linked={[...new Set(threads.flatMap(t=>owners.get(t.room.id) ?? []))].join('、')}
                     draft={closed ? marks.hasProjectDraft(threads) : marks.hasSlotDraft(target.room.id,'')} />}
+                </button>
+                <button className="icon project-settings" aria-label={label + '的项目设置'}
+                  title="项目设置" onClick={() => open({ projectRoomId: target.room.id })}>
+                  <Ellipsis size={17} />
                 </button>
                 <button className="icon new-chat" aria-label={'在'+label+'中新建聊天'}
                   title="新建聊天" onClick={() => newThread(target.room)}>
@@ -405,7 +410,6 @@ export function Sidebar({
                     <Activity threads={status ? [status] : []} permission={permission}
                       linked={t.contact ? undefined : owners.get(t.room.id)?.join('、')} />
                     {draft && (t.qualifier ? <DraftDot /> : <small className="draft-flag">草稿</small>)}
-                    {status?.hasEntries && !status.active && !draft && status.timestamp > 1 && <time>{lastActivity(status.timestamp)}</time>}
                     {t.qualifier && !numbered && <small className="qualifier truncate">{t.qualifier}</small>}
                   </button>
                 })}

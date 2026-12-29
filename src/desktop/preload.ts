@@ -47,6 +47,7 @@ const api: RoomAPI = {
   },
   subscribe: (receive) => subscribe('room:changed', receive),
   subscribeLive: (receive) => subscribe('room:live', receive),
+  groupVersion:(roomId,kind,version)=>ipcRenderer.invoke('room:groupVersion',roomId,kind,version),
   steps: (entryId) => ipcRenderer.invoke('room:steps', entryId),
   answer: (entryId, allow, requestId) =>
     ipcRenderer.invoke('room:answer', entryId, allow, requestId),
@@ -54,6 +55,7 @@ const api: RoomAPI = {
   models: (memberId) => ipcRenderer.invoke('room:models', memberId),
   chooseDirectory: () => ipcRenderer.invoke('room:choose', 'openDirectory'),
   chooseExecutable: () => ipcRenderer.invoke('room:choose', 'openFile'),
+  projectItem: (roomId, path) => ipcRenderer.invoke('room:projectItem', roomId, path),
   changes: (roomId, file) => ipcRenderer.invoke('room:changes', roomId, file),
   refresh: (roomId) => ipcRenderer.invoke('room:refresh', roomId),
   inspect: (path) => ipcRenderer.invoke('room:inspect', path),

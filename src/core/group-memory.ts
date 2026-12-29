@@ -1,3 +1,4 @@
+import { nativeReadOnly } from './scheduling.ts'
 import type { Entry, GroupPlan, Member, Room, Snapshot } from './model.ts'
 import { messageApproval } from './approval.ts'
 import { visibleReply } from './message-text.ts'
@@ -16,7 +17,12 @@ export interface GroupMaterial {
 // routing transaction, its tools, or another person's opinion into a blind turn.
 function activity(row: Entry) {
   if (!row.post?.group) return
+  if (row.task) return 'task-' + row.task.workId + '-' + row.task.phase
+  if (row.post.implementation) return 'implementation-' + row.id
   switch (row.role) {
+    case 'moderate':
+    case 'conclude':
+      return 'chair-' + row.post.panel!.rootId
     case 'arrange':
       return 'coordination'
     case 'opinion':
@@ -51,9 +57,20 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
   let generation = entry.id
   let previous: Entry | undefined
   let append = false
+  const topic = entry.post?.panel?.rootId ?? entry.post?.id
   for (let i = entries.length - 1; i >= 0; i--) {
     const row = entries[i]!
     if (row.id === entry.id || row.status === 'queued' || !eligible(row)) continue
+    const sameTopic = (row.post?.panel?.rootId ?? row.post?.id) === topic
+    if (!sameTopic && entry.post?.context) break
+    if (!sameTopic && row.post?.context === 'independent') continue
+    if (
+      entry.role === 'respond' &&
+      entry.post?.context === 'fresh' &&
+      row.post?.context !== 'fresh'
+    )
+      break
+    if (nativeReadOnly(row, member) !== nativeReadOnly(entry, member)) break
     if (
       row.status !== 'done' ||
       row.actor?.version !== entry.actor?.version ||
@@ -68,6 +85,7 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
       break
     generation = row.id
     append = true
+    if (row.post?.context === 'fresh') break
   }
   const key = ['group', since, kind, generation].join('-')
   return { key, append, previous }
@@ -90,10 +108,12 @@ export function groupMaterials(entry: Entry, state: Snapshot) {
   if (!entry.post?.group || entry.post.authority !== (room.authority?.seq ?? 0)) return []
   const joined = room.chat.joined?.[entry.memberId]
   const materials: GroupMaterial[] = []
+  if (entry.post.context) return materials
   const users = new Set<string>()
   const members = new Map(state.members.map((m) => [m.id, m]))
   for (const row of state.entries) {
     if (
+      row.post?.context === 'independent' ||
       row.roomId !== entry.roomId ||
       row.status !== 'done' ||
       !row.post ||
@@ -143,8 +163,7 @@ export function groupMaterials(entry: Entry, state: Snapshot) {
       (!users.has(origin) && !row.post.sender)
     )
       continue
-    if (row.post.panel && row.post.sender && row.role !== 'conclude')
-      continue
+    if (row.post.panel && row.post.sender && row.role !== 'conclude') continue
     if (
       (row.role === 'moderate' || row.role === 'conclude') &&
       state.entries.some((e) => e.post?.sender?.entryId === row.id)

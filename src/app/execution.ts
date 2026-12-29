@@ -15,6 +15,18 @@ export class Execution {
     private stream?: (event: OutputEvent) => void,
   ) {}
 
+  lookup(name:string,sources:NonNullable<ExecutionStep['sources']>){
+    // Some transports only report the invocation through the local tool.
+    for(const [id,index] of this.positions){
+      const step=this.steps[index]!
+      if(step.state==='running' && step.tool===name && !step.sources){
+        this.update({id,state:'running',sources,matches:sources.length})
+        return
+      }
+    }
+    this.update({id:'lookup-'+crypto.randomUUID(),state:'done',kind:'tool',detail:name,sources,matches:sources.length})
+  }
+
   update({ id, counts, outputDelta, ...patch }: StepUpdate, now = Date.now()) {
     const index = this.positions.get(id) ?? this.steps.length
     const previous = this.steps[index]
@@ -87,6 +99,7 @@ export class Execution {
       previous.tool !== step.tool ||
       previous.parameters !== step.parameters ||
       previous.restricted !== step.restricted ||
+      previous.sources !== step.sources ||
       previous.progressLog !== step.progressLog ||
       previous.progress !== step.progress ||
       previous.detail !== step.detail ||

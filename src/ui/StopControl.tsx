@@ -22,16 +22,16 @@ export function StopControl({
 }) {
   const list = useRef<HTMLDivElement>(null)
   const choices = [
-    ...new Map(active.map((run) => [discussionId(run.entry) ?? run.entry.id, run])).values(),
+    ...new Map(active.map((run) => [run.entry.task?.batchId ?? discussionId(run.entry) ?? run.entry.id, run])).values(),
   ]
   const target = choices.length === 1 ? choices[0] : undefined
   const targetName = target && recipientId && recipientId !== target.member.id
-    ? discussionId(target.entry) ? '本轮讨论' : target.member.name
+    ? target.entry.task?'本批实施':discussionId(target.entry) ? '本轮讨论' : target.member.name
     : undefined
   const waiting = pending || choices.every(({ entry }) => entry.status === 'stopping')
   const label = waiting ? '正在停止' : '停止'
   const description = target
-    ? label + (discussionId(target.entry) ? '本轮讨论' : ' ' + target.member.name)
+    ? label + (target.entry.task?'本批实施':discussionId(target.entry) ? '本轮讨论' : ' ' + target.member.name)
     : '选择要停止的回复'
   function stop(entry: Entry) {
     list.current?.hidePopover()

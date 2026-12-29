@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { RefreshCw, X } from './icons'
+import { FileCode2, RefreshCw } from './icons'
 import type { ChangeSet, ExecutionStep } from '../app/public'
-import { Dialog, errorMessage, Failure } from './controls'
+import { errorMessage, Failure } from './controls'
 import { Diff } from './Diff'
 import { nextSelection } from './diff-view'
 
@@ -10,15 +10,14 @@ export function ChangePanel({
   target,
   completed,
   lastEdit,
-  onClose,
+  openFile,
 }: {
   target: { file?: string }
   roomId: string
   completed: number
   lastEdit?: ExecutionStep
-  onClose: () => void
+  openFile: (path: string) => void
 }) {
-  const [wide, setWide] = useState(() => matchMedia('(min-width: 1100px)').matches)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = useMemo(
@@ -37,18 +36,6 @@ export function ChangePanel({
   const needsFile = changes?.singleFile && changes.selectedFile !== selectedFile
   const pending = !error && (view?.loaded !== refresh || !!needsFile)
   const inFlight = useRef<Promise<ChangeSet> | null>(null)
-  const inspector = useRef<HTMLElement>(null)
-
-  useLayoutEffect(() => {
-    const panel = inspector.current
-    if (!panel) return
-    const opener = document.activeElement
-    panel.focus({ preventScroll: true })
-    return () => {
-      if (panel.contains(document.activeElement) && opener instanceof HTMLElement)
-        opener.focus({ preventScroll: true })
-    }
-  }, [wide, target])
 
   // Only the latest effect survives the wait for the previous Git read.
   // Switching between cached patches doesn't schedule a read.
@@ -88,32 +75,39 @@ export function ChangePanel({
     }
   }, [roomId, refresh, changes?.singleFile ? selectedFile : undefined, needsFile])
   useEffect(() => {
-    const refresh = () => setRevision((v) => v + 1)
-    window.addEventListener('focus', refresh)
-    const query = matchMedia('(min-width: 1100px)')
-    const update = () => setWide(query.matches)
-    query.addEventListener('change', update)
-    return () => {
-      window.removeEventListener('focus', refresh)
-      query.removeEventListener('change', update)
-    }
+    const reload = () => setRevision((v) => v + 1)
+    // React reactivates the tab's effects when it becomes visible again.
+    if (view?.loaded === refresh) reload()
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
   }, [roomId])
 
-  const title = '工作区改动'
-  const actions = (
-    <button
-      type="button"
-      className="icon"
-      title="刷新改动"
-      aria-label="刷新改动"
-      disabled={pending}
-      onClick={() => setRevision((n) => n + 1)}
-    >
-      <RefreshCw size={15} className={pending ? 'spin' : ''} />
-    </button>
-  )
-  const content = (
-    <>
+  return (
+    <div className="change-panel">
+      <div className="inspector-heading">
+        <strong>工作区改动</strong>
+        {selectedFile && (
+          <button
+            type="button"
+            className="icon"
+            title={'打开文件 ' + selectedFile}
+            aria-label={'打开文件 ' + selectedFile}
+            onClick={() => openFile(selectedFile)}
+          >
+            <FileCode2 size={16} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon"
+          title="刷新改动"
+          aria-label="刷新改动"
+          disabled={pending}
+          onClick={() => setRevision((n) => n + 1)}
+        >
+          <RefreshCw size={15} className={pending ? 'spin' : ''} />
+        </button>
+      </div>
       {pending && !changes && (
         <p role="status" className="hint">
           正在读取工作区…
@@ -129,32 +123,6 @@ export function ChangePanel({
           onSelectFile={(file) => setView((v) => v && { ...v, target, file, external: false })}
         />
       )}
-    </>
-  )
-  if (!wide)
-    return (
-      <Dialog wide title={title} onClose={onClose} actions={actions}>
-        {content}
-      </Dialog>
-    )
-  return (
-    <section
-      ref={inspector}
-      tabIndex={-1}
-      className="inspector"
-      aria-label={title}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose()
-      }}
-    >
-      <div className="inspector-tools">
-        <strong>{title}</strong>
-        {actions}
-        <button type="button" className="icon" aria-label="关闭" onClick={onClose}>
-          <X size={18} />
-        </button>
-      </div>
-      {content}
-    </section>
+    </div>
   )
 }

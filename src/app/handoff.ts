@@ -25,8 +25,7 @@ export function readPlan(row: Entry, state: Snapshot, text: string): GroupPlan |
   const input = decision.safeParse(parsed)
   if (!input.success) return
   const { mode, workspace, context, sources } = input.data
-  if ((panel.invited.length === 1) !== (mode === 'forward'))
-    return
+  if ((panel.invited.length === 1) !== (mode === 'forward')) return
   const plan: GroupPlan = { mode, workspace }
   if (context) plan.context = context
   if (sources?.length) {
@@ -69,6 +68,10 @@ export function coordinatorNotes(row: Entry, state: Snapshot, last?: Entry) {
     ...materials.slice(start).map((material, i) =>
       JSON.stringify({
         编号: start + i + 1,
+        原文:
+          material.source.part === 'text'
+            ? state.entries.find((e) => e.id === material.source.entryId)?.questionId
+            : state.entries.find((e) => e.id === material.source.entryId)?.messageId,
         来源: material.kind,
         发言人: material.author,
         内容: shorten(material.text, 1100),

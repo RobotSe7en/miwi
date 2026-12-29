@@ -5,7 +5,7 @@ import { createServer, type Socket } from 'node:net'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { join, delimiter } from 'node:path'
-import type { CollaborationTools, ProjectChats } from '../app/ports.ts'
+import type { CollaborationTools, ProjectChats, GroupResources } from '../app/ports.ts'
 import { isChatRead } from '../app/public.ts'
 import { leadActions } from '../harnesses/shared/lead-tools.ts'
 
@@ -51,7 +51,15 @@ async function response(line: string, actions?: ReturnType<typeof leadActions>) 
         name,
         description,
         inputSchema: input.toJSONSchema(),
-        ...(isChatRead(name) && {
+        ...((isChatRead(name) ||
+          [
+            'read_message',
+            'read_board',
+            'read_plan',
+            'read_session',
+            'read_execution',
+            'search_discussion',
+          ].includes(name)) && {
           annotations: {
             readOnlyHint: true,
             destructiveHint: false,
@@ -91,18 +99,25 @@ function definition(tools?: CollaborationTools) {
       roster: tools.roster,
       ids: tools.projectIds ?? [],
     }
+  if ('mention' in tools && tools.chair) return { kind: 'chair', ...tools.chair }
   if ('mention' in tools && !tools.followupFrom && !tools.explore)
     return { kind: 'group', roster: tools.roster, ids: tools.memberIds }
 }
 
 // At the end of a turn seal the listener and remove the bootstrap file.
 // Only an already authenticated stdio client may survive to the next turn.
-export async function toolBridge(root: string, tools?: CollaborationTools, chats?: ProjectChats) {
+export async function toolBridge(
+  root: string,
+  tools?: CollaborationTools,
+  chats?: ProjectChats,
+  resources?: GroupResources,
+) {
   const command = await nodePath()
   if (!command) return
-  let actions: ReturnType<typeof leadActions> | undefined = leadActions(tools, chats)
+  let actions: ReturnType<typeof leadActions> | undefined = leadActions(tools, chats, resources)
   const stable = definition(tools)
   const scope = chats?.scope
+  const groupScope = resources?.scope
   const dir = await mkdtemp(join(root, 'tools-')).catch(() => undefined)
   if (!dir) return
   const key = randomUUID()
@@ -152,7 +167,7 @@ export async function toolBridge(root: string, tools?: CollaborationTools, chats
     void seal().catch(() => connected?.destroy())
     return true
   }
-  const attach = (next?: CollaborationTools, history?: ProjectChats) => {
+  const attach = (next?: CollaborationTools, history?: ProjectChats, records?: GroupResources) => {
     const fresh = definition(next)
     if (
       !sealed ||
@@ -161,13 +176,14 @@ export async function toolBridge(root: string, tools?: CollaborationTools, chats
       !stable ||
       !fresh ||
       scope !== history?.scope ||
+      groupScope !== records?.scope ||
       stable.kind !== fresh.kind ||
       stable.roster !== fresh.roster ||
       stable.ids.length !== fresh.ids.length ||
       stable.ids.some((id, i) => id !== fresh.ids[i])
     )
       return false
-    actions = leadActions(next, history)
+    actions = leadActions(next, history, records)
     connected!.ref()
     return true
   }

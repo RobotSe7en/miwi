@@ -321,7 +321,7 @@ test('项目讨论的追问沿用发言人原工作区并遵守调度，纯文�
     const room = next.rooms[0]!
     if (mode === 'same') {
       expect(answer.project?.root).toBe('/repo')
-      expect(nextReady([{ ...second!, status: 'running' }, answer], s.members)).toBeUndefined()
+      expect(nextReady([{ ...second!, status: 'running' }, answer], s.members)).toBe(answer)
     } else expect(answer.project).toBeUndefined()
     const previous = actorSession(first!, room, s.members[1]!, next.entries)
     const session = actorSession(answer, room, s.members[1]!, next.entries)

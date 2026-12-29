@@ -26,6 +26,7 @@ export function setupChats(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY, roomId TEXT NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS deliveries(entryId TEXT PRIMARY KEY, postId TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS group_plans(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS group_tasks(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS inference(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
   `)
 }

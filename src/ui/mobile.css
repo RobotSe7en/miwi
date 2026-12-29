@@ -112,7 +112,7 @@
 .mobile main[data-starter] footer { flex: none; }
 .mobile .starter { margin-block: auto; text-align: center; }
 .mobile footer { padding: 5px var(--gutter) var(--bottom); }
-.mobile .composer { padding: 11px 9px 8px; border-radius: 26px; }
+.mobile .composer { padding: 11px 9px 8px; border-radius: 20px; }
 .mobile main .composer :is(textarea,.mention-mirror) {
   font-size: 16px;
   padding-inline: 7px;

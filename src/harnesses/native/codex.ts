@@ -54,7 +54,7 @@ export const codex: Protocol = (wire, member, job) => {
   // A reviewer by itself does not constrain a previously unrestricted thread.
   // Set both parts of the preset once, then keep the server's resolved roots
   // and network settings on turn/start.
-  const sandbox = full ? 'danger-full-access' : 'workspace-write'
+  const sandbox = job?.readOnly ? 'read-only' : full ? 'danger-full-access' : 'workspace-write'
   const { request, received } = requests(wire.send)
   let threadId: string | undefined
   let model: string | undefined
@@ -218,7 +218,7 @@ export const codex: Protocol = (wire, member, job) => {
             Array.isArray(schema.properties) || Object.keys(schema.properties).length ||
             Object.keys(schema).some(k => k !== 'type' && k !== 'properties')) return answer(false)
           const tools = job.coordination ?? job.participation ?? job.group
-          const action = leadActions(tools, job.projectChats).find(t => t.name === meta.tool_name)
+          const action = leadActions(tools, job.projectChats,job.resources).find(t => t.name === meta.tool_name)
           const input = action?.input.safeParse(meta.tool_params)
           if (!action || !input?.success) return answer(false)
           const label = permissionLabel(job.coordination ?? job.group, action.name, input.data, job.projectChats)
@@ -258,6 +258,7 @@ export const codex: Protocol = (wire, member, job) => {
         detailed = false
         return startTurn()
       }
+      if (error && id === 3 && resume) job?.onResumeRejected?.()
       if (error && id === 4) job?.onNative?.({ state: 'failed' })
       if (error?.message?.includes('sandbox helper failed'))
         return wire.fail('当前系统无法启动 Codex 沙箱，尚未执行')
@@ -283,16 +284,17 @@ export const codex: Protocol = (wire, member, job) => {
           return wire.fail('Codex 不支持所选审批方式，消息未发送')
         return request(3, resume ? 'thread/resume' : 'thread/start', {
           ...policy,
-          ...(policy && { sandbox }),
+          ...((policy || job.readOnly) && { sandbox }),
           ...(resume ? { threadId: resume, excludeTurns: true } : {}),
           cwd: job.cwd,
           model: member.model || undefined,
           ...(job.mcp ? { config: { mcp_servers: { wim: job.mcp } } } : {}),
         })
       } else if (id === 3 && job) {
+        if (job.readOnly && r.sandbox?.type!=='readOnly') return wire.fail('Codex 未采用只读工作区，未发送讨论请求')
         if (policy && (
           r.approvalPolicy !== policy.approvalPolicy ||
-          r.sandbox?.type !== (full ? 'dangerFullAccess' : 'workspaceWrite') ||
+          r.sandbox?.type !== (job.readOnly?'readOnly':full ? 'dangerFullAccess' : 'workspaceWrite') ||
           (policy.approvalsReviewer !== undefined && r.approvalsReviewer !== policy.approvalsReviewer)
         )) return wire.fail('Codex 未采用所选审批方式，消息未发送')
         if (member.model && r.model && member.model !== r.model)

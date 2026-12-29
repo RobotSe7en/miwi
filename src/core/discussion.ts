@@ -1,11 +1,27 @@
 import { messageEntry } from './chat.ts'
-import type { Entry, Member, Post, Quotation, Room, Snapshot, GroupPlan } from './model.ts'
+import type {
+  Entry,
+  Member,
+  Post,
+  Quotation,
+  Room,
+  Snapshot,
+  GroupPlan,
+  References,
+} from './model.ts'
 import { visibleReply } from './message-text.ts'
 import { authorName, recipient } from './routing.ts'
 import { stop } from './turns.ts'
 
 export type Followup =
-  | { kind: 'question'; memberId: string; text: string; quote: Quotation }
+  | {
+      kind: 'question'
+      memberId: string
+      text: string
+      quote?: Quotation
+      references?: References
+      fresh?: boolean
+    }
   | { kind: 'alternative'; memberId: string }
 export const maxQuestions = 2
 
@@ -59,7 +75,12 @@ export function discussionCandidates(entry: Entry, entries: Entry[]) {
   )
     return []
   const asked = new Set<string>()
+  const absent = new Set<string>()
   for (const row of entries) {
+    if (row.post?.panel?.rootId === panel.rootId && row.role === 'opinion') {
+      if (row.inference?.absent) absent.add(row.memberId)
+      else absent.delete(row.memberId)
+    }
     if (
       row.post?.panel?.rootId !== panel.rootId ||
       (row.role !== 'respond' && row.role !== 'alternative')
@@ -69,7 +90,9 @@ export function discussionCandidates(entry: Entry, entries: Entry[]) {
     asked.add(row.memberId)
   }
   if (asked.size >= maxQuestions) return []
-  return panel.invited.map((m) => m.memberId).filter((id) => id !== panel.ownerId && !asked.has(id))
+  return panel.invited
+    .map((m) => m.memberId)
+    .filter((id) => id !== panel.ownerId && !asked.has(id) && !absent.has(id))
 }
 
 // The owner chooses how to collaborate. Only the sender chooses who takes part.
@@ -131,6 +154,16 @@ export function panelCurrent(entry: Entry, room: Room, members: Member[]) {
 
 export function canRetryPanel(entry: Entry, room: Room, members: Member[], entries: Entry[]) {
   if (!panelCurrent(entry, room, members)) return false
+  if (
+    entry.inference?.absent &&
+    entries.some(
+      (e) =>
+        e.post?.panel?.rootId === entry.post?.panel?.rootId &&
+        (e.role === 'moderate' || e.role === 'conclude') &&
+        e.createdAt >= entry.updatedAt,
+    )
+  )
+    return false
   if (entry.role === 'opinion' && entry.status === 'stopped')
     return interruptedOpinions(entries, entry).at(-1) === entry
   return (
@@ -194,7 +227,13 @@ export function advanceDiscussion(
 ): Snapshot {
   const post = entry.post
   const panel = post?.panel
-  if (!post || !panel || entry.status !== 'done' || entry.role === 'individual') return state
+  if (
+    !post ||
+    !panel ||
+    (entry.status !== 'done' && !entry.inference?.absent) ||
+    entry.role === 'individual'
+  )
+    return state
   const room = state.rooms.find((r) => r.id === entry.roomId)
   if (!room || !panelCurrent(entry, room, state.members)) return state
   const owner = recipient(state.members, panel.ownerId)
@@ -218,7 +257,12 @@ export function advanceDiscussion(
       // A targeted reply may continue its author's workspace, never another
       // directory or a project that the first turn did not have.
       if (!discussionParent(row, state.entries)) row.project = undefined
-    } else if ((role !== 'individual' && role !== 'opinion') || !plan.workspace)
+    } else if (
+      !plan.workspace ||
+      role === 'alternative' ||
+      ((role === 'moderate' || role === 'conclude') &&
+        state.entries.some((e) => e.post?.panel?.rootId === panel.rootId && e.status === 'unknown'))
+    )
       row.project = undefined
     return row
   }
@@ -231,12 +275,17 @@ export function advanceDiscussion(
       )
     }
     case 'opinion': {
-      const received = new Set(
-        state.entries
-          .filter((e) => e.post?.id === post.id && e.role === 'opinion' && e.status === 'done')
-          .map((e) => e.memberId),
+      const latest = new Map<string, Entry>()
+      for (const row of state.entries)
+        if (row.post?.id === post.id && row.role === 'opinion') latest.set(row.memberId, row)
+      const received = [...latest.values()]
+      if (
+        received.length === panel.invited.length &&
+        received.some((e) => e.status === 'done') &&
+        received.every(
+          (e) => e.status === 'done' || (e.inference?.absent && e.status !== 'stopping'),
+        )
       )
-      if (panel.invited.every((m) => received.has(m.memberId)))
         return append(delivery(owner, 'moderate'))
       return state
     }
@@ -256,6 +305,8 @@ export function advanceDiscussion(
         groupVersion: post.groupVersion,
         panel,
         sender,
+        context: followup.kind === 'question' && followup.fresh ? ('fresh' as const) : post.context,
+        ...(followup.kind === 'question' && followup.references),
         quote: followup.kind === 'question' ? followup.quote : undefined,
       }
       return append(

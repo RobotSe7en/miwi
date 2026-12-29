@@ -65,7 +65,7 @@ type Detail =
 type Projects = ReturnType<typeof sidebarProjects>
 type Props = {
   launch:
-    'preferences' | 'newAssistant' | 'settings' | 'project' | 'member' | 'lead' | 'pair' | Member
+    'preferences' | 'newAssistant' | 'settings' | 'project' | 'member' | 'lead' | 'pair' | Member | { projectRoomId: string }
   room?: Room
   snapshot: Snapshot
   members: Member[]
@@ -94,6 +94,8 @@ const categories = [
 ] as const
 
 function initialPage({ launch, room, phone }: Props): { section: Category; detail?: Detail } {
+  if (typeof launch === 'object' && 'projectRoomId' in launch)
+    return { section: 'projects', detail: { view: 'room', id: launch.projectRoomId } }
   if (typeof launch === 'object')
     return { section: 'roles', detail: { view: 'role', member: launch } }
   if (launch === 'project') return { section: 'projects', detail: { view: 'newProject' } }

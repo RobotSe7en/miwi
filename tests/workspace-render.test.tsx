@@ -192,7 +192,9 @@ test('同名目录侧栏保留差异词和完整叶目录，完整路径标签�
     kind:'coordinator',coordinated:rooms.map(r=>r.id)}
   const {html} = render(undefined,[],{},[master,...rooms])
   expect(html.match(/class="draft-dot"/g)).toHaveLength(paths.length)
-  expect(html.match(/aria-label="由小维协调"/g)).toHaveLength(paths.length)
+  expect(html.match(/aria-description="由小维协调"/g)).toHaveLength(paths.length)
+  expect(html).not.toContain('class="linked"')
+  expect(html.match(/class="icon project-settings"/g)).toHaveLength(paths.length)
   for (const [path,short] of paths) {
     expect(html.includes('title="'+path+'"')).toBe(true)
     expect.soft(html.includes('>'+short+'</span>'),path).toBe(true)

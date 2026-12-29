@@ -102,7 +102,6 @@ form > .field:first-child, .row:first-child > .field { margin-top: 0; }
 .field select option { background: var(--surface); color: var(--ink); }
 .field .row { align-items: stretch; margin-top: 6px; }
 .field .row input { margin: 0; }
-.field .row .btn { border-radius: 12px; }
 .field textarea { min-height: 100px; max-height: 40vh; resize: vertical; }
 .field textarea.compact { min-height: 58px; }
 .field input[readonly] { text-overflow: ellipsis; color: var(--muted); }

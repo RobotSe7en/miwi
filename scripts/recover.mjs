@@ -20,6 +20,7 @@ async function launch() {
     args: [
       ...(process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : []),
       '--disable-background-networking',
+      ...(process.platform==='darwin'?['--use-mock-keychain']:[]),
       '--user-data-dir=' + profile,
       ...(binary ? [] : ['.']),
     ],
@@ -87,7 +88,7 @@ try {
   await turn.getByText('已收到权限矩阵。', { exact: true }).waitFor()
   process.kill(worker.pid, 'SIGKILL')
   await turn.getByText('待核对', { exact: true }).waitFor()
-  await turn.getByText(/没有可核实的原生回合状态/).waitFor()
+  await turn.getByText(/无法确认上次任务的结果/).waitFor()
   assert.equal(await page.locator('article').count(), 1)
   await page.getByRole('button',{name:'小维',exact:true}).click()
   await page.locator('.relay-line').filter({hasText:'待核对'}).click()
@@ -95,8 +96,8 @@ try {
     ({ app }) => app.getAppMetrics().find((p) => p.name === 'wim Agent Host')?.pid,
   )
   assert.ok(replacement && replacement !== worker.pid)
-  await page.getByRole('button', { name: '核对状态' }).click()
-  await page.getByRole('button', { name: '确认已停止' }).click()
+  await page.getByRole('button', { name: '手动确认已停止…', exact:true }).click()
+  await page.getByRole('button', { name: '确认已停止', exact:true }).click()
   await page.locator('article[data-status=stopped]').waitFor()
   await app.close()
   const { page: again } = await launch()

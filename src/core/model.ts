@@ -1,3 +1,5 @@
+import type {GroupTask} from './task-model.ts'
+import type {GroupBoard,PublishedPlan} from './board-model.ts'
 export const DEFAULT_COORDINATOR_ID = 'coordinator'
 export type Driver = 'acp' | 'codex' | 'pi' | 'claude' | 'copilot' | 'local'
 export type ProjectInfo =
@@ -44,6 +46,8 @@ export interface Grant {
   team?: Record<string, number>
 }
 export interface Room {
+  board?: GroupBoard
+  publication?: PublishedPlan
   chat?: Chat
   title?: string
   authority?: Grant & { seq: number; projectLeadId?: string }
@@ -77,7 +81,16 @@ export interface Quotation {
 }
 
 // One visible message can have several independently scheduled deliveries.
-export interface Post {
+export interface References {
+  refs?:string[]
+  boardRefs?:string[]
+  boardVersion?:number
+  planVersion?:number
+  section?:string
+}
+export interface Post extends References {
+  implementation?:{assignees?:string[]}
+  context?:'fresh'|'independent'
   id: string
   /** Explicit choices frozen when the sender posted the question. */
   approvals?: { memberId: string; version: number; approval: string }[]
@@ -142,6 +155,7 @@ export interface Relay {
 
 // Only measured facts cross into the transcript. Native handles remain private.
 export interface Inference {
+  absent?: 'timeout' | 'skipped'
   /** The first public reply chunk, independent of execution start and completion. */
   firstTextAt?: number
   continuation?: 'live' | 'restored'
@@ -157,6 +171,9 @@ export interface GroupPlan {
 }
 
 export interface Entry {
+  task?:GroupTask
+  questionId?:string
+  messageId?:string
   plan?: GroupPlan
   inference?: Inference
   post?: Post

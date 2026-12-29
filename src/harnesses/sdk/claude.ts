@@ -37,7 +37,7 @@ export async function claude(
     effort !== 'max'
   )
     throw Error('Claude 不支持该思考强度')
-  const actions = leadActions(tools, job.projectChats)
+  const actions = leadActions(tools, job.projectChats,job.resources)
   const servers = actions.length
     ? {
         wim: createSdkMcpServer({

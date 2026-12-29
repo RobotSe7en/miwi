@@ -1,3 +1,6 @@
+import {missingReport} from '../core/task-state.ts'
+import {advanceTask,answerTask,requestsImplementation,implementers,stopBatch} from '../core/group-tasks.ts'
+import {changeBoard,references} from '../core/board.ts'
 import { audience, configureChat, forgetRecipient, messageEntry, refreshOwner, validateApprovals, validateQuote } from '../core/chat.ts'
 import { arrange, discussionId, resumeDiscussion, stopDiscussion } from '../core/discussion.ts'
 import { checkConnection, confirmedConnection, configureProvider } from '../core/providers.ts'
@@ -112,6 +115,7 @@ export function apply(
   }
   const room = state.rooms.find((r) => r.id === command.roomId)
   if (!room) throw new Error('项目不存在')
+  if(command.type==='editBoard') return changeBoard(state,room,command,'user',at)
   if (command.type === 'deleteCoordinator') return deleteCoordinator(state,room,command.name)
   if (command.type === 'setChat') return configureChat(state, room, command, at)
   if (command.type === 'renameProject') {
@@ -225,8 +229,18 @@ export function apply(
     const targetRoom = next.rooms.find(r => r.id === room.id)!
     const contact = !group ? command.contact : undefined
     const approvals = command.approvals && validateApprovals(command.approvals,targets,group ? targetRoom : undefined,state.members)
+    const body = mentions?.reduceRight(
+      (text, { start, end }) => text.slice(0, start) + text.slice(end),
+      command.text,
+    ) ?? command.text
+    const implement = group && (command.implement || (targetRoom.project && requestsImplementation(body)))
+    if(command.implement && (!group || !targetRoom.project))throw Error('请从关联项目目录的群聊发起实施')
+    const assignees=command.mentions?.length?targets.map(m=>m.id):undefined
+    if(implement && !implementers(next,targetRoom,assignees).length) throw Error('请指定可以写入项目的群成员')
     const post = {
       id, group, contact, mentions, quote, approvals,
+      ...(group && {context:command.context,...references(command,next,targetRoom)}),
+      ...(implement && {implementation:{assignees},planVersion:command.planVersion??targetRoom.publication?.version}),
       ...(!contact && !isCoordinator(targetRoom) && {
         groupVersion: targetRoom.chat?.version ?? 0,
         authority: targetRoom.authority?.seq ?? 0,
@@ -234,6 +248,11 @@ export function apply(
       }),
     }
     const directed = group && targets.some(m=>m.id!==targetRoom.chat!.memberId)
+    if(implement){
+      const owner=recipient(next.members,targetRoom.chat!.memberId)
+      const entry=messageEntry(targetRoom,owner,id,command.text,at,{post})
+      return {...next,entries:[...next.entries,entry]}
+    }
     const entry = directed
       ? arrange(targetRoom, state.members, targets, post, command.text, at)
       : messageEntry(targetRoom, targets[0]!, id, command.text, at, {direct: command.direct, post, paired: command.paired})
@@ -241,22 +260,37 @@ export function apply(
   }
   const entry = currentEntry(state, command)
   switch (command.type) {
+    case 'answerTask':return answerTask(state,room,entry,command.text,id,at)
     case 'answerHelp':
       return answerHelp(state, entry, command.text, id, at)
+    case 'skipOpinion': {
+      if (!['opinion','alternative','respond'].includes(entry.role ?? '')) throw Error('只能跳过讨论中的发言')
+      requireStatus(entry,'running')
+      const next = stop(entry,at)
+      next.inference = {...entry.inference, absent:'skipped'}
+      return replaceEntry(state,next)
+    }
     case 'stop':
+      if(entry.task || entry.post?.implementation) {
+        requireStatus(entry,'running','queued')
+        return stopBatch(state,entry.task?.batchId??entry.id,at)
+      }
       if (discussionId(entry)) return stopDiscussion(state,entry,at)
       return replaceEntry(state, stop(entry, at))
     case 'resolve':
       requireStatus(entry, 'unknown')
       if (facts.active) throw Error('原生程序仍在运行，请先停止后再核对')
       return replaceEntry(state, update(entry, at, 'stopped'))
-    case 'reconcile':
-      requireStatus(entry, 'unknown')
+    case 'reconcile': {
+      requireStatus(entry,'unknown')
       if (!facts.recovery) throw Error('本次操作没有可用的核对记录')
-      return replaceEntry(state, {
-        ...update(entry, at, facts.finished && !facts.active ? 'done' : 'unknown'),
-        recovery: facts.recovery,
-      })
+      const finished=facts.finished && !facts.active
+      const issue=finished && missingReport(entry,state.entries)
+      const resolved={...update(entry,at,!finished?'unknown':issue?'failed':'done'),recovery:facts.recovery}
+      if(issue) resolved.error=issue
+      const next=replaceEntry(state,resolved)
+      return finished && (entry.task || entry.post?.implementation) ? advanceTask(next,resolved,at) : next
+    }
     case 'retry': {
       requireStatus(entry, 'failed', 'stopped')
       const mode = retryMode(entry, room, state.members, state.entries)
@@ -268,8 +302,9 @@ export function apply(
       const c = entry.cooperation
       const member = recipient(state.members, entry.memberId)
       return create(entry.memberId, entry.text, {
+        task: entry.task && {...entry.task,help:entry.task.phase==='help'?entry.task.help:undefined,delivery:undefined},
         actor: entry.actor,
-        post: entry.post,
+        post: entry.post?.implementation?{...entry.post,id}:entry.post,
         grant: entry.grant,
         direct: entry.direct,
         originId: entry.originId,

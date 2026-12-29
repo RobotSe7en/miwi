@@ -1,3 +1,4 @@
+import { projectItem } from './project-files.ts'
 import { dirname } from 'node:path'
 import { messageProject } from '../core/scheduling.ts'
 import { RoomEngine } from '../app/engine.ts'
@@ -120,6 +121,11 @@ async function handle(action: HostAction) {
       return publicSnapshot(previous)
     case 'replay':
       return runtime.replay()
+    case 'groupVersion':{
+      const {kind,roomId,version}=action
+      if(!previous.rooms.some(r=>r.id===roomId && r.chat?.participants) || !Number.isInteger(version)) throw Error('请重新选择群资料')
+      return kind==='board'?database.board(roomId,version):database.plan(roomId,version)
+    }
     case 'steps':
       if (typeof action.entryId !== 'string') throw Error('无效的消息编号')
       return database.steps(action.entryId)
@@ -128,9 +134,11 @@ async function handle(action: HostAction) {
       runtime.replay()
       return
     case 'refresh':
+    case 'projectItem':
     case 'changes': {
       const project = previous.rooms.find((r) => r.id === action.roomId)?.project
       if (!project) throw Error('请先打开项目')
+      if (action.type === 'projectItem') return projectItem(project.root, action.path)
       if (action.type === 'changes') return currentChanges(git, project, observed, action.file)
       observed(await refreshProject(git, project))
       return

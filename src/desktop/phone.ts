@@ -51,7 +51,7 @@ export function phoneCommand(command: Command, roomId: string, includeContacts =
     command.roomId === roomId &&
     !(command.type === 'chat' && command.approvals) &&
     !(command.type === 'retry' && command.confirmAccess) &&
-    ['chat', 'stop', 'retry', 'resolve', 'answerHelp'].includes(command.type)
+    ['chat', 'skipOpinion', 'stop', 'retry', 'resolve', 'answerHelp','answerTask'].includes(command.type)
   )
 }
 
@@ -62,7 +62,13 @@ export function redact(state: RoomUpdate, roomId: string, includeContacts = fals
   const assistant = state.rooms.some(r=>r.id===roomId && r.kind==='coordinator')
   const rooms = state.rooms
     .filter(r => r.id === roomId && !r.kind)
-    .map(({ coordinated, ...r }) => ({ ...r, project: r.project && { ...r.project, root } }))
+    .map(({ coordinated, ...r }) => {
+      const clean=(value:string)=>withoutPaths(value,r.project?.root,'phone')
+      return {...r,project:r.project && {...r.project,root},
+        board:r.chat?.participants && r.board ? {...r.board,goal:clean(r.board.goal),items:r.board.items.map(i=>({...i,text:clean(i.text)}))}:undefined,
+        publication:r.chat?.participants && r.publication ? {...r.publication,title:clean(r.publication.title),body:clean(r.publication.body)}:undefined,
+      }
+    })
   const entries = state.entries
     .filter(e => !assistant && e.roomId === roomId && (includeContacts || !contactMemberId(e)))
     .map(({ relay, ...e }) => {
@@ -74,6 +80,12 @@ export function redact(state: RoomUpdate, roomId: string, includeContacts = fals
         ...e,
         text, result: clean(e.result), error: clean(e.error),
         plan: undefined,
+        task:e.task && {...e.task,
+          title:clean(e.task.title),instruction:clean(e.task.instruction),
+          progress:e.task.progress && clean(e.task.progress),help:e.task.help && clean(e.task.help),answer:e.task.answer && clean(e.task.answer),
+          workspace:e.task.workspace && {...e.task.workspace,description:e.task.workspace.description && clean(e.task.workspace.description)},
+          delivery:e.task.delivery && {...e.task.delivery,summary:clean(e.task.delivery.summary),notes:e.task.delivery.notes && clean(e.task.delivery.notes)}},
+
         post: e.post && {
           ...e.post,
           approvals: undefined,

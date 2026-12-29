@@ -1,3 +1,4 @@
+import {advanceTask} from '../core/group-tasks.ts'
 import { advanceRelay } from '../core/relay.ts'
 import { advanceDiscussion, panelCurrent, type Followup } from '../core/discussion.ts'
 import { advanceCooperation } from '../core/cooperation.ts'
@@ -10,6 +11,7 @@ export function queueReport(
   at: number,
   followup?: Followup,
 ): Snapshot {
+  if(entry.task || entry.post?.implementation) return advanceTask(state,entry,at)
   if (entry.post?.panel) return advanceDiscussion(state, entry, at, followup)
   if (entry.cooperation) state = advanceCooperation(state, entry, at)
   return entry.cooperation || entry.relay ? advanceRelay(state, entry, at) : state
@@ -51,6 +53,7 @@ export function awaitingReply(source: string, state: Snapshot) {
 }
 
 export function lane(e: Entry, origins?: ReadonlyMap<string, Entry>) {
+  if(e.task) return 'work-'+e.task.workId+'-'+e.task.phase
   if (e.post?.panel) return 'panel-' + e.id
   if (e.post?.sender) return 'forward-' + e.id
   if (e.post?.group) return 'group-' + e.post.groupVersion

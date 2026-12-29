@@ -1,6 +1,6 @@
 import { clean, clip, fileFor, hidden, osc, privateKey, displayData, unsafeTarget, unsafeCommand } from './display.ts'
 import type { Job, StepUpdate } from '../../app/ports.ts'
-import { collaborationAction, isChatRead, isNoteKind, stepOutputLimit } from '../../app/public.ts'
+import { groupActions,collaborationAction, isChatRead, isNoteKind, stepOutputLimit } from '../../app/public.ts'
 import { reportedTests, testRunner, type Runner } from './test-counts.ts'
 
 type Tool = {
@@ -144,12 +144,27 @@ function collect(state: CallState, event: StepUpdate, call: Tool, cwd?: string, 
 }
 
 
-type Context = Pick<Job, 'cwd' | 'onStep' | 'projectChats' | 'publicActivity' | 'group'>
+type Context = Pick<Job, 'cwd' | 'onStep' | 'projectChats' | 'publicActivity' | 'group' | 'resources'>
 
 function collaboration(job: Context, state: CallState, call: Tool, event: StepUpdate) {
   const action = state.action!
   // History results and handoff bodies must never cross the room boundary.
   if (job.projectChats && isChatRead(action)) return
+  if(job.resources && (Object.hasOwn(groupActions,action) || Object.hasOwn(job.resources.handlers,action))){
+    // Lookup results link back to the published message instead of copying
+    // entire responses into every subsequent tool call.
+    if(['read_message','read_session','read_execution','search_discussion'].includes(action) && call.state==='done') {
+      event.output='已查阅，见原消息链接'
+    } else if(call.output!==undefined){
+      const result=publicText(call.output)
+      if(result) event.output=clip(clean(result,job.cwd),stepOutputLimit)
+    }
+    event.kind='tool'
+    event.detail=action
+    event.tool=action
+    if(call.input!==undefined) event.parameters=displayData(call.input,job.cwd)
+    return job.onStep?.(event)
+  }
   event.kind = action.startsWith('send_to_') ? 'delegate' : 'tool'
   event.detail = action
   if (job.publicActivity) {
@@ -160,9 +175,9 @@ function collaboration(job: Context, state: CallState, call: Tool, event: StepUp
       if (label) {
         event.restricted = false
         state.destination = label.split(' → ').at(-1)
-        const { text, quote } = call.input as Record<string, unknown>
+        const { text, quote,refs,boardRefs,planVersion } = call.input as Record<string, unknown>
         event.parameters = displayData({
-          收件人: state.destination,
+          收件人: state.destination,refs,boardRefs,planVersion,
           ...(job.group!.followupFrom && action === 'mention_member' && { text, quote }),
         }, job.cwd)
       }

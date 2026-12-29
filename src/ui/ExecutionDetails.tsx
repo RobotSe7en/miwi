@@ -232,9 +232,9 @@ const Step = memo(function Step({
   const [expanded, setExpanded] = useState(false)
   const navigation = useContext(FileNavigation)
   const resolve = useContext(ChatNavigation)
-  const search = step.detail === 'search_project_messages'
+  const search = step.detail === 'search_project_messages' || step.detail==='search_discussion'
   const sources =
-    resolve && isChatRead(step.detail)
+    resolve && !!step.sources?.length
       ? (step.sources?.flatMap((source) => resolve(source) ?? []) ?? [])
       : []
   const multiple = search && (step.matches ?? 0) > 1 && sources.length > 0
@@ -340,13 +340,13 @@ const Step = memo(function Step({
         )}
         {!multiple && sources[0] && <SourceLink chat={sources[0]} match={search} />}
         {paths?.map((file) =>
-          navigation && change ? (
+          navigation ? (
             <button
               key={file}
               className="step-file"
-              aria-label={'查看 ' + file + ' 的改动'}
-              title={'查看改动 · ' + file}
-              onClick={() => navigation.inspect(file)}
+              aria-label={change && navigation.inspect ? '查看 ' + file + ' 的改动' : '打开文件 ' + file}
+              title={(change && navigation.inspect ? '查看改动 · ' : '打开文件 ') + file}
+              onClick={() => (change && navigation.inspect ? navigation.inspect : navigation.open)(file)}
             >
               <code>{file}</code>
             </button>

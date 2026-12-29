@@ -1,3 +1,5 @@
+import { taskPrompt } from './task-tools.ts'
+import { references } from '../core/board.ts'
 import { arrangementPrompt, coordinatorNotes } from './handoff.ts'
 import { discussionCandidates, panelCurrent, type Followup } from '../core/discussion.ts'
 import { discussionContext, discussionReplies } from '../core/discussion-context.ts'
@@ -41,6 +43,8 @@ export function groupTools(
   const chat = room.chat
   if (
     !post?.group ||
+    post.implementation ||
+    parent.task ||
     (!post.panel &&
       (post.sender || chat?.memberId !== parent.memberId || alreadyForwarded(state, post.id))) ||
     !chat?.participants?.includes(parent.memberId) ||
@@ -49,7 +53,12 @@ export function groupTools(
     return
   const panel = post.panel
   const candidates = panel ? discussionCandidates(parent, state.entries) : undefined
-  if (panel && (!candidates?.length || !panelCurrent(parent, room, state.members))) return
+  if (
+    panel &&
+    ((parent.role !== 'moderate' && parent.role !== 'conclude') ||
+      !panelCurrent(parent, room, state.members))
+  )
+    return
   const choices = state.members.filter(
     (m) =>
       !m.archived &&
@@ -90,7 +99,12 @@ export function groupTools(
           return schedule({ kind: 'alternative', memberId })
         }
       : undefined
-  if (!choices.length) return
+  if (!choices.length && !panel) return
+  const invited = panel?.invited
+    .filter((m) => m.memberId !== parent.memberId)
+    .map((m) => recipient(state.members, m.memberId))
+  const roster = (members: typeof choices) =>
+    members.map((m) => m.id + ' | ' + sanitizeRosterText(m.name)).join('\n')
   const sender = {
     entryId: parent.id,
     memberId: parent.memberId,
@@ -103,10 +117,14 @@ export function groupTools(
     },
     memberIds: choices.map((m) => m.id),
     followupFrom: panel ? (response ? 'response' : 'discussion') : undefined,
-    roster: choices.map((m) => m.id + ' | ' + sanitizeRosterText(m.name)).join('\n'),
+    roster: roster(choices),
+    chair: invited && { roster: roster(invited), ids: invited.map((m) => m.id) },
     describeCall(name, input) {
       if (!input || typeof input !== 'object') return
-      const { memberId, text, quote } = input as Record<string, unknown>
+      const { memberId, text, quote, refs, boardRefs, planVersion } = input as Record<
+        string,
+        unknown
+      >
       if (name === 'explore_alternative' && explore && Object.keys(input).length === 1) {
         const target = choices.find((m) => m.id === memberId)
         if (target && withoutPaths(target.name) === target.name)
@@ -114,7 +132,7 @@ export function groupTools(
       }
       if (name !== 'mention_member') return
       if (typeof text !== 'string' || !text.trim()) return
-      if (panel && !quote) return
+      if (panel && !quote && !refs && !boardRefs && !planVersion) return
       if (quote !== undefined) {
         if (typeof quote !== 'string') return
         try {
@@ -127,13 +145,26 @@ export function groupTools(
       if (target && withoutPaths(target.name) === target.name)
         return '邀请群成员回复 → ' + sanitizeRosterText(target.name)
     },
-    async mention({ memberId, text, quote }) {
+    async mention(input) {
+      const { memberId, text, quote, fresh } = input
+      const latest = load()
+      const targetRoom = latest.rooms.find((r) => r.id === room.id)
+      if (!targetRoom) throw new ToolInputError('群聊已关闭')
+      const refs = references(input, latest, targetRoom)
       const original = choices.find((m) => m.id === memberId)
       if (!original) throw new UnknownRecipient('只能选择群内另一位成员')
       const selected = selectQuote(quote)
       if (panel) {
-        if (!selected) throw new ToolInputError('未发送。追问需要引用本轮原话。')
-        return schedule({ kind: 'question', memberId, text, quote: selected })
+        if (!selected && !refs.refs && !refs.boardRefs && !refs.planVersion)
+          throw new ToolInputError('未发送。追问需要引用原话、消息编号、消息板条目或方案。')
+        return schedule({
+          kind: 'question',
+          memberId,
+          text,
+          quote: selected,
+          references: refs,
+          fresh,
+        })
       }
       const id = crypto.randomUUID()
       save((current) => {
@@ -157,6 +188,8 @@ export function groupTools(
             paired: post.paired,
             sender,
             quote: selected,
+            ...refs,
+            context: fresh ? 'fresh' : undefined,
           },
         })
         return { ...current, entries: [...current.entries, delivery] }
@@ -187,6 +220,7 @@ export function groupMessage(
   previous?: Entry,
 ) {
   const panel = entry.post?.panel
+  if (entry.task || entry.post?.implementation) return taskPrompt(entry, state)
   if (entry.role === 'arrange')
     return arrangementPrompt(entry, state, continued ? previous : undefined)
   if (!panel)

@@ -1,0 +1,117 @@
+.inspector, .inspector-body, .group-panel, .project-files, .change-panel {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+}
+.inspector { background:var(--canvas); border-left:1px solid var(--line); }
+.inspector-body, .group-panel, .project-files, .change-panel { flex:1; }
+.inspector-tools {
+  flex:none;
+  display:flex;
+  align-items:center;
+  min-height:64px;
+  gap:2px;
+  padding:0 12px 0 10px;
+}
+.inspector-tools > .icon { width:30px; height:30px; }
+.inspector-tools > .icon:last-child { color:var(--ink); }
+.inspector-tabs {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  flex:1;
+  gap:2px;
+  overflow-x:auto;
+  scrollbar-width:none;
+  overscroll-behavior:contain;
+  padding:3px 1px;
+  margin-right:3px;
+  -webkit-app-region:no-drag;
+}
+.inspector-tab {
+  flex:none;
+  display:flex;
+  align-items:center;
+  border-radius:var(--button-radius);
+  color:var(--muted);
+}
+.inspector-tab[data-current] {
+  background:var(--panel);
+  color:var(--ink);
+  font-weight:500;
+  padding-right:4px;
+}
+.inspector-tab [role=tab] {
+  border-radius:var(--button-radius);
+  min-height:31px;
+  font-size:13px;
+  padding:0 10px;
+  gap:5px;
+}
+.inspector-tab [role=tab] span { max-width:132px; }
+.inspector-tab [role=tab][aria-selected=true] { padding-right:4px; background:none; }
+.inspector-tabs:has(:nth-child(6)) .inspector-tab [role=tab] { padding-inline:6px; }
+.inspector-tabs:has(:nth-child(6)) .inspector-tab [role=tab] svg { display:none; }
+.inspector-tab[data-file] { flex-shrink:1; min-width:82px; }
+.inspector-tab[data-file] [role=tab] { min-width:0; flex-shrink:1; }
+.inspector-tab [role=tab]:focus-visible { outline-offset:-2px; }
+.inspector-tab .tab-close { width:21px; height:21px; border-radius:7px; color:var(--muted); }
+.inspector-tab .tab-close:hover { color:var(--ink); background:var(--line); }
+.inspector-menu { width:min(254px,85vw); max-height:min(65dvh,440px); overflow:auto; -webkit-app-region:no-drag; }
+.inspector-menu button { font-size:13px; }
+.inspector-menu button > span { flex:1; text-align:left; }
+.project-files, .change-panel { padding:0 15px 15px; }
+.inspector-heading {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  min-height:38px;
+  margin:0 0 9px;
+  padding:0 0 8px;
+  flex:none;
+  border-bottom:1px solid var(--line);
+}
+.inspector-heading strong { flex:1; font-weight:550; font-size:13px; padding-left:4px; }
+.inspector-heading .icon { width:27px; height:27px; border-radius:8px; }
+.project-files-list { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.project-files-list button {
+  min-height:34px; padding:4px 9px; gap:9px; width:100%; text-align:left;
+  border-radius:9px; font-size:13px;
+}
+.project-files-list button:focus-visible { outline-offset:-2px; }
+.project-files-list button span { flex:1; }
+.project-files-list button svg { color:var(--muted); }
+.project-files .diff-filter { margin:3px 0 9px; }
+.file-source {
+  display:flex; min-height:0; overflow:auto; padding:4px 0 16px; align-items:flex-start;
+  overscroll-behavior:contain; border-radius:6px;
+}
+.file-source pre {
+  margin:0; font:12.5px/1.7 ui-monospace,"SFMono-Regular",Menlo,monospace;
+  tab-size:4; padding-inline:13px; user-select:text;
+}
+.file-source pre:first-child {
+  text-align:right; user-select:none; color:var(--muted); padding-left:6px;
+  background:var(--canvas); border-right:1px solid var(--line); position:sticky; left:0;
+}
+.file-image { display:grid; flex:1; min-height:0; place-items:center; }
+.file-image img { max-width:100%; max-height:100%; object-fit:contain; }
+@media (max-width:1099px) {
+  .inspector {
+    position:fixed; inset:0 0 0 auto; width:min(100%,460px); z-index:8;
+    box-shadow:var(--float);
+  }
+}
+.mobile .inspector {
+  position:absolute; inset:0; width:100%; z-index:8; border-left:0;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.mobile .inspector-tools { gap:0; padding-inline:9px; }
+.mobile .inspector-tools > .icon { width:44px; }
+.mobile .inspector-tab [role=tab] { padding-inline:12px; font-size:14px; }
+.mobile .inspector-tab[data-current] { padding-right:0; }
+.mobile .inspector-tab [role=tab][aria-selected=true] { padding-right:0; }
+.mobile .inspector-tab .tab-close { width:40px; }
+.mobile .inspector-tab .tab-close svg { width:15px; height:15px; }

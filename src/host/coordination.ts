@@ -1,3 +1,7 @@
+import { fallbackFormat, taskReply } from '../app/task-tools.ts'
+import { nativeReadOnly } from '../core/scheduling.ts'
+import { groupResources, resourceGuidance } from '../app/group-resources.ts'
+import { discussionWatch } from './discussion-watch.ts'
 import { addressedText, groupMessage, groupTools } from '../app/group.ts'
 import { actorSession } from '../core/group-memory.ts'
 import { neutralRole } from '../core/discussion-context.ts'
@@ -5,7 +9,13 @@ import { Permissions } from './permissions.ts'
 import { mkdir } from 'node:fs/promises'
 import { toolBridge } from './bridge.ts'
 import { refreshProject, observeProject } from '../app/project.ts'
-import { canDelegate, isCoordinator, isNoteKind, roleApproval } from '../app/public.ts'
+import {
+  discussionReminder,
+  canDelegate,
+  isCoordinator,
+  isNoteKind,
+  roleApproval,
+} from '../app/public.ts'
 import { delegationGuidance, deliveryGuidance } from '../core/cooperation.ts'
 import { messageApproval } from '../core/approval.ts'
 import { canCoordinate, coordinatorTools, leadTools } from '../app/lead.ts'
@@ -13,9 +23,17 @@ import { participantTools } from '../app/participation.ts'
 import { projectChats, readingGuidance } from '../app/project-chats.ts'
 import { Execution } from '../app/execution.ts'
 import { join } from 'node:path'
-import type { Entry, ExecutionStep, Inference, LiveEvent, Snapshot } from '../app/public.ts'
+import type {
+  ChatSource,
+  Entry,
+  ExecutionStep,
+  Inference,
+  LiveEvent,
+  Snapshot,
+} from '../app/public.ts'
 import type {
   Coordinator,
+  GroupRecords,
   NativeFact,
   Job,
   Harness,
@@ -30,7 +48,7 @@ import { awaitingReply, lane, ordinaryChat } from '../app/coordination.ts'
 type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onPermission' | 'onStep' | 'onModel'>
 type Progress = Omit<Extract<LiveEvent, { type: 'resume' }>, 'entryId' | 'type'>
 
-interface Records extends Store, SessionMemory {
+interface Records extends Store, SessionMemory, GroupRecords {
   saveStep(id: string, step: ExecutionStep): void
   observe(id: string, fact: NativeFact): void
   fact(id: string): NativeFact
@@ -108,9 +126,11 @@ export class Runtime implements Coordinator {
     harness: Harness,
     signal: AbortSignal,
     events: RunEvents,
+    lookup: (name: string, sources: ChatSource[]) => void,
+    rebuild = false,
   ): Promise<RunReport> {
     const { id, memberId, roomId, project } = entry
-    const state = this.store.load()
+    let state = this.store.load()
     const room = state.rooms.find((r) => r.id === roomId)!
     const agent = state.members.find((m) => m.id === memberId)!
     const origins = new Map<string, Entry>()
@@ -131,13 +151,17 @@ export class Runtime implements Coordinator {
     const directory =
       discussion?.append && !saved && !this.waiting.ready(slot) ? keyFor(lane(entry)) : key
     let cwd = project?.root || join(this.root, 'sessions', directory)
-    if (project) {
-      const latest = await refreshProject(this.git, project)
+    // A non-writing chair still needs the starting branch for its workers.
+    const workspace = project ?? (entry.post?.implementation ? room.project : undefined)
+    if (workspace) {
+      const latest = await refreshProject(this.git, workspace)
       signal.throwIfAborted()
       const before = this.store.load()
       const after = observeProject(before, latest, id)
       if (after !== before) this.record(() => after)
-    } else await mkdir(cwd, { recursive: true })
+      state = this.store.load()
+    }
+    if (!project) await mkdir(cwd, { recursive: true })
     const group =
       entry.post?.group && canDelegate(agent)
         ? groupTools(
@@ -204,16 +228,31 @@ export class Runtime implements Coordinator {
               },
             )
           : undefined
-      const needsBridge = nativeBridge && !!(tools || chats)
-      if (connection && (needsBridge !== !!bridge || (bridge && !bridge.attach(tools, chats)))) {
+      const resources = canDelegate(agent)
+        ? groupResources(
+            entry,
+            () => this.store.load(),
+            (change) => {
+              signal.throwIfAborted()
+              this.record(change)
+            },
+            this.store,
+            lookup,
+          )
+        : undefined
+      const needsBridge = nativeBridge && !!(tools || chats || resources)
+      if (
+        connection &&
+        (needsBridge !== !!bridge || (bridge && !bridge.attach(tools, chats, resources)))
+      ) {
         connection.close()
         await bridge?.close()
         connection = undefined
         bridge = undefined
       }
-      if (needsBridge && !bridge) bridge = await toolBridge(this.root, tools, chats)
+      if (needsBridge && !bridge) bridge = await toolBridge(this.root, tools, chats, resources)
       signal.throwIfAborted()
-      const parent = discussion?.append ? (connection?.sessionId ?? saved) : undefined
+      const parent = !rebuild && discussion?.append ? (connection?.sessionId ?? saved) : undefined
       const message = entry.post?.group
         ? groupMessage(entry, state, group, !!parent, discussion?.previous)
         : addressedText(entry)
@@ -251,11 +290,16 @@ export class Runtime implements Coordinator {
           : (entry.cooperation && !entry.reportIds) || entry.relay?.phase === 'dispatch'
             ? deliveryGuidance + '\n\n' + prompt
             : prompt
-      const text = connection
+      const mainText = connection
         ? message
         : chats && (!nativeBridge || bridge)
           ? readingGuidance(chats) + '\n\n' + instructions
           : instructions
+      const available = nativeBridge && !bridge ? undefined : resources
+      const guidance = resourceGuidance(entry, state, available, this.store, !!parent)
+      const text = [guidance, mainText, !available && fallbackFormat(entry)]
+        .filter(Boolean)
+        .join('\n\n')
       // Permissions can change while waiting for mkdir, Git or the MCP bridge.
       // A queued request may finish with fewer tools, but it cannot resume a
       // session that still remembers previously granted projects.
@@ -273,8 +317,13 @@ export class Runtime implements Coordinator {
       const sessionId = standalone ? parent : (connection?.sessionId ?? this.store.session(key))
       let opinionHandle: string | undefined
       const inference: Inference = {}
+      let rejected = false
       const job: Job = {
+        onResumeRejected: () => {
+          rejected = true
+        },
         ...events,
+        readOnly: nativeReadOnly(entry, agent),
         publicActivity: entry.role !== 'arrange',
         id,
         memberId,
@@ -285,6 +334,7 @@ export class Runtime implements Coordinator {
         text,
         coordination,
         projectChats: chats,
+        resources: available,
         participation,
         group,
         mcp: bridge?.config,
@@ -314,12 +364,25 @@ export class Runtime implements Coordinator {
       }
       const result = connection
         ? await connection.append(job, signal)
-        : await harness.run(job, signal)
+        : await harness.run(job, signal).catch((error: unknown) => {
+            if (!parent || !rejected || signal.aborted) throw error
+            return undefined
+          })
+      // Only an explicit rejection before the native turn started can be retried.
+      if (result === undefined) {
+        await bridge?.close()
+        bridge = undefined
+        return await this.session(entry, harness, signal, events, lookup, true)
+      }
       signal.throwIfAborted()
       if (connection) inference.continuation = 'live'
       if (opinionHandle) this.store.remember(key, opinionHandle)
+      const answer =
+        (!available || agent.driver === 'local') && (entry.task || entry.post?.implementation)
+          ? taskReply(entry, result, this.record)
+          : result
       return {
-        result,
+        result: answer,
         followup: group?.followup,
         inference: inference.continuation || inference.usage ? inference : undefined,
       }
@@ -358,7 +421,8 @@ export class Runtime implements Coordinator {
     }
     const execution = new Execution(
       (step) => {
-        if (step.state === 'running' && step.revision && isNoteKind(step.kind)) deferWrite(step.index)
+        if (step.state === 'running' && step.revision && isNoteKind(step.kind))
+          deferWrite(step.index)
         else {
           this.store.saveStep(entryId, step)
           dirty.delete(step.index)
@@ -374,46 +438,84 @@ export class Runtime implements Coordinator {
     this.active.set(entryId, current)
     let permissionNote = ''
     let firstText = !!entry.post?.group
+    const timeout = new AbortController()
+    const watch = ['opinion', 'respond', 'alternative'].includes(entry.role ?? '')
+      ? discussionWatch(
+          () => {
+            const label = discussionReminder
+            current.activity = label
+            this.live({ entryId, type: 'activity', label })
+          },
+          () => timeout.abort(),
+        )
+      : undefined
+    if (watch) signal = AbortSignal.any([signal, timeout.signal])
+    const touch = () => {
+      watch?.touch()
+      if (current.activity === discussionReminder) {
+        current.activity = undefined
+        this.live({ entryId, type: 'activity', label: '' })
+      }
+    }
     const accepting = () => !signal.aborted && this.active.get(entryId) === current
     try {
-      const result = await this.session(entry, this.adapter(entry.memberId), signal, {
-        onModel: (model) => {
-          if (!accepting() || typeof model !== 'string' || !model || current.model === model) return
-          current.model = model
-          this.live({ entryId, type: 'model', model })
+      const result = await this.session(
+        entry,
+        this.adapter(entry.memberId),
+        signal,
+        {
+          onModel: (model) => {
+            touch()
+            if (!accepting() || typeof model !== 'string' || !model || current.model === model)
+              return
+            current.model = model
+            this.live({ entryId, type: 'model', model })
+          },
+          onStep: (event) => {
+            touch()
+            // A routing turn has no public speaker. Even unsolicited tool
+            // output could reveal the private handoff.
+            if (entry.role !== 'arrange' && accepting()) execution.update(event)
+          },
+          onActivity: (label) => {
+            touch()
+            if (!accepting() || current.activity === label) return
+            current.activity = label
+            this.live({ entryId, type: 'activity', label })
+          },
+          onText: (delta, replace) => {
+            touch()
+            if (!accepting() || entry.role === 'arrange') return
+            if (firstText && delta.trim()) {
+              firstText = false
+              const firstTextAt = Date.now()
+              this.record((state) => ({
+                ...state,
+                entries: state.entries.map((row) =>
+                  row.id === entryId
+                    ? { ...row, inference: { ...row.inference, firstTextAt } }
+                    : row,
+                ),
+              }))
+            }
+            current.text = replace ? delta : current.text + delta
+            this.live({ entryId, type: 'text', delta, replace })
+          },
+          onPermission: async (description, revoked) => {
+            if (!accepting()) return false
+            watch?.pause()
+            const allow = await this.permissions
+              .ask(entryId, description, signal, revoked)
+              .finally(() => watch?.resume())
+            if (!allow && !revoked?.aborted && accepting()) permissionNote = '已拒绝本次授权。'
+            return allow
+          },
         },
-        onStep: (event) => {
-          // A routing turn has no public speaker. Even unsolicited tool
-          // output could reveal the private handoff.
-          if (entry.role !== 'arrange' && accepting()) execution.update(event)
+        (name, sources) => {
+          if (accepting()) execution.lookup(name, sources)
         },
-        onActivity: (label) => {
-          if (!accepting() || current.activity === label) return
-          current.activity = label
-          this.live({ entryId, type: 'activity', label })
-        },
-        onText: (delta, replace) => {
-          if (!accepting() || entry.role === 'arrange') return
-          if (firstText && delta.trim()) {
-            firstText = false
-            const firstTextAt = Date.now()
-            this.record((state) => ({
-              ...state,
-              entries: state.entries.map((row) =>
-                row.id === entryId ? { ...row, inference: { ...row.inference, firstTextAt } } : row,
-              ),
-            }))
-          }
-          current.text = replace ? delta : current.text + delta
-          this.live({ entryId, type: 'text', delta, replace })
-        },
-        onPermission: async (description, revoked) => {
-          if (!accepting()) return false
-          const allow = await this.permissions.ask(entryId, description, signal, revoked)
-          if (!allow && !revoked?.aborted && accepting()) permissionNote = '已拒绝本次授权。'
-          return allow
-        },
-      })
+      )
+      if (timeout.signal.aborted) result.inference = { ...result.inference, absent: 'timeout' }
       if (permissionNote && result.error && !signal.aborted)
         result.error = permissionNote + result.error
       if (current.steps.length) result.stepCount = current.steps.length
@@ -422,6 +524,7 @@ export class Runtime implements Coordinator {
       if (current.model) result.model = current.model
       return result
     } finally {
+      watch?.close()
       this.active.delete(entryId)
       clearTimeout(timer)
       flush()

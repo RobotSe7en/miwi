@@ -1,3 +1,4 @@
+import { missingReport } from '../core/task-state.ts'
 import { nextReady } from '../core/scheduling.ts'
 import { readPlan } from './handoff.ts'
 import { discussionOutcome } from '../core/discussion.ts'
@@ -82,8 +83,9 @@ export class RoomEngine {
     const done = this.commit('finish:' + id, (state) => {
       const current = state.entries.find((row) => row.id === id)!
       const at = Date.now()
-      if(current.role==='arrange' && current.status==='running' && !output.error)
-        output.plan=readPlan(current,state,output.result)
+      if (current.role === 'arrange' && current.status === 'running' && !output.error)
+        output.plan = readPlan(current, state, output.result)
+      output.error ??= missingReport(current, state.entries)
       const outcome = current.post?.panel
         ? discussionOutcome(current, output)
         : output.error
@@ -96,6 +98,10 @@ export class RoomEngine {
       }
       if (output.model) next.capability = output.model
       if (output.inference) next.inference = { ...current.inference, ...output.inference }
+      if (next.inference?.absent && !output.uncertain) {
+        next.status = 'stopped'
+        next.error = ''
+      }
       if (output.stepCount) next.stepCount = output.stepCount
       if (next.cooperation && output.checks && next.status === 'done')
         next.cooperation = { ...next.cooperation, checks: output.checks }

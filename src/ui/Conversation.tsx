@@ -30,7 +30,7 @@ import { HelpReply } from './HelpReply'
 import { Reply } from './Reply'
 import type { Live } from './live'
 import type { Entry, Member, Status, Room, Quotation } from '../app/public'
-import { type Snapshot, type relaySummary, type relaySummaries, authorName, needsHelpReply, retryAccess, retryMode } from '../app/public'
+import { type Snapshot, type relaySummary, type relaySummaries, discussionReminder, authorName, needsHelpReply, retryAccess, retryMode } from '../app/public'
 import { Avatar, CopyAction, Dialog, NameLabel, type Dispatch, useAction } from './controls'
 import { MarkedText } from './MarkedText'
 import {
@@ -55,6 +55,7 @@ const labels: Record<Status, string> = {
 const historyPage = 60
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 type Actions = {
+  onCite?:(entry:Entry,again?:boolean)=>void
   dispatch: Dispatch
   onEdit?: (entry: Entry) => void
   onReply?: (question: Entry) => void
@@ -113,6 +114,7 @@ export function Conversation({
   live,
   members,
   onQuote,
+  onCite,
   onEdit,
   draft,
   sent,
@@ -390,6 +392,7 @@ export function Conversation({
                   </button>
                 })}
                 entry={entry}
+                onCite={onCite}
                 canOpenQuote={!!entry.post?.quote && byId.has(entry.post.quote.entryId)}
                 retrySource={entry.post && !entry.post.panel && !entry.post.sender &&
                   entry.post.id !== entry.id && visible[index-1]?.entry.post?.id !== entry.post.id
@@ -507,6 +510,7 @@ const EntryView = memo(function EntryView({
   part,
   at,
   asked,
+  onCite,
   outgoing,
   attached,
   trail,
@@ -631,7 +635,7 @@ const EntryView = memo(function EntryView({
   }
   const label = labels[status]
   const busy = status === 'running' || status === 'stopping'
-  function act(type: 'stop' | 'retry' | 'resolve' | 'reconcile') {
+  function act(type: 'skipOpinion' | 'stop' | 'retry' | 'resolve' | 'reconcile') {
     void run(async () => {
       const ref={ entryId: id, roomId: entry.roomId, version }
       if (type==='retry' && retryVersion===version) {
@@ -710,6 +714,7 @@ const EntryView = memo(function EntryView({
         ) : (
           <div className="question">
             {excerpt}
+            {entry.questionId && <small className="group-question-id">{entry.questionId}</small>}
             <div className="body-text" data-quote-part="text">
               <MarkedText text={text} mentions={post?.mentions} />
             </div>
@@ -755,6 +760,8 @@ const EntryView = memo(function EntryView({
           {retrySource && <button className="discussion-link" aria-label="查看重试的原问题" title="查看重试的原问题"
             onClick={()=>showSource(retrySource)}>原问题<CornerLeftUp size={13}/></button>}
           <time title={new Date(at).toLocaleString()}>{time.format(at)}</time>
+          {onCite && entry.messageId && status==='done' && output && !asked && <button className="group-message-id"
+            aria-label={'引用消息 '+entry.messageId} title="引用完整答复" onClick={()=>onCite(entry)}>{entry.messageId}</button>}
           {status === 'done' && output && <CopyAction text={result} />}
           {member.archived && <span className="message-kind">已归档</span>}
           {!report && !post?.quote && origins}
@@ -762,6 +769,7 @@ const EntryView = memo(function EntryView({
             <span className={'status ' + status}>{label}</span>
           )}
         </div>
+        {entry.task && <div className="task-label"><strong>{entry.task.title}</strong> · {entry.task.help|| (entry.status==='done' && entry.task.delivery?'已交付':entry.task.progress||entry.task.instruction)}</div>}
         {(entry.relay?.held || event?.held) && (
           <div className="shared-update" data-help>
             <ShieldAlert size={15} />
@@ -784,6 +792,7 @@ const EntryView = memo(function EntryView({
           </div>
         )}
         {execution}
+        {status==='running' && live?.activity===discussionReminder && <p className="note warning" role="status">{discussionReminder}</p>}
         {(status === 'queued' || status === 'stopped') && (
           <div className="delivery-state">
             {status === 'queued' ? <Clock3 size={14} /> : <CircleStop size={14} />}
@@ -802,7 +811,7 @@ const EntryView = memo(function EntryView({
                 <ArrowUpRight size={14} />
               </button>
             ) : (
-              <span>{status === 'stopped' && !entry.startedAt ? '已撤回' : labels[status]}</span>
+              <span>{entry.inference?.absent ? (entry.inference.absent==='timeout'?'超时缺席':'已跳过') : status === 'stopped' && !entry.startedAt ? '已撤回' : labels[status]}</span>
             )}
             {status === 'queued' ? (
               <button disabled={pending} onClick={() => act('stop')}>
@@ -900,6 +909,8 @@ const EntryView = memo(function EntryView({
           </p>
         )}
         <div className="action-row">
+          {onCite && discussionLink && status==='done' && (entry.role==='conclude'||entry.role==='moderate') && <><button
+            className="btn secondary" onClick={()=>onCite(entry)}>继续追问</button><button className="btn secondary" onClick={()=>onCite(entry,true)}>再讨论一轮</button></>}
           {replying !== undefined && !member.archived && (
             <button
               className="btn secondary"
@@ -920,6 +931,8 @@ const EntryView = memo(function EntryView({
               手动确认已停止…
             </button>
           )}
+          {status==='running' && ['opinion','alternative','respond'].includes(entry.role??'') &&
+            <button disabled={pending} onClick={()=>act('skipOpinion')}>跳过此人</button>}
           {status === 'failed' && retryAction}
         </div>
       </div>}

@@ -1,6 +1,13 @@
+import { taskBlocked } from './task-state.ts'
 import type { Entry, Member, Room } from './model.ts'
 
-type Intent = Pick<Entry, 'project' | 'roomId' | 'memberId'>
+type Intent = Pick<Entry, 'project' | 'roomId' | 'memberId' | 'role' | 'task'>
+export function nativeReadOnly(entry: Intent, member?: Member) {
+  return (
+    member?.driver === 'codex' &&
+    ['opinion', 'moderate', 'respond', 'conclude', 'alternative'].includes(entry.role ?? '')
+  )
+}
 
 function blocker(held: Entry[], candidate: Intent, members: Member[]) {
   const target = members.find((m) => m.id === candidate.memberId)
@@ -17,7 +24,25 @@ function blocker(held: Entry[], candidate: Intent, members: Member[]) {
     (active) =>
       differentProfile(active) ||
       (active.roomId === candidate.roomId && active.memberId === candidate.memberId) ||
-      (active.project && candidate.project && active.project.root === candidate.project.root),
+      (active.project &&
+        candidate.project &&
+        active.project.root === candidate.project.root &&
+        !(
+          active.status === 'running' &&
+          active.project.kind !== 'folder' &&
+          active.task?.workspace?.mode === 'isolated' &&
+          active.task.phase === 'work' &&
+          candidate.task?.phase === 'work' &&
+          active.task.batchId === candidate.task.batchId
+        ) &&
+        !(
+          active.status === 'running' &&
+          nativeReadOnly(candidate, target) &&
+          nativeReadOnly(
+            active,
+            members.find((m) => m.id === active.memberId),
+          )
+        )),
   )
 }
 
@@ -48,7 +73,10 @@ export function messageBlocker(
   const target = group ? (members.find((m) => m.id === owner) ?? to) : to
   if (group) {
     const earlier = entries.find(
-      (e) => e.roomId === room.id && e.post?.group && (occupied(e) || e.status === 'queued'),
+      (e) =>
+        e.roomId === room.id &&
+        e.post?.group &&
+        (occupied(e) || (e.status === 'queued' && !taskBlocked(e, entries))),
     )
     if (earlier) return earlier
   }
@@ -64,14 +92,16 @@ export function messageBlocker(
 }
 
 function waiting(entries: Entry[]) {
-  return entries.filter((e) => e.status === 'queued').sort((a, b) => a.updatedAt - b.updatedAt)
+  return entries
+    .filter((e) => e.status === 'queued' && !taskBlocked(e, entries))
+    .sort((a, b) => a.updatedAt - b.updatedAt)
 }
 
 // A single group message can invite dozens of roles, each starting a local
 // program. Limit automatic fan-out without serializing unrelated chats.
 const parallelReplies = 4
 function independentReply(entry: Entry) {
-  return entry.role === 'opinion' || entry.role === 'individual'
+  return entry.task?.phase === 'work' || entry.role === 'opinion' || entry.role === 'individual'
 }
 
 // A question reserves its place in the coordinator's inbox through all
@@ -81,6 +111,7 @@ function groupFronts(entries: Entry[]) {
   const pending = new Map<string, Entry>()
   for (const e of entries) {
     if (!e.post?.group || (!occupied(e) && e.status !== 'queued')) continue
+    if (e.status === 'queued' && taskBlocked(e, entries)) continue
     const root = groupRoot(e)
     if (!pending.has(root)) pending.set(root, e)
   }
@@ -94,7 +125,7 @@ function groupFronts(entries: Entry[]) {
 }
 
 function groupRoot(e: Entry) {
-  return e.post?.panel?.rootId ?? e.post?.sender?.entryId ?? e.post?.id ?? e.id
+  return e.task?.batchId ?? e.post?.panel?.rootId ?? e.post?.sender?.entryId ?? e.post?.id ?? e.id
 }
 
 // The scheduler and the UI must agree even while a previous turn is

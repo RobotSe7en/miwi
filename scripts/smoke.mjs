@@ -1,3 +1,4 @@
+import { checkGroupBoard } from './smoke/group-board.mjs'
 import { inProject, shell } from './smoke/session.mjs'
 import { checkChat } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
@@ -24,6 +25,7 @@ try {
     checkMentionLayout,
     checkMemberPicker,
     checkChat,
+    checkGroupBoard,
     checkPermissions,
     checkExecution,
     checkReading,

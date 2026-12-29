@@ -1,5 +1,16 @@
 import { DEFAULT_COORDINATOR_ID, DEFAULT_COORDINATOR_NAME } from '../core/relay.ts'
-import type { Snapshot, ProjectInfo, ExecutionStep, CheckCounts, ChangeSet, Inference } from './public.ts'
+import type { Snapshot, ProjectInfo, ExecutionStep, CheckCounts, ChangeSet, Inference, GroupBoard, PublishedPlan } from './public.ts'
+import type { ResourceHandlers } from './group-input.ts'
+export { referenceFields, resourceInputs, type ResourceHandlers } from './group-input.ts'
+export interface GroupResources {
+  scope:string
+  handlers:ResourceHandlers
+}
+export interface GroupRecords {
+  board(roomId:string,version:number):GroupBoard|undefined
+  plan(roomId:string,version:number):PublishedPlan|undefined
+  steps(entryId:string):ExecutionStep[]
+}
 export type { ProjectInfo, ChangeSet } from './public.ts'
 export interface Workspaces {
   inspect(directory: string): Promise<ProjectInfo>
@@ -58,11 +69,13 @@ export interface Job {
   roomId: string
   memberId: string
   text: string
+  readOnly?: boolean
   effort?: string
   approval?: string
   cwd?: string
   history?: { role: string; content: string }[]
   sessionId?: string
+  onResumeRejected?: () => void
   onSession?: (id: string) => void
   onIdle?: (session: LiveSession) => void
   onText?: (delta: string, replace?: boolean) => void
@@ -71,6 +84,7 @@ export interface Job {
   projectChats?: ProjectChats
   participation?: ParticipantTools
   group?: GroupTools
+  resources?: GroupResources
   // Extra display data belongs to the public turn, never a private routing plan.
   publicActivity?: boolean
   onActivity?: (text: string) => void
@@ -148,10 +162,11 @@ export interface ParticipantTools {
 export interface GroupTools {
   roster: string
   memberIds: string[]
+  chair?: { roster: string; ids: string[] }
   followupFrom?: 'discussion' | 'response'
   explore?(memberId: string): Promise<string>
   describeCall(name: string, input: unknown): string | undefined
-  mention(message: { memberId: string; text: string; quote?: string }): Promise<string>
+  mention(message: import('./public.ts').References & { memberId: string; text: string; quote?: string; fresh?:boolean }): Promise<string>
 }
 export type CollaborationTools = LeadTools | ParticipantTools | GroupTools
 export interface NativeFact {

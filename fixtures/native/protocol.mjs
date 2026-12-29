@@ -114,11 +114,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (p.approvalPolicy) {
         const full=p.approvalPolicy==='never'
         assert.ok(full || p.approvalPolicy==='on-request')
-        assert.equal(p.sandbox,full?'danger-full-access':'workspace-write')
+        if(p.sandbox!=='read-only') assert.equal(p.sandbox,full?'danger-full-access':'workspace-write')
         assert.ok(full ? !p.approvalsReviewer : ['user','auto_review'].includes(p.approvalsReviewer))
         access={approvalPolicy:p.approvalPolicy,approvalsReviewer:p.approvalsReviewer,
-          sandbox:{type:full?'dangerFullAccess':'workspaceWrite'}}
-      } else for (const key of ['sandbox', 'approvalPolicy', 'approvalsReviewer']) assert.ok(!(key in p))
+          sandbox:{type:p.sandbox==='read-only'?'readOnly':full?'dangerFullAccess':'workspaceWrite'}}
+      } else if(p.sandbox==='read-only')access={sandbox:{type:'readOnly'}}
+      else for (const key of ['sandbox', 'approvalPolicy', 'approvalsReviewer']) assert.ok(!(key in p))
       if (mode === 'auto') assert.equal(p.cwd, process.cwd())
       if (mode === 'mcp') assert.equal(p.config.mcp_servers.wim.command, '/tool')
       reply({

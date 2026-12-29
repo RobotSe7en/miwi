@@ -13,7 +13,7 @@ export function draftKey(roomId: string, id: string) {
 }
 
 export function hasDraft(draft?: Draft) {
-  return !!(draft?.text || draft?.quote || draft?.staleQuote)
+  return !!(draft?.text || draft?.quote || draft?.staleQuote || draft?.refs || draft?.boardRefs || draft?.planVersion || draft?.context)
 }
 
 export function draftSlots(drafts: ComposeState['drafts']) {
@@ -176,6 +176,10 @@ export function chatSubmission(
     mentions,
     ...(approvals && { approvals }),
     quote: draft.quote,
+    ...(draft.context && {context:draft.context}),
+    ...(draft.refs && {refs:draft.refs}),
+    ...(draft.boardRefs && {boardRefs:draft.boardRefs,boardVersion:draft.boardVersion}),
+    ...(draft.planVersion && {planVersion:draft.planVersion,section:draft.section}),
     groupVersion: needsGroupVersion(room, draft, recipient, contact)
       ? (draft.groupVersion ?? groupVersion(room))
       : undefined,

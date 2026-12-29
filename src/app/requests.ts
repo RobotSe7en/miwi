@@ -1,3 +1,4 @@
+import {boardEdit,contextFields} from './group-input.ts'
 // Input validation stays in the trusted process. The renderer needs only
 // the inferred types and shared recipient selection, never the schema runtime.
 import { z } from 'zod'
@@ -123,6 +124,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('chat'),
+      ...contextFields,
+      implement:z.literal(true).optional(),
       roomId: id,
       memberId: id,
       text: z.string().max(120000).refine(value => !!value.trim()),
@@ -136,6 +139,9 @@ export const commandSchema = z.discriminatedUnion('type', [
       quote: quotation.optional(),
     })
     .strict(),
+  z.strictObject({type:z.literal('editBoard'),roomId:id,...boardEdit}),
+  z.strictObject({type:z.literal('answerTask'),...ref,text:z.string().trim().min(1).max(4000)}),
+  z.strictObject({ type: z.literal('skipOpinion'), ...ref }),
   z.object({ type: z.literal('stop'), ...ref }).strict(),
   z.strictObject({ type: z.literal('retry'), ...ref, confirmAccess: z.literal(true).optional(), paired: z.literal(true).optional() }),
   z.strictObject({
@@ -163,6 +169,7 @@ export const storedDraftsSchema = z.record(
   z.string().regex(/^[^\0/\\]{1,100}\0[^\0/\\]{0,100}$/),
   z.strictObject({
     text: z.string(),
+    ...contextFields,
     quote: quotation.optional(),
     mentions: z.array(token).optional(),
     groupVersion: personaVersion.optional(),

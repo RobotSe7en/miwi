@@ -191,15 +191,8 @@ test('成员标识按接入工具展示，改名、共用 ACP不会误用其他�
   expect(memberBrand({ ...acp, driver: 'codex' })).toBe('codex')
 })
 
-test('侧栏用本地时间区分今天、往年与最近的其他日期，同名仓库显示上一级目录', async () => {
-  const { lastActivity, repositoryLabels } = await import('../src/ui/workspace-view.ts')
-  const now = new Date(2026, 3, 22, 15, 30)
-  expect(lastActivity(+new Date(2026, 3, 22, 8, 9), now)).toBe('08:09')
-  expect(lastActivity(+new Date(2026, 3, 21), now)).toBe('昨天')
-  expect(lastActivity(+new Date(2026, 3, 20), now)).toBe('4/20')
-  expect(lastActivity(+new Date(2025, 11, 31), new Date(2026, 0, 1, 22))).toBe('昨天')
-  expect(lastActivity(+new Date(2024, 1, 29), new Date(2024, 2, 1))).toBe('昨天')
-  expect(lastActivity(+new Date(2025, 3, 22), now)).toBe('2025/4/22')
+test('侧栏同名仓库显示上一级目录', async () => {
+  const { repositoryLabels } = await import('../src/ui/workspace-view.ts')
   const labels = repositoryLabels(['/home/client/site', '/home/client/api', '/dev/site'])
   expect([...labels.values()]).toEqual(['client/site', 'api', 'dev/site'])
 })
@@ -778,7 +771,7 @@ test('短标题完整，长标题保留数字、ASCII 词、路径与组合表�
   expect(compact(smallSaving)).toEqual(smallSaving)
 })
 
-test('仅项目内完全同名的会话按独有分工、创建分钟或稳定序号区分，搜索不丢失标识', () => {
+test('仅项目内完全同名的会话按独有分工或稳定序号区分，不显示创建时间，搜索不丢失标识', () => {
   const rooms = ['b','a','c'].map((id,i) => ({...projectRoom,id,name:i===2?'唯一':'同名',createdAt:120000,
     team:[{memberId:'planner'},{memberId:'coder',duty:['前端组件','接口联调','接口联调'][i]!}]}))
   const groups = () => sidebarProjects(threadGroups(rooms,[]),people)
@@ -788,7 +781,9 @@ test('仅项目内完全同名的会话按独有分工、创建分钟或稳定�
     .map(t=>t.context)).toEqual(['前端组件 · demo','接口联调 · demo'])
   rooms[0]!.team = rooms[1]!.team
   rooms[0]!.createdAt += 60000
-  expect(tags()[0]).toMatch(/\d\d:\d\d/)
+  expect(tags()).toEqual(['#2','#1',undefined])
+  expect(searchTargets(groups(),people,'同名',[],undefined,{}).filter(t=>!t.member)
+    .map(t=>t.context).join(' ')).not.toMatch(/\d\d:\d\d/)
   rooms[0]!.createdAt -= 60000
   expect(tags()).toEqual(['#2','#1',undefined])
   rooms.reverse()

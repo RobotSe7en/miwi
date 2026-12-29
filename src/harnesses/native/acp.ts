@@ -134,7 +134,7 @@ export const acp: Protocol = (wire, member, job) => {
       pendingInput.delete(id)
       questions.withdraw(id)
     }
-    else if ((job?.coordination || job?.group || job?.projectChats) && update.rawInput !== undefined) pendingInput.set(id, update.rawInput)
+    else if ((job?.coordination || job?.group || job?.resources || job?.projectChats) && update.rawInput !== undefined) pendingInput.set(id, update.rawInput)
     tools.set(id, previous)
     return previous.kind
   }
@@ -343,6 +343,7 @@ export const acp: Protocol = (wire, member, job) => {
         return
       }
       if (!received(id)) return
+      if (error && id===2 && resume) job?.onResumeRejected?.()
       if (error)
         return wire.fail(
           error.code === -32000
@@ -371,7 +372,7 @@ export const acp: Protocol = (wire, member, job) => {
           if (!canCheck) return wire.finish(info)
           return request(6, 'session/new', { cwd: wire.cwd, mcpServers: [] })
         }
-        if (resume && !restore) return wire.fail('当前 ACP 程序不再支持会话续接')
+        if (resume && !restore) { job.onResumeRejected?.(); return wire.fail('当前 ACP 程序不再支持会话续接') }
         request(2, resume && restore ? restore : 'session/new', {
           sessionId: resume || undefined,
           cwd: job.cwd,

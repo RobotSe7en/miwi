@@ -187,6 +187,8 @@ if (!isolated && !app.requestSingleInstanceLock()) {
     })
     ipcMain.handle('room:discover', (event) => invoke(event, { type: 'discover' }))
     ipcMain.handle('room:load', (event) => invoke(event, { type: 'load' }))
+    ipcMain.handle('room:groupVersion',(event,roomId:string,kind:'board'|'plan',version:number)=>
+      invoke(event,{type:'groupVersion',roomId,kind,version}))
     ipcMain.handle('room:steps', (event, entryId: string) =>
       invoke(event, { type: 'steps', entryId }),
     )
@@ -197,6 +199,9 @@ if (!isolated && !app.requestSingleInstanceLock()) {
     })
     ipcMain.handle('room:refresh', (event, roomId: string) =>
       invoke(event, { type: 'refresh', roomId }),
+    )
+    ipcMain.handle('room:projectItem', (event, roomId: string, path: string) =>
+      invoke(event, { type: 'projectItem', roomId, path }),
     )
     ipcMain.handle('room:changes', (event, roomId: string, file: unknown) => {
       if (

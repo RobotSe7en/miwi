@@ -13,9 +13,8 @@ main[data-starter] .footer-inner { max-width: 674px; }
   anchor-name: --compose;
   position: relative;
   padding: 16px 12px 12px;
-  border-radius: 28px;
+  border-radius: 22px;
   background: light-dark(#f6f6f7, #29292b);
-  box-shadow: 0 2px 6px #00000006, 0 8px 24px light-dark(#191c2509, #0002);
 }
 
 .message-input { position:relative; min-width:0; flex:1; }
@@ -68,7 +67,7 @@ main .expanded .composer textarea { height: min(47dvh, 560px); max-height: none;
 .recipient {
   padding: 0 11px;
   font-size: 13px;
-  font-weight:470;
+  font-weight: 400;
   height: 35px;
   color: var(--ink);
   background: transparent;
@@ -87,7 +86,8 @@ button.recipient:hover { background:var(--hover); }
   min-width: 34px;
   max-width: min(49%, 208px);
   font-size: 13px;
-  font-weight: 470;
+  font-weight: 400;
+  border-radius: var(--button-radius);
   color: var(--muted);
 }
 .permission-picker[aria-expanded=true] { background: var(--hover); color: var(--ink); }

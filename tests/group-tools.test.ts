@@ -17,16 +17,22 @@ import { projectHistory } from '../src/core/project-history.ts'
 import { lane } from '../src/app/coordination.ts'
 import { changes, publicSnapshot } from '../src/app/updates.ts'
 
+async function connectReader(job: Job) {
+  const [port, key] = readFileSync(join(job.mcp!.args[1]!, 'endpoint'), 'utf8').split('\n')
+  const peer = createConnection(Number(port), '127.0.0.1')
+  const lines = createInterface({ input: peer })[Symbol.asyncIterator]()
+  peer.write(key + '\n' + JSON.stringify({ id: 1, method: 'tools/list' }) + '\n')
+  const list = JSON.parse((await lines.next()).value!)
+  expect(list.result.tools.some((t: { name: string }) => t.name === 'read_message')).toBe(true)
+  peer.unref()
+  return peer
+}
 function setup(run: Harness['run']) {
   const dir = mkdtempSync(join(tmpdir(), 'wim-group-'))
   const store = new SQLiteStore(join(dir, 'db'))
   const state = testRoom()
   state.members.push({ ...state.members[0]!, id: 'outside', name: '机密角色' })
-  state.rooms[0]!.team = [
-    { memberId: 'planner' },
-    { memberId: 'coder' },
-    { memberId: 'outside' },
-  ]
+  state.rooms[0]!.team = [{ memberId: 'planner' }, { memberId: 'coder' }, { memberId: 'outside' }]
   store.transact('start', (s) => ({
     ...state,
     rooms: [...s.rooms, ...state.rooms],
@@ -385,15 +391,20 @@ test('群负责人敲定方案后再点名：负责人交接，成员收到用�
         state: 'done',
         detail: '采用青瓷方案，取消同步写入',
       })
-      for (const kind of ['summary', 'thinking'] as const) job.onStep?.({
-        id: 'brief-' + kind,
-        kind,
-        state: 'done',
-        detail: '采用青瓷方案，取消同步写入',
-      })
+      for (const kind of ['summary', 'thinking'] as const)
+        job.onStep?.({
+          id: 'brief-' + kind,
+          kind,
+          state: 'done',
+          detail: '采用青瓷方案，取消同步写入',
+        })
       job.onStep?.({
-        id: 'background', kind: 'tool', state: 'done', tool: 'lookup',
-        parameters: '后台交接', output: '仅收件人可见',
+        id: 'background',
+        kind: 'tool',
+        state: 'done',
+        tool: 'lookup',
+        parameters: '后台交接',
+        output: '仅收件人可见',
       })
       return handoff('采用青瓷方案，取消同步写入')
     }
@@ -610,6 +621,7 @@ test('同一组人默认接着讨论，每人沿用自己的会话。负责人�
       const sessionId = job.sessionId ?? 'session-' + job.id
       job.onSession?.(sessionId)
       if (job.memberId === 'coder') {
+        const peer = await connectReader(job)
         let open = true
         job.onIdle?.({
           sessionId,
@@ -617,6 +629,7 @@ test('同一组人默认接着讨论，每人沿用自己的会话。负责人�
             return open
           },
           close() {
+            peer.end()
             open = false
           },
           async append(next) {
@@ -803,8 +816,9 @@ test('当方案雷同时，主持人可安排一次重新构思。新会话只�
       'conclude',
     ])
     const jobs = rows.map((row) => received.find((j) => j.id === row.id)!)
-    expect(new Set(jobs.map((j) => j.cwd)).size).toBe(jobs.length)
-    for (const task of jobs) {
+    expect(new Set(jobs.map((j) => j.cwd)).size).toBe(jobs.length - 1)
+    expect(jobs[5]?.sessionId).toBe('session-' + jobs[3]!.id)
+    for (const task of jobs.slice(0, 5)) {
       expect(task.text).toContain(architects.text)
       expect(task.text).toContain('只允许按需查阅')
       expect(task.text).not.toMatch(/无关的上文|我的个人倾向/)
@@ -822,8 +836,11 @@ test('当方案雷同时，主持人可安排一次重新构思。新会话只�
     expect(rows[4]!.text).toBe('')
     expect(jobs[5]!.text).toContain('避免写入额外索引')
     expect(jobs[5]!.group?.memberIds).toEqual(['coder'])
-    expect(leadActions(jobs[5]!.group).map((t) => t.name)).toEqual(['mention_member'])
-    expect(jobs[5]!.text).toContain('统一向量检索')
+    expect(leadActions(jobs[5]!.group).map((t) => t.name)).toEqual([
+      'mention_member',
+      'explore_alternative',
+    ])
+    expect(jobs[5]!.text).not.toContain('统一向量检索')
     expect(rows.at(-1)!.result).toBe('建议先用原文检索。')
   } finally {
     close()
@@ -882,9 +899,22 @@ test('旧版讨论核验和代码复核重启后停止，不能重新派发，�
         { ...old, role: 'moderate', status: 'done', result: '原有结论', error: '' },
         { ...old, id: 'old-check', role: 'audit', status: 'queued', error: '' },
         { ...old, id: 'old-code', role: 'review', status: 'queued', error: '', post: undefined },
-        { ...old, id: 'old-branch', role: undefined, status: 'queued', error: '', post: undefined,
-          cooperation: { rootId: old.id, workId: old.id, workerId:'coder', leadId:'planner', teamEpoch:0, phase:'review' } },
-
+        {
+          ...old,
+          id: 'old-branch',
+          role: undefined,
+          status: 'queued',
+          error: '',
+          post: undefined,
+          cooperation: {
+            rootId: old.id,
+            workId: old.id,
+            workerId: 'coder',
+            leadId: 'planner',
+            teamEpoch: 0,
+            phase: 'review',
+          },
+        },
       ],
     }))
     const launch = vi.fn(async () => ({ result: '额外投递' }))
@@ -895,9 +925,14 @@ test('旧版讨论核验和代码复核重启后停止，不能重新派发，�
     expect(launch).not.toHaveBeenCalled()
     for (const row of obsolete) {
       expect(row.status).toBe('stopped')
-      expect(() => send('again-' + row.id, {
-        type: 'retry', roomId: 'home', entryId: row.id, version: row.version,
-      })).toThrow()
+      expect(() =>
+        send('again-' + row.id, {
+          type: 'retry',
+          roomId: 'home',
+          entryId: row.id,
+          version: row.version,
+        }),
+      ).toThrow()
     }
   } finally {
     close()
@@ -986,7 +1021,9 @@ test('讨论先独立作答，再由负责人按分歧引用追问一位受邀�
     expect(jobs[4]?.text).not.toContain(architects.text)
     expect(jobs[4]?.text).not.toContain('支持事务')
     expect(jobs[4]?.text).toContain('文件易读')
-    for (const i of [3, 5]) expect(jobs[i]!.sessionId).toBeUndefined()
+    expect(jobs[3]!.sessionId).toBeUndefined()
+    expect(jobs[5]!.sessionId).toBe('native-' + jobs[3]!.id)
+    expect(jobs[5]!.text).not.toContain('支持事务')
     expect(jobs[4]?.text).not.toContain('选择 JSON')
     expect(jobs[4]?.text).toContain('如何保证导出后易读？')
     expect(entries[4]?.post?.quote).toMatchObject({
@@ -998,7 +1035,7 @@ test('讨论先独立作答，再由负责人按分歧引用追问一位受邀�
     expect(jobs[5]?.memberId).toBe('planner')
     expect(jobs[5]?.text).toContain('另加导出 JSON')
     expect(jobs[5]?.group?.memberIds).toEqual(['outside'])
-    expect(jobs[5]?.text).toContain(architects.text)
+    expect(jobs[5]?.text).not.toContain(architects.text)
     expect(entries.at(-1)?.result).toBe('保留事务和导出能力')
   } finally {
     close()
@@ -1027,8 +1064,10 @@ test.each(['live', 'disconnected', 'volatile', 'stopped', 'lost-after-send'] as 
       if (row.role === 'opinion') {
         const sessionId = 'online-' + row.memberId
         if (mode !== 'volatile') job.onSession?.(sessionId)
+        const peer = await connectReader(job)
         let ready = true
         const close = vi.fn(() => {
+          peer.end()
           ready = false
         })
         const session = {
@@ -1162,7 +1201,11 @@ test('不同议题、受邀者和失败的追加请求互相隔离。首稿成�
           expect(job.cwd).toBe(calls.get(own.id)!.cwd)
           expect(job.text).not.toMatch(/存储方案|首稿|细节/)
           expect(job.text).toContain('争点')
-        } else expect(job.sessionId).toBeUndefined()
+        } else if (e.role === 'conclude')
+          expect(job.sessionId).toBe(
+            'handle-' + panel.find((r) => r.role === 'moderate' && r.status === 'done')!.id,
+          )
+        else expect(job.sessionId).toBeUndefined()
       }
     }
     const retry = calls.get('retry')!
@@ -1244,7 +1287,7 @@ test('负责人可逐人核实两次。只复述原话、排除已问过的人�
     expect(turns[6]!.text).toContain('可以按需导出')
     expect(turns[6]!.text).not.toMatch(/其他指令|尾段结论/u)
     expect(entries[6]!.post!.quote).toMatchObject({ entryId: entries[4]!.id, text: '可以按需导出' })
-    expect(turns[7]!.group).toBeUndefined()
+    expect(turns[7]!.group?.memberIds).toEqual([])
     expect(turns[7]!.text).toContain('怎么满足导出的要求')
     expect(turns[7]!.text).toContain('这个方案还有什么风险')
     expect(turns[7]!.text).toContain('但要脱敏')
@@ -1569,6 +1612,172 @@ test('群聊角色被移出后，即使又加回来，旧的工具也不能再�
   } finally {
     release()
     await done('request')
+    close()
+  }
+})
+
+test('主持会话在厂商明确拒绝恢复且尚未投递时重建上下文一次', async () => {
+  const jobs: Job[] = []
+  const { send, store, close } = setup(async (job) => {
+    const role = store.load().entries.find((e) => e.id === job.id)?.role
+    if (role === 'arrange') return discuss
+    if (role === 'opinion') return '本人主张用甲'
+    if (role === 'moderate') {
+      job.onSession?.('chair')
+      await job.group!.mention({ memberId: 'coder', text: '成本？', quote: '用甲' })
+      return ''
+    }
+    if (role === 'respond') return '成本低'
+    jobs.push(job)
+    if (job.sessionId) {
+      job.onResumeRejected?.()
+      throw Error('不存在')
+    }
+    return '结论'
+  })
+  try {
+    send('topic', architects)
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toBe('结论'))
+    expect(jobs).toHaveLength(2)
+    expect(jobs[1]!.text).toContain(architects.text)
+    expect(jobs[1]!.text).toContain('本人主张用甲')
+  } finally {
+    close()
+  }
+})
+
+test('跳过一人只取消其发言，主持人知道谁缺席且不等待其他尝试', async () => {
+  const { send, store, close } = setup(async (job, signal) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'arrange') return discuss
+    if (row.role === 'opinion' && job.memberId === 'coder')
+      return new Promise((resolve) => signal.addEventListener('abort', () => resolve('取消')))
+    if (row.role === 'moderate') return job.text
+    return '我主张甲'
+  })
+  try {
+    send('topic', architects)
+    await vi.waitFor(() =>
+      expect(store.load().entries.some((e) => e.result === '我主张甲')).toBe(true),
+    )
+    const row = store.load().entries.find((e) => e.memberId === 'coder')!
+    send('skip', { type: 'skipOpinion', entryId: row.id, roomId: 'home', version: row.version })
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toContain('缺席'))
+    expect(store.load().entries.at(-1)?.result).toContain('我主张甲')
+    expect(store.load().entries.find((e) => e.id === row.id)?.inference?.absent).toBe('skipped')
+  } finally {
+    close()
+  }
+})
+
+test('单次独立不污染连续会话，另起话题后沿用新会话，明确引用可以跨话题查阅', async () => {
+  const jobs: Job[] = []
+  const { send, store, done, close } = setup(async (job) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'arrange') return handoff()
+    jobs.push(job)
+    job.onSession?.(job.sessionId ?? job.id)
+    return '原话-' + job.id
+  })
+  try {
+    send('first', mention)
+    await vi.waitFor(() => expect(jobs.length).toBe(1))
+    await done(jobs[0]!.id)
+    const messageId = store.load().entries.at(-1)!.messageId!
+    for (const [i, context] of (
+      ['independent', undefined, 'fresh', undefined] as const
+    ).entries()) {
+      send('q' + i, { ...mention, context, refs: i === 2 ? [messageId] : undefined })
+      await vi.waitFor(() => expect(jobs.length).toBe(i + 2))
+      await done(jobs[i + 1]!.id)
+    }
+    expect(jobs.map((j) => j.sessionId)).toEqual([
+      undefined,
+      undefined,
+      jobs[0]!.id,
+      undefined,
+      jobs[3]!.id,
+    ])
+    expect(jobs[1]!.text).not.toContain('原话-')
+    expect(jobs[3]!.text).toContain(messageId)
+    expect(() => send('invalid', { ...mention, refs: ['M9999'] })).toThrow()
+  } finally {
+    close()
+  }
+})
+
+test('引用消息编号追问，长回复的中段可读且无须在问题里复制', async () => {
+  let response: Job | undefined
+  const { send, store, close } = setup(async (job) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'arrange') return discuss
+    if (row.role === 'opinion')
+      return job.memberId === 'coder' ? '甲' : '乙'.repeat(10000) + '中段' + '丙'.repeat(10000)
+    if (row.role === 'moderate') {
+      const ref = store.load().entries.find((e) => e.memberId === 'outside')!.messageId!
+      await leadActions(job.group)[0]!.run({ memberId: 'coder', text: '中间有什么？', refs: [ref] })
+      return ''
+    }
+    if (row.role === 'respond') {
+      response = job
+      const messageId = row.post!.refs![0]!
+      const page = await leadActions(undefined, undefined, job.resources)
+        .find((t) => t.name === 'read_message')!
+        .run({ messageId, offset: 9000 })
+      expect(page).toContain('中段')
+      return '找到了'
+    }
+    return '答复完毕'
+  })
+  try {
+    send('topic', architects)
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toBe('答复完毕'))
+    expect(response!.text).toMatch(/M\d+/)
+    expect(response!.text.length).toBeLessThan(2000)
+  } finally {
+    close()
+  }
+})
+
+test('主持人能在同一轮引用刚更新的条目和刚定稿的方案追问', async () => {
+  const { send, store, close } = setup(async (job) => {
+    const row = store.load().entries.find((e) => e.id === job.id)!
+    if (row.role === 'arrange') return discuss
+    if (row.role === 'opinion') return '我的建议'
+    if (row.role === 'moderate') {
+      const actions = leadActions(job.group, undefined, job.resources)
+      const call = (name: string, args: unknown) => actions.find((a) => a.name === name)!.run(args)
+      await call('update_board', {
+        baseVersion: 0,
+        items: [{ section: 'proposal', text: '把数据分批' }],
+      })
+      await call('publish_plan', {
+        baseVersion: 0,
+        boardVersion: 1,
+        title: '方案',
+        body: '先拆分再发送',
+      })
+      await call('mention_member', {
+        memberId: 'coder',
+        text: '可行吗？',
+        boardRefs: ['P1'],
+        planVersion: 1,
+      })
+      return ''
+    }
+    if (row.role === 'respond') return job.text
+    return '完成讨论'
+  })
+  try {
+    send('topic', architects)
+    await vi.waitFor(() =>
+      expect(store.load().entries.find((e) => e.role === 'moderate')?.status).toBe('done'),
+    )
+    await vi.waitFor(() => expect(store.load().entries.at(-1)?.result).toBe('完成讨论'))
+    const response = store.load().entries.find((e) => e.role === 'respond')!
+    expect(response.result).toContain('把数据分批')
+    expect(response.post).toMatchObject({ boardVersion: 1, planVersion: 1 })
+  } finally {
     close()
   }
 })

@@ -1,3 +1,4 @@
+import {GroupArchive} from './groups.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { initialSnapshot, modified, type Store, type NativeFact } from '../app/ports.ts'
 import type { Command, Entry, Room, Snapshot, Member, ExecutionStep } from '../app/public.ts'
@@ -20,6 +21,9 @@ const structured = new Set([
   'post',
   'plan',
   'inference',
+  'board',
+  'publication',
+  'task',
 ])
 
 function decode(row: Record<string, unknown>) {
@@ -37,6 +41,9 @@ function decode(row: Record<string, unknown>) {
 export class SQLiteStore implements Store {
   private readonly db: DatabaseSync
   private cached?: Snapshot
+  private groups: GroupArchive
+  board(id:string,version:number){return this.groups.board(id,version)}
+  plan(id:string,version:number){return this.groups.plan(id,version)}
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
     try {
@@ -54,6 +61,7 @@ export class SQLiteStore implements Store {
       }
       this.db.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=WAL;')
       setupChats(this.db)
+      this.groups=new GroupArchive(this.db,filename)
     } catch (error) {
       this.db.close()
       throw error
@@ -122,11 +130,16 @@ export class SQLiteStore implements Store {
     const rows = (table: Table) => {
       const detail = table === 'entries'
         ? `, (SELECT max(position)+1 FROM execution_steps WHERE entryId=entries.id) AS stepCount,
+              (SELECT data FROM group_tasks WHERE entryId=entries.id) AS task,
+              (SELECT questionId FROM group_message_refs WHERE entryId=entries.id) AS questionId,
+              (SELECT messageId FROM group_message_refs WHERE entryId=entries.id) AS messageId,
               (SELECT data FROM group_plans WHERE entryId=entries.id) AS plan,
               (SELECT data FROM inference WHERE entryId=entries.id) AS inference,
               (SELECT data FROM deliveries JOIN posts ON postId = posts.id WHERE entryId=entries.id) AS post`
         : table === 'rooms'
           ? `, (SELECT data FROM chats WHERE roomId=rooms.id) AS chat,
+               (SELECT data FROM group_board_versions WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS board,
+               (SELECT data FROM group_publications WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS publication,
                (SELECT title FROM chat_titles WHERE roomId=rooms.id) AS title` : ''
       return this.db.prepare(`SELECT *${detail} FROM ${table} ORDER BY rowid`).all().map(decode)
     }
@@ -176,8 +189,10 @@ export class SQLiteStore implements Store {
     change: (current: Snapshot) => Snapshot,
     command?: Command,
   ): Snapshot {
-    return this.transaction('BEGIN IMMEDIATE', () => {
+    let before:Room[]=[]
+    const result=this.transaction('BEGIN IMMEDIATE', () => {
       const current = this.read()
+      before=current.rooms
       const receipt = this.db
         .prepare('INSERT OR IGNORE INTO receipts(id,operation,roomId) VALUES (?,?,?)')
         .run(
@@ -189,9 +204,12 @@ export class SQLiteStore implements Store {
       if (!receipt.changes) return current
       const next = change(current)
       if (next.revision !== current.revision + 1) throw new Error('快照版本必须递增一次')
+      this.groups.save(next,current)
       this.save(next, current)
       return next
     })
+    this.groups.sync(before,result.rooms)
+    return result
   }
 
   private transaction(begin: 'BEGIN' | 'BEGIN IMMEDIATE', run: () => Snapshot): Snapshot {
@@ -224,6 +242,8 @@ export class SQLiteStore implements Store {
               'DELETE FROM execution_steps WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)',
             )
             .run(room.id)
+          this.groups.remove(room.id)
+          this.db.prepare('DELETE FROM group_tasks WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
           this.db.prepare('DELETE FROM group_plans WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
           this.db.prepare('DELETE FROM inference WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
           this.db.prepare('DELETE FROM deliveries WHERE entryId IN (SELECT id FROM entries WHERE roomId=?)').run(room.id)
@@ -260,6 +280,8 @@ export class SQLiteStore implements Store {
       const statement = this.db.prepare(`INSERT OR REPLACE INTO ${table} (rowid,${fields.join(',')})
         VALUES ((SELECT rowid FROM ${table} WHERE id=?),${fields.map(() => '?').join(',')})`)
       for (const row of rows) {
+        if ('task' in row && row.task)
+          this.db.prepare('INSERT OR REPLACE INTO group_tasks VALUES (?,?)').run(row.id,JSON.stringify(row.task))
         if ('plan' in row && row.plan)
           this.db.prepare('INSERT OR REPLACE INTO group_plans VALUES (?,?)').run(row.id, JSON.stringify(row.plan))
         if ('inference' in row && row.inference)

@@ -23,6 +23,7 @@ import {
   useMemberName,
   NameLabel,
   Avatar,
+  Select,
   type Dispatch,
   Failure,
   useAction,
@@ -311,6 +312,15 @@ export function Composer({
             if (!e.currentTarget.contains(e.relatedTarget)) setMenu(undefined)
           }}
         >
+          {(draft.refs||draft.boardRefs||draft.planVersion) && <div className="group-citations">
+            {(['refs','boardRefs'] as const).flatMap(field=>draft[field]?.map(id=>
+              <button key={id} aria-label={'移除引用 '+id} onClick={()=>{
+                const next=draft[field]?.filter(ref=>ref!==id)
+                onChange({...draft,[field]:next?.length?next:undefined,...(field==='boardRefs'&&!next?.length?{boardVersion:undefined}:{})})
+              }}>{id} ×</button>)??[])}
+            {draft.planVersion && <button aria-label="移除方案引用" onClick={()=>onChange({...draft,planVersion:undefined,section:undefined})}>
+              方案 v{draft.planVersion}{draft.section?' · '+draft.section:''} ×</button>}
+          </div>}
           {open && (
             <div
               ref={list}
@@ -528,6 +538,12 @@ export function Composer({
                   <ChevronDown size={13} />
                 </button>
               )}
+              {groupOwner && <Select className="group-context" chevronSize={13} title="仅影响本条群消息" aria-label="群聊上下文"
+                value={draft.context??''} onChange={event=>onChange({...draft,context:(event.target.value||undefined) as Draft['context']})}>
+                <option value="">接着聊</option>
+                <option value="fresh">另起话题</option>
+                <option value="independent">单次独立</option>
+              </Select>}
               {!!permissions.length && (
                 <PermissionPicker
                   rows={permissions}

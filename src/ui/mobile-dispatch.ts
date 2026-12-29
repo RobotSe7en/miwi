@@ -49,6 +49,10 @@ export function mobileDispatch(post: (request: Request) => Promise<unknown>) {
         continue
       }
       if (command.type === 'chat' && previous.type === 'chat') {
+        if(key==='refs'||key==='boardRefs'){
+          if(previous[key]?.length!==command[key]?.length || previous[key]?.some((id,i)=>command[key]?.[i]!==id)) return
+          continue
+        }
         if (
           key === 'groupVersion' &&
           task.echo?.post?.groupVersion !== undefined &&

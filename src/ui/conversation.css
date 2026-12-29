@@ -53,6 +53,7 @@
 .entry-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
 .entry-heading strong { font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .entry-heading time, .message-kind { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.entry-heading time { font-variant-numeric: tabular-nums; }
 .answer { padding-left: 33px; }
 .answer .entry-heading { margin-left: -33px; flex-wrap: wrap; row-gap: 4px; margin-bottom: 6px; }
 .answer .avatar { margin-right: 2px; }

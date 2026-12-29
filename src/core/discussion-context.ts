@@ -51,7 +51,8 @@ export function discussionContext(
   const panel = post?.panel
   const room = state.rooms.find((r) => r.id === entry.roomId)
   if (!panel || !room || !panelCurrent(entry, room, state.members)) throw Error('讨论成员已变更')
-  if (role === 'respond' && continued) return { role, request: entry.text, quote: post.quote?.text }
+  if (role === 'respond' && continued)
+    return { role, project: !!entry.project, request: entry.text, quote: post.quote?.text }
   const original = state.entries.find((e) => e.id === panel.rootId && e.roomId === entry.roomId)
   if (!original) throw Error('找不到本轮原问题')
   const plan = groupPlan(entry, state.entries)
@@ -76,13 +77,14 @@ export function discussionContext(
   }
   // A fresh idea must never be conditioned on the chair's wording, the
   // author's earlier solution, or a transcript of competing proposals.
-  if (role === 'alternative') return { role, question, place }
+  if (role === 'alternative') return { role, question, place, project: !!entry.project }
   const source = (id: string) => state.entries.find((e) => e.id === id)?.text
   if (role === 'respond') {
     const own = ownOpinion(entry, state.entries)
     return {
       role,
       question,
+      project: !!entry.project,
       own:
         own &&
         excerpt(
@@ -103,14 +105,26 @@ export function discussionContext(
   const later = replies.filter((r) => r.row.role !== 'opinion')
   const speaker = (row: Entry) =>
     sanitizeRosterText(authorName(recipient(state.members, row.memberId), row))
-  const views = [...initial, ...later].map(({ row, parts }) => ({
+  const append = role === 'conclude' && continued
+  const visible = append ? later.filter((r) => r.row.post?.id === post.id) : [...initial, ...later]
+  const views = visible.map(({ row, parts }) => ({
     type: row.role,
+    messageId: row.messageId,
+    length: row.result.length,
     parts,
     speaker: speaker(row),
     request: row.role === 'respond' ? source(row.post!.id) : undefined,
     quote: row.role === 'respond' ? row.post?.quote?.text : undefined,
   }))
-  return { role, question, views }
+  const absent = state.entries
+    .filter(
+      (e) =>
+        e.post?.panel?.rootId === panel.rootId &&
+        e.inference?.absent &&
+        !replies.some((r) => r.row.role === e.role && r.row.memberId === e.memberId),
+    )
+    .map(speaker)
+  return { role, question: append ? undefined : question, views, absent }
 }
 
 export type DiscussionContext = ReturnType<typeof discussionContext>

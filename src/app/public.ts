@@ -1,3 +1,7 @@
+export const discussionReminder='已 3 分钟没有新进展，10 分钟无进展将自动跳过'
+export type { GroupTask,TaskSpec,TaskWorkspace,Delivery } from '../core/task-model.ts'
+export { taskStatus,latestTasks,taskLabels,cleanupStatus } from '../core/task-state.ts'
+export {boardSections,boardMarkdown,type GroupBoard,type BoardItem,type PublishedPlan,type BoardSection} from '../core/board.ts'
 export { providerConnections, providerRoles, sameConnection } from '../core/providers.ts'
 export { messageProject, messageBlocker, queuedBlockers } from '../core/scheduling.ts'
 export { discussionId, discussionRecord } from '../core/discussion.ts'
@@ -22,6 +26,7 @@ export type {
   Chat,
   Post,
   Quotation,
+  References,
   Assignment,
   Room,
   Entry,
@@ -49,7 +54,14 @@ const chatReads = {
 export function isChatRead(name?: string): name is keyof typeof chatReads {
   return !!name && Object.hasOwn(chatReads, name)
 }
+export const groupActions = {
+  dispatch_tasks:'分派群任务',read_task:'查看群任务',report_workspace:'报告工作区',report_delivery:'报告交付',
+  read_message:'查阅群消息',search_discussion:'搜索群聊',read_session:'查阅公开发言',
+  read_execution:'查看执行记录',read_board:'读取消息板',read_plan:'查阅方案',
+  update_board:'更新消息板',publish_plan:'发布方案',
+}
 const collaborationActions: Record<string, string> = {
+  ...groupActions,
   ...chatReads,
   mention_member: '邀请群成员回复',
   explore_alternative: '邀请成员重新构思',
@@ -162,6 +174,11 @@ export interface ModelCatalog {
   efforts?: string[]
 }
 export const projectUnavailable = '未找到原项目目录，请恢复目录后重试'
+export type ProjectItem =
+  | { kind: 'directory'; entries: { name: string; directory: boolean }[] }
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; src: string }
+
 export interface RoomAPI {
   selectionMenu?(): Promise<boolean>
   drafts?: {
@@ -181,6 +198,7 @@ export interface RoomAPI {
   dispatch(command: Command, requestId?: string): Promise<string>
   subscribe(onChange: (state: RoomUpdate) => void): () => void
   subscribeLive(onEvent: (event: LiveEvent) => void): () => void
+  groupVersion?(roomId:string,kind:'board'|'plan',version:number):Promise<import('../core/board-model.ts').GroupBoard|import('../core/board-model.ts').PublishedPlan|undefined>
   steps(entryId: string): Promise<ExecutionStep[]>
   answer(entryId: string, allow: boolean, requestId: string): Promise<void>
   probe(memberId: string): Promise<string>
@@ -188,6 +206,7 @@ export interface RoomAPI {
   chooseDirectory(): Promise<string | undefined>
   chooseExecutable(): Promise<string | undefined>
   refresh?(roomId: string): Promise<void>
+  projectItem?(roomId: string, path: string): Promise<ProjectItem>
   changes?(roomId: string, file?: string): Promise<import('../core/model.ts').ChangeSet>
   inspect(path: string): Promise<ProjectInfo>
   pickContext(roomId: string): Promise<string>
@@ -204,9 +223,11 @@ export type HostAction =
   | { type: 'discover' }
   | { type: 'snapshot' }
   | { type: 'replay' }
+  | {type:'groupVersion';roomId:string;kind:'board'|'plan';version:number}
   | { type: 'steps'; entryId: string }
   | { type: 'dispatch'; request: Request }
   | { type: 'refresh'; roomId: string }
+  | { type: 'projectItem'; roomId: string; path: string }
   | { type: 'changes'; roomId: string; file?: string }
   | { type: 'inspect'; path: string }
   | { type: 'probe'; memberId: string }

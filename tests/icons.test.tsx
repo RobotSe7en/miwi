@@ -35,16 +35,32 @@ test('每种本地符号有独立几何，五档尺寸保持圆笔端、颜色�
   expect(linked).not.toContain('aria-hidden="true"')
 })
 
-test('次级填充局限在闭合轮廓中，简单动作无底板', () => {
+test('轮廓图标使用单色细线，保留省略号和停止等实心标记', () => {
+  const solidMarks = ['Ellipsis','Square','CircleStop','List','Radio','CircleAlert','ShieldAlert','MessageCircleQuestion']
   for (const [name,Icon] of Object.entries(icons)) {
     const svg = renderToStaticMarkup(<Icon size={16}/>)
-    for (const [path] of svg.matchAll(/<path [^>]*fill-opacity[^>]*>/g))
-      expect.soft(path.match(/ d="([^"]+)"/)?.[1],name).toMatch(/z$/i)
+    expect(svg,name).not.toContain('fill-opacity')
+    expect(svg.includes('fill="currentColor"'),name).toBe(solidMarks.includes(name))
+    expect(svg.match(/stroke-width=/g),name).toHaveLength(1)
     if (['Check','ArrowUp','Plus','X','ChevronRight'].includes(name))
-      expect(svg).not.toMatch(/<rect|<circle|fill-opacity/)
-    if (['PanelLeft','PanelRight','FolderOpen','FolderInput','FolderPlus','FolderSearch','UserRoundPlus','Companion'].includes(name))
-      expect(svg).toContain('fill-opacity')
+      expect(svg).not.toMatch(/<rect|<circle/)
   }
+})
+
+test('不同画框按实际像素统一线宽，小尺寸保底，加号、下拉和发送箭头略加重', () => {
+  function stroke(Icon: typeof icons.PanelLeft, size: number) {
+    const svg = renderToStaticMarkup(<Icon size={size}/>)
+    const span = Number(attribute(svg,'viewBox')!.split(' ')[2])
+    return Number(attribute(svg,'stroke-width')) * size / span
+  }
+  for (const Icon of [icons.PanelLeft, icons.FolderOpen, icons.Search, icons.MessageSquare, icons.Gear]) {
+    expect(stroke(Icon,11)).toBeCloseTo(1.1)
+    expect(stroke(Icon,16)).toBeCloseTo(1.3)
+    expect(stroke(Icon,20)).toBeCloseTo(1.5)
+  }
+  expect(stroke(icons.Plus,16)).toBeCloseTo(1.4)
+  expect(stroke(icons.ChevronDown,13)).toBeCloseTo(1.25)
+  expect(stroke(icons.ArrowUp,19)).toBeCloseTo(1.8)
 })
 
 type Point = [number,number]

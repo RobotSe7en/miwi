@@ -85,6 +85,7 @@ export function retryMode(
   const changed = target.persona?.version !== entry.actor?.version
   if (entry.post?.group && (!room.chat?.participants?.includes(entry.memberId) ||
     entry.post.groupVersion !== room.chat.version)) return
+  if (entry.task && entries.find(e=>e.id===entry.task!.batchId)?.status!=='done') return
   if (entry.post?.panel) return canRetryPanel(entry,room,members,entries) ? 'message' : undefined
   if (entry.relay) {
     const relay = entry.relay
