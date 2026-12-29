@@ -329,9 +329,13 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   const primary = page.locator('.thread').filter({ hasText: '先讨论角色管理方案' }).first()
   await primary.click()
   const log = page.getByRole('log')
-  await log.evaluate((el) => {
+  const top = await log.evaluate((el) => {
     el.scrollTop = 0
+    return new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(el.scrollTop))),
+    )
   })
+  assert.equal(top, 0, '刚切回群聊就上翻，历史记录加载时不能把阅读位置拉回底部')
   await button('回到最新消息').waitFor()
   await page.locator('.project-person').filter({ hasText: 'Antigravity' }).first().click()
   await input.pressSequentially('@Co')

@@ -357,7 +357,9 @@ export function Conversation({
           // A scroll event from follow() can arrive after the next chunk has
           // stretched the list. Only a move back up should pause following.
           if (!away && el.scrollTop >= followedTop.current) return
-          setAway(el.scrollHeight - el.scrollTop - el.clientHeight >= 2)
+          // Pause before a ResizeObserver in this frame can scroll back down.
+          const paused = el.scrollHeight - el.scrollTop - el.clientHeight >= 2
+          if (paused !== away) flushSync(() => setAway(paused))
         }}
       >
         {!hasMessages ? (
