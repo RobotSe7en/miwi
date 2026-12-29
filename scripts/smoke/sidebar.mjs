@@ -261,8 +261,6 @@ export async function checkProjectMenu({page,dispatch,roomId,project,snapshot,ca
   const order = () => page.locator('.repo-name').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')))
   const file = join(project,'保留.txt')
   await writeFile(file,'项目文件')
-  const sibling = await dispatch({type:'createRoom',name:'拾光',path:project,fromRoomId:roomId})
-  await dispatch({type:'renameChat',roomId:sibling,from:'',title:'宣传计划'})
   const other = await dispatch({type:'createRoom',name:'画册',leadId:'installed-codex'})
   await button('画册').click()
   assert.deepEqual(await order(),['画册','拾光'])
@@ -293,6 +291,9 @@ export async function checkProjectMenu({page,dispatch,roomId,project,snapshot,ca
   assert.deepEqual(await order(),['画册','拾光'])
   await menu.click()
   await item('置顶').click()
+  // Only deletion needs a second chat. Creating it alongside 画册 can tie their timestamps.
+  const sibling = await dispatch({type:'createRoom',name:'拾光',path:project,fromRoomId:roomId})
+  await dispatch({type:'renameChat',roomId:sibling,from:'',title:'宣传计划'})
   await menu.click()
   await item('删除').click()
   const dialog = page.getByRole('dialog',{name:'删除项目'})

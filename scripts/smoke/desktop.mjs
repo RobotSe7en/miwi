@@ -80,8 +80,12 @@ try {
   await button('打开文件').click()
   await panel.getByRole('button',{name:'打开文件 roles.ts'}).click()
   await panel.getByText('export const roles = []',{exact:true}).waitFor()
-  await panel.getByRole('tab',{name:'文件',exact:true}).hover()
+  const filesTab = panel.getByRole('tab',{name:'文件',exact:true})
+  // Headless Electron can report no hover. Only the active tab then has a close button.
+  if (await page.evaluate(() => matchMedia('(hover:hover)').matches)) await filesTab.hover()
+  else await filesTab.click()
   await button('关闭文件标签页').click()
+  assert.equal(await filesTab.count(),0)
   assert.equal(await panel.getByRole('tab',{name:'roles.ts'}).getAttribute('aria-selected'),'true')
   await button('收起右侧栏').click()
   await app.evaluate(({Menu})=>{
