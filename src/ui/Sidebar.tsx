@@ -317,26 +317,34 @@ export function Sidebar({
             const current = threads.find(t => t.room === room)
             const target = preferredThread(group, room, rememberedThread)
             const activePerson = current && focus ? team.find(m => m.id === focus) : undefined
-            const people = projectContacts(group,target,activePerson,pinRank)
+            const people = projectContacts(group,target,pinRank)
             const contactSlots = new Set(people.map(p=>p.slot))
             const history: (typeof target & { contact?: Member })[] = []
-            if (!closed && group.showThreads) for (const t of threads) {
-              if (!t.singleChats.length) {
-                if (t === target || t.hasEntries || !group.shared || !t.projectPlaceholder ||
-                  draftRooms.includes(t.room.id) || owners.has(t.room.id)) history.push(t)
-                continue
-              }
-              if (showMain(t.room))
-                history.push(t)
+            if (!closed || !group.showThreads) for (const t of threads) {
+              if (group.showThreads && (t.singleChats.length ? showMain(t.room)
+                : t === target || t.hasEntries || !group.shared || !t.projectPlaceholder ||
+                  draftRooms.includes(t.room.id) || owners.has(t.room.id))) history.push(t)
               for (const {member, title, timestamp} of t.singleChats) {
                 if (contactSlots.has(draftKey(t.room.id,member.id))) continue
                 history.push({...t,contact:member,title,shortTitle:title,qualifier:undefined,timestamp})
+              }
+              // A visitor's completed chat stays searchable. Surface drafts and
+              // outstanding work in history without adding a project member.
+              for (const member of t.contacts) {
+                if (t.people.includes(member) || t.singleChats.some(c=>c.member.id === member.id)) continue
+                const slot = draftKey(t.room.id,member.id)
+                const status = t.contactsById?.get(member.id)
+                if (!(t === current && member === activePerson) && !chatPins.has(slot) &&
+                  !marks.contacts.get(t.room.id)?.has(member.id) && !permissionTargets.has(slot) &&
+                  !status?.active && !status?.needsCheck && !status?.needsReply) continue
+                const title = t.room.contactTitles?.[member.id] ?? '与 '+member.name+' 的单聊'
+                history.push({...t,contact:member,title,shortTitle:title,qualifier:undefined,timestamp:status?.timestamp ?? 0})
               }
             }
             const full = fullHistory.has(key)
             const {visible,hidden} = historyPage(history,full,pinRank)
             const selectedHidden = !full && hidden.some(t => t.room === room && t.contact?.id === focus)
-            const expandable = people.length > 0 || group.showThreads
+            const expandable = people.length > 0 || group.showThreads || history.length > 0
             const expanded = expandable ? !closed : undefined
             const ProjectFolder = expanded ? FolderOpen : Folder
             const rootSelected = !!current && (closed || (!group.showThreads && !activePerson))
@@ -379,8 +387,7 @@ export function Sidebar({
               {!closed && people.map(({thread,member:m,status,slot,pin}) => {
                 const alias = thread.room.contactTitles?.[m.id]
                 const name = [alias,'@' + m.name,label,thread.title].filter(Boolean).join(' · ')
-                const roles = thread !== target ? [thread.shortTitle]
-                  : thread.people.includes(m) ? labelsFor(thread.room,m.id) : ['单聊']
+                const roles = thread !== target ? [thread.shortTitle] : labelsFor(thread.room,m.id)
                 return <div key={slot} className="chat-row">
                   <button className="project-person" aria-label={name}
                     title={[name,...roles].join(' · ')}
@@ -395,17 +402,22 @@ export function Sidebar({
                   {status?.hasEntries && chatActions({room:thread.room,contactId:m.id,name:alias ?? m.name})}
                 </div>
               })}
-              {!closed && group.showThreads && <>
+              {!closed && <>
                 {visible.map(t => {
-                  const draft = t === target || t.singleChats.length
-                    ? marks.hasSlotDraft(t.room.id, t.contact?.id ?? '') : draftRooms.includes(t.room.id)
-                  const separate = t === target || !!t.singleChats.length
-                  const status = t.contact ? t.contactsById?.get(t.contact.id) : separate ? t.main : t
-                  const permission = separate ? permissionTargets.has(draftKey(t.room.id,t.contact?.id ?? ''))
-                    : permissionRooms.has(t.room.id)
+                  const slot = draftKey(t.room.id,t.contact?.id ?? '')
+                  const status = t.contact ? t.contactsById?.get(t.contact.id) : t.main
+                  // Only fold member activity into a sibling chat when that
+                  // member has no separate shortcut for this room.
+                  const folded = t.contact || t === target || t.singleChats.length ? [] :
+                    t.contacts.filter(m=>t.people.includes(m) && !contactSlots.has(draftKey(t.room.id,m.id)))
+                  const activity = folded.flatMap(m=>t.contactsById?.get(m.id) ?? [])
+                  if (status) activity.push(status)
+                  const draft = marks.hasSlotDraft(t.room.id,t.contact?.id ?? '') ||
+                    folded.some(m=>marks.hasSlotDraft(t.room.id,m.id))
+                  const permission = permissionTargets.has(slot) ||
+                    folded.some(m=>permissionTargets.has(draftKey(t.room.id,m.id)))
                   const suffix = t.qualifier ? ' · ' + t.qualifier : ''
                   const numbered = t.qualifier && /^#\d+$/.test(t.qualifier)
-                  const slot = draftKey(t.room.id,t.contact?.id ?? '')
                   return <div key={slot} className="chat-row">
                   <button className="thread" data-target={t === target}
                     aria-current={t.room === room && t.contact?.id === focus || undefined} aria-label={t.title + suffix}
@@ -416,11 +428,11 @@ export function Sidebar({
                     <span className="truncate">{t.shortTitle}</span>
                     {chatPins.has(slot) && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
                     {numbered && <small className="thread-number">{t.qualifier}</small>}
-                    <Activity threads={status ? [status] : []} permission={permission} />
+                    <Activity threads={activity} permission={permission} />
                     {draft && (t.qualifier ? <DraftDot /> : <small className="draft-flag">草稿</small>)}
                     {t.qualifier && !numbered && <small className="qualifier truncate">{t.qualifier}</small>}
                   </button>
-                  {chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
+                  {(!t.contact || status?.hasEntries) && chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
                   </div>
                 })}
                 {hidden.length > 0 && <button className="history-toggle" aria-expanded={full}

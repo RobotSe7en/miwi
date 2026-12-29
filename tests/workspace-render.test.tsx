@@ -721,3 +721,46 @@ test('助理区、统一设置和委托通知按实际助理分开，项目允�
   expect(history.html).not.toContain('查看旧助理的原消息')
   expect(history.html).not.toContain('查看小维的原消息')
 })
+
+test('同一项目在群聊和普通聊天间切换，历史单聊不插入成员区或挤动聊天行', () => {
+  const group: Room = {...room, title:'讨论方案', team:room.team!.slice(0,2),
+    chat:{memberId:'产品经理',participants:['产品经理','实施'],version:1}}
+  const other: Room = {...group,id:'other',title:'项目介绍',chat:{memberId:'实施',version:1}}
+  const entries = [
+    turn('outside','验收','私下确认',{post:{id:'outside',contact:true}}),
+    turn('inside','实施','成员消息',{post:{id:'inside',contact:true}}),
+  ]
+  const rows = (selected:string) => {
+    const {html}=render(undefined,entries,{},[group,other],'',false,selected,true)
+    return [...html.matchAll(/<button class="(project-person|thread)"[^>]*>.*?<span class="truncate(?: person-name)?">([^<]+)<\/span>/gs)]
+      .map(match=>match[2])
+  }
+  expect(rows(other.id)).toEqual(['产品经理','实施','讨论方案','项目介绍'])
+  expect(rows(group.id)).toEqual(rows(other.id))
+})
+
+test('从搜索打开项目外角色的单聊，独立显示原文和操作，不增加项目成员', () => {
+  const group: Room = {...room,team:room.team!.slice(0,2),chat:{memberId:'产品经理',participants:['产品经理','实施'],version:1}}
+  const entry=turn('outside','验收','私下确认',{post:{id:'outside',contact:true}})
+  const {html,ids}=render('验收',[entry],{},[group],'',false,group.id,true)
+  expect(ids).toEqual(['outside'])
+  expect(html).not.toMatch(/class="project-person"[^>]*@验收/)
+  expect(html).toMatch(/class="thread"[^>]*aria-current="true"[^>]*与 验收 的单聊/)
+  expect(html).toContain('的单聊菜单')
+})
+
+test('项目外收件人的草稿和待处理状态只标在独立聊天上，不重复标到群聊', () => {
+  const group: Room = {...room,title:'群内讨论',team:room.team!.filter(m=>m.memberId!=='实施'),
+    chat:{memberId:'产品经理',participants:['产品经理','验收'],version:1}}
+  const other: Room = {...group,id:'other',title:'项目介绍',chat:{memberId:'验收',version:1}}
+  const master: Room = {id:'master',name:'小维',leadId:room.leadId,createdAt:0,
+    kind:'coordinator',coordinated:[room.id]}
+  const entry=turn('outside','实施','私下确认',{post:{id:'outside',contact:true},status:'running'})
+  const {html}=render(undefined,[entry],{},[group,other,master],'',false,other.id,true)
+  const rows=html.match(/<button class="thread"[^>]*>.*?<\/button>/gs) ?? []
+  const direct=rows.find(row=>row.includes('与 实施 的单聊'))
+  expect(direct).toContain('草稿')
+  expect(direct).toContain('运行中')
+  expect(rows.find(row=>row.includes('群内讨论'))).not.toMatch(/草稿|运行中/)
+  expect(html).not.toMatch(/class="project-person"[^>]*@实施/)
+})

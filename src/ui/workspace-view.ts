@@ -558,26 +558,22 @@ export function sidebarProjects(
 type ProjectGroup = ReturnType<typeof sidebarProjects>[number]
 type ProjectThread = ProjectGroup['threads'][number]
 
-// Member shortcuts normally follow the active chat. A pinned conversation
-// keeps its original room even if another chat has the same team.
-export function projectContacts(group: ProjectGroup, target: ProjectThread, active: Member | undefined,
-  pins: ReadonlyMap<string,number>) {
-  const people = new Set([...target.people,...target.contacts])
-  if (active) people.add(active)
+// The roster follows assignments, never the recency of private messages.
+export function projectContacts(group: ProjectGroup, target: ProjectThread, pins: ReadonlyMap<string,number>) {
   function row(thread:ProjectThread, member:Member) {
     const slot = draftKey(thread.room.id,member.id)
     const status = thread.contactsById?.get(member.id)
-    return {thread,member,slot,status,pin:pins.get(slot),time:status?.timestamp ?? 0}
+    return {thread,member,slot,status,pin:pins.get(slot)}
   }
-  const rows = [...people].map(member=>row(target,member))
+  const rows = target.people.map(member=>row(target,member))
   if (pins.size) for (const thread of group.threads) {
     if (thread === target) continue
-    for (const member of thread.contacts) {
+    for (const member of thread.people) {
       const contact = row(thread,member)
       if (contact.pin !== undefined && contact.status?.hasEntries) rows.push(contact)
     }
   }
-  return rows.sort(byPinThenMessage)
+  return rows.sort((a,b) => a.pin === b.pin ? 0 : (a.pin ?? Infinity) - (b.pin ?? Infinity))
 }
 
 export function scopeMatches(group: ProjectGroup, term: string) {

@@ -112,6 +112,7 @@ export async function checkDirectorylessDeletion({page,dispatch,snapshot}) {
   const button = name => page.getByRole('button',{name,exact:true})
   const lead = 'installed-agy', coder = 'installed-codex'
   const base = await dispatch({type:'createRoom',name:'工作手册',leadId:lead})
+  await dispatch({type:'setTeam',roomId:base,leadId:lead,team:[{memberId:lead},{memberId:coder}]})
   const group = await dispatch({type:'createRoom',name:'工作手册',fromRoomId:base})
   await dispatch({type:'setChat',roomId:group,memberId:lead,version:1,participants:[lead,coder]})
   await dispatch({type:'renameChat',roomId:group,from:'',title:'封面设计'})
