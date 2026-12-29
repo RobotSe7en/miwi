@@ -39,6 +39,8 @@ main[data-starter] .composer :is(textarea,.mention-mirror) { font-size:16px; }
   position:absolute;
   inset:0;
   overflow:hidden;
+  /* Only the textarea controls scrolling, even when a mention becomes a mark. */
+  overflow-anchor:none;
   pointer-events:none;
   user-select:none;
   color:transparent;

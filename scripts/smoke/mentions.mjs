@@ -127,6 +127,13 @@ export async function checkMentionLayout({ page, capture, snapshot }) {
   await page.keyboard.insertText('请一起评估设置中的这次交接，'.repeat(2))
   await input.press('End')
   await page.keyboard.insertText('\n' + '第二行\n'.repeat(10))
+  // Let the first scroll finish before inserting another mark. A late scroll
+  // event would otherwise correct the mirror and hide an independent shift.
+  await page.waitForFunction(() => {
+    const t = document.querySelector('.message-input textarea')
+    const mirror = document.querySelector('.mention-mirror')
+    return t.scrollTop > 0 && t.scrollTop === mirror.scrollTop
+  })
   await pick('Co')
   await input.press('Backspace')
   await page.keyboard.insertText('检查结果')
@@ -135,11 +142,7 @@ export async function checkMentionLayout({ page, capture, snapshot }) {
     0,
     '直接接中文时，点名不能盖住消息或拦截发送',
   )
-  await page.waitForFunction(() => {
-    const t = document.querySelector('.message-input textarea')
-    const mirror = document.querySelector('.mention-mirror')
-    return t.scrollTop > 0 && t.scrollTop === mirror.scrollTop
-  })
+  assert.ok(await input.evaluate((el) => el.scrollTop > 0), '确认点名后仍显示长草稿的末尾')
   await capture('mentions-scrolled')
   const clipped = await input.evaluate((el) => {
     const height = parseFloat(getComputedStyle(el).lineHeight)
