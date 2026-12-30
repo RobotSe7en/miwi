@@ -1,160 +1,81 @@
-# wim
+<p align="center">
+  <img src="src/ui/wim.svg" width="88" height="88" alt="">
+</p>
+<h1 align="center">wim</h1>
+<p align="center"><strong>A shared project chat for your coding agents.</strong></p>
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#supported-agents">Supported agents</a> ·
+  <a href="#phone-access">Phone access</a> ·
+  <a href="#development">Development</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-wim 把电脑上的编程智能体放进同一个项目窗口。你可以直接找 Codex 改代码，也可以让 Antigravity 设计方案、交给 Codex 实施，由负责人汇总交付。聊天里能看到原始要求、实际执行的命令、文件改动和测试结果。
+Ask Antigravity to plan a change, hand it to Codex with an `@` mention, and review the diff alongside the conversation. wim runs on macOS and Linux with the coding tools you already use.
 
-![在 wim 里开发 wim，左侧是项目和成员，中间是 Codex 的执行记录，右侧是对应文件的 Git 差异](docs/images/wim-changes.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/wim-handoff-dark.png">
+  <img src="docs/images/wim-handoff.png" alt="Antigravity suggests how to format a note preview. Codex implements the change and reports four passing tests. The Git diff is open on the right.">
+</picture>
 
-上图回放了一次在隔离项目中进行的真实开发。Antigravity 把设置页的键盘操作交给 Codex 实施，聊天中可以展开工具记录，对照工作区的文件改动。
+<sub>Example project with simulated agent replies and a real Git diff. The app interface is currently in Simplified Chinese.</sub>
 
-## 开始使用
+## Quickstart
 
-已有桌面应用可以直接打开。用源码启动需要 Git、Node.js 24.15 及以上的 24.x 和 pnpm 11.25。首次安装需要下载依赖与 Electron。
+You'll need Git, Node.js 24.15 or later in the 24.x line, and pnpm 11.25.0. Install and sign in to at least one [supported agent](#supported-agents) on your computer.
 
 ```sh
+git clone https://github.com/RobotSe7en/wim.git
+cd wim
 pnpm install --frozen-lockfile
 pnpm start
 ```
 
-1. 鼠标移到侧栏「项目」标题，点右侧的「＋」，选「打开文件夹」并指定文件夹或 Git 仓库。暂时没有目录时选「新建项目」。
-2. 看一眼输入框下方的角色，直接发消息。wim 启动时自动查找本机程序，已有选择会保留。需要换人时点角色名。
-3. 展开「执行过程」，点命令看输出，点文件名打开预览或改动。鼠标移到项目名上，点「…」可置顶项目、打开设置或删除项目，点纸笔图标另开一条聊天。侧栏成员名可以直达与该成员的交流。
+1. Open a folder or Git repository with **⌘ O** on macOS or **Ctrl O** on Linux.
+2. Check the agent below the message box. If yours is missing, open **Settings → Providers** (设置 → 供应商) and rescan or choose its executable.
+3. Try *“Where does this project handle keyboard shortcuts? Show me the relevant files before making changes.”* Open a file from the reply to read it alongside the chat.
 
-鼠标移到聊天或群聊上，点「…」可置顶、重命名或删除。置顶项固定在前，其余聊天按最新消息从新到旧排列。展开其余历史会接着显示较早的聊天。切换聊天、写草稿和重命名都不改变顺序。
+One agent is enough to get started. To bring in a second opinion, type `@` and **choose a member from the picker**. Pasting a name or quoting someone won't send them a message.
 
-第一次使用无需创建团队。只装了 Pi 时，选择项目文件夹就可以开始。没有找到程序时，打开「设置 → 供应商」重新扫描或选择可执行文件。扫描只检查文件。账号登录、模型权限和执行审批由各程序处理。允许在项目目录运行的程序可能改动尚未提交的文件，请使用可信的程序和项目。
+## Working with a team
 
-## 消息会发给谁
+- **Hand off a specific question.** Select a passage, quote it, and choose the next agent. The group lead passes along your words and the context needed to answer. The reply appears in the same thread.
+- **Compare independent answers.** Ask several agents to [discuss a trade-off](docs/images/wim-discussion.png). The lead can ask follow-up questions and collect decisions on a shared board. Each decision links back to its source message.
+- **Turn a decision into a change.** Review the published plan, then start implementation when you're ready. Follow the tasks, expand [tool calls](docs/images/wim-tool-details.png), and inspect the [working tree diff](docs/images/wim-changes.png). Writes to a shared workspace run in sequence.
+- **Pick up an earlier decision.** Ask your project lead to [find the original conversation](docs/images/wim-history.png). A cross-project assistant can also pass work to leads in projects you select.
 
-| 发送方式 | 接收者 |
-| --- | --- |
-| 私聊 | 直接发给这位成员 |
-| 群里直接说话或只点名负责人 | 群负责人回答，必要时可以交给一名群成员接手 |
-| 群里 `@Codex` | 负责人把原话、选段和必要背景交给 Codex。Codex 在原处回复 |
-| 群里同时点名多人 | 负责人根据要求安排分别回答或一起讨论。只有被点名的人参与作答 |
+Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat creates no history entry. Drafts stay in memory until you close the window. wim saves a new chat with its first message or when you explicitly create a group.
 
-例如，先和 Antigravity 讨论方案，再说「@Codex 这个方案的迁移成本如何」。负责人会从本次聊天选出相关要求和材料，Codex 可以按消息编号补读原文。交接失败时会停在原消息处，可以重试。
+## Supported agents
 
-输入 `@` 后从候选中选人。粘贴的名字、引文和回复中的 `@` 不会触发投递。选中原文后右键「引用所选内容」，可在发送前核对或移除。点击已发送的引文可以回到原处。
-
-电脑和手机会按 Markdown 排版回复，支持多级标题、强调、删除线、引用、嵌套列表、任务清单、表格、代码、链接、图片和脚注。「复制答复」保留 Markdown 原文，「复制代码」只取代码。点击目录或脚注可在当前回复内跳转。网页链接交给浏览器打开，电脑上的项目文件链接在项目内预览。远程 HTTPS 图片和项目图片需点击加载。除换行标签外，原始 HTML 按文本显示。
-
-在单聊中点到另一人会转为群聊，原来选中的角色默认担任负责人。在电脑上点击输入框下方的「群负责人」，选中一位群成员即可切换。已有草稿会保留，发送前需确认新负责人。点击右上角群头像还可以增减成员或改回单聊。侧栏的成员私聊保持独立。要另起一件事，用项目旁的纸笔新建聊天。
-
-- 说「请分别回答」，成员各自给出答复。只凭消息就能回答时，最多四人同时开始。共用工作目录的写入依次执行。
-- 说「商量出一个方案」，每人先独立思考。负责人按需引用原话、消息编号、消息板条目或方案追问，也可以请一人重新构思。讨论需要查代码时，Codex 使用原生只读模式，可以并发读取同一仓库。其余程序沿用原生审批设置，共用工作目录时排队。
-- 讨论成员连续 3 分钟没有进展时提醒，10 分钟后跳过，等待权限答复的时间不计入。你也可以主动跳过。主持人会看到缺席情况，所有人都缺席时不会生成结论。结论发出后本轮结束。需要追问时直接发消息，也可以点结论的消息编号引用原文。
-
-[群里的发言](docs/images/wim-group-details.png)按时间排列。谁先开口，谁的消息排在前面。普通消息、讨论和实施都在成员名下实时显示原生界面可展开的思考文字、公开摘要、工作说明和工具记录。点开一次调用，可以查看参数、执行过程和返回结果。负责人给成员的交接内容只发给收件人。
-
-同一群里，主持人用一个主会话处理日常聊天、安排回复、主持讨论、追问、总结和实施。主持人独立提意见时使用自己的成员会话。其他成员也各自延续上下文。换一个点名顺序或增加一名成员，不会重置其他人的会话。想从头开始时，在项目下新建聊天即可。前一轮还在进行时也能发送，负责人等当前结果出来后再处理。
-
-## 右侧栏与多标签页
-
-点击聊天右上角的「打开右侧栏」，从面板中央选择要打开的内容。群聊可以打开「消息板」「方案」「任务」，已选目录的桌面聊天还可以浏览「文件」，Git 仓库另有「工作区改动」。
-
-点击「+」可打开或切换标签。鼠标移到任意标签上，点「×」就能直接关闭，当前查看的其他标签不受影响。手机上可点当前标签的「×」。关闭最后一个标签会回到空白页。收起后再展开也会显示空白页，之前手动打开的标签仍保留在顶部。
-
-「文件」按目录浏览并支持筛选。点击文件名可在独立标签页查看文本或图片。重复打开同一文件会回到之前的标签。预览只读，支持 1 MiB 以内的 UTF-8 文本和 8 MiB 以内的 PNG、JPEG、GIF、WebP 图片。预览不会把文件发给成员。Git 仓库里可在文件内容与工作区差异之间切换。
-
-## 群消息板、方案与任务
-
-在群聊右侧栏选择「消息板」。每个群共用一块板，切换话题也会保留。群负责人在讨论中维护目标、用户要求、成员方案、一致意见、分歧点、待解决问题和决定。条目只保留要点，点 `M12` 这样的编号即可回看原文。点成员答复的编号或条目旁的「引用」能把它加到输入框。桌面端可查看历史版本、编辑和确认条目。负责人不能覆盖你编辑或确认的内容。
-
-1. 请负责人把结论定稿为实施方案。「方案」页可阅读、复制或引用完整方案。发布后不会自动执行。
-2. 在已关联项目的群里点「开始实施」，或在输入框发送「开始实施」。需要指定人选时，从候选中点名再写「开始实施」。负责人按本次指定的成员和方案分工。没有正式方案时，可在指令中写明任务或引用群里已讨论的结论。
-3. 在「任务」页查看分工、依赖、进度、求助和交付。点击任务回到对应成员的执行过程。成员求助先交给负责人，仍然受阻时你可以回复求助。停止一批实施会同时停止这批尚未完成的任务，已有改动会保留。
-
-普通文件夹按顺序实施。多人在 Git 仓库协作时，由成员使用各自编程工具的能力选择工作区和分支。成员报告已隔离后，其他独立任务才可并行。最后由执行成员把成果集成到启动时的本地分支并清理临时资源。指令要求保留未提交和未跟踪的文件，只提交本次相关改动，不推送。实际操作受原生程序能力和审批权限约束。wim 根据成员报告显示提交、集成及清理状态，有冲突时可保留工作区并说明原因。
-
-## 让项目负责人安排实施
-
-点击左侧项目名旁的「… → 设置」打开项目设置，也可以从「设置 → 项目」进入。点「添加」选择角色，展开成员设置分工。例如把产品经理设为项目负责人，给开发填写分工后点「保存设置」。然后直接告诉项目负责人想解决的问题。
-
-![在项目设置里指定负责人和成员分工](docs/images/wim-project-members.png)
-
-- **委托**只发给项目分工里的成员。项目也可不设负责人，手动选人。
-- **进展**可从「本轮协作记录」按需查看。明确求助才通知项目负责人，答复送回原角色。需要你判断时，聊天旁会出现问号。
-- **交付**成功后直接回传给项目负责人汇总，附上已确认的决定和程序报告的测试计数。跨项目助理直接点名时，交付直接回到该助理。
-
-同一项目下有多条聊天时，保存分工前可选「仅此聊天」或「整个项目」。分工不一致或其他聊天仍在工作时，默认只改当前聊天。新聊天继承发起处的分工，历史和权限请求各自保留。改项目名不会改动磁盘上的目录。
-
-## 查阅项目聊天与跨项目委托
-
-在电脑上直接问项目负责人，它可以查阅本项目的聊天、群聊和你与其他成员的单聊。内置助理「小维」能查阅所有项目，包括未勾选的项目，改名后仍保留这个范围。新建的助理只看勾选的项目。直接询问时，支持工具调用的程序能[列出聊天、搜索原话、按需读上下文](docs/images/wim-history.png)。在执行过程中点来源可以回看原文，再返回刚才的位置。
-
-鼠标移到侧栏「助理」标题，点右侧的「＋」，或打开「设置 → 助理 → 新建助理」，选择角色并勾选项目。**所有助理只能向勾选的项目委托**，新增项目默认不勾选。助理通常找项目负责人，明确点名时可找项目成员。点进度可以进入原项目，处理后再返回助理。
-
-不同助理可以复用同一个角色、协调同一个项目，各有独立的聊天、草稿、提醒和委托记录。每位助理为每个项目选一条聊天接收委托。取消勾选会停止该助理尚未投递的交接，已启动的程序需单独停止。删除助理会删除它的聊天，保留项目、角色和项目交付记录。
-
-群聊、手机发起的请求和成员间的转交不继承桌面端的查阅权限。wim 只提供已保存的消息正文和引用，不开放其他聊天的草稿、命令输出或模型内部推理。消息一经发给程序，取消授权也不能收回它已读到的内容。
-
-[查看助理设置](docs/images/wim-settings.png) · [查看设计与验收场景](docs/product.md)
-
-## 供应商、角色与审批
-
-点左下角「设置」，或按 `⌘,` 打开设置页。收起侧栏后右上角仍可进入。
-
-- [供应商](docs/images/wim-providers.png)管理本机编程工具。wim 会查找 Codex、Antigravity、Claude Code、OpenCode、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)、GitHub Copilot、Pi 和 Grok Build。可以添加其他账号、手动接入 ACP 程序或填写已安装的 Ollama 模型。修改账号配置会影响使用它的角色。
-- [角色库](docs/images/wim-role.png)保存角色名称、职责、所用程序、模型、思考强度和审批方式。同一个 Codex 可创建「开发」和「评审」两个角色，独立保留上下文，跨项目复用。修改角色后，新消息使用新上下文。角色指令请勿填写密码或密钥。
-- **输入框下方**可临时切换当前收件人的审批方式。群里可以[按成员分别设置](docs/images/wim-permissions-group.png)。选择仅在当前窗口保留，换聊天或换角色互不影响。
-
-| 程序 | 可选审批方式 | 新角色默认值 |
+| Agent | Integration | Setup |
 | --- | --- | --- |
-| [Codex](docs/images/wim-permissions-codex.png) | 请求批准、帮我批准、完全访问 | 帮我批准 |
-| [Antigravity](docs/images/wim-permissions-agy.png) | Request Review、Auto、Turbo | Auto |
+| Codex | App Server | `codex` |
+| Antigravity, OpenCode, DeepSeek Harness, Grok Build | Agent Client Protocol (ACP) | `agy`, `opencode`, `dsh`, `grok` |
+| Claude Code, GitHub Copilot | Provider SDKs | `claude`, `copilot` |
+| Pi | RPC | `pi` |
+| Other ACP agents | ACP v1 | Add the command and arguments in Providers |
+| Ollama | Local model | Enter an installed model name in Providers |
 
-可选项受安装版本和本机策略限制。完全访问和 Turbo 会扩大执行权限，开启前需要确认。由各程序决定何时请求授权。wim 不会在两分钟后自动拒绝。操作已结束、程序撤回、连接中断或你停止执行时，请求随之失效。助理设置和审批菜单截图使用隔离环境的示例配置。
+wim scans for the listed executables at startup. [Roles](docs/images/wim-role.png) let you use the same installation for different jobs, each with its own instructions and conversation history. For example, create a developer and a reviewer from one Codex installation.
 
-## 查看执行、停止与恢复
+Session resumption, approval controls, and delegation depend on the provider and version. Pi supports direct messages. The Ollama integration offers conversation tools for compatible models and has no repository access tools.
 
-- [执行过程](docs/images/wim-tool-details.png)随程序上报的工具活动更新。点开工具可查看参数、进度和返回内容，命令另有耗时和退出码。运行时上翻暂停跟随，回看已结束的命令从已保留的第一行开始。部分程序仅返回最终结果。
-- 在 Git 仓库打开右侧栏的「改动」对照当前 HEAD，首次提交前以空目录为基准。桌面端也可从编辑记录定位文件。查看差异不会提交、合并或推送。
-- 悬停回复者的名称，可查看模型、会话续接方式和缓存读取量。总输入明确时还会显示缓存读取占比。Codex 统计最近一次请求，Antigravity 按整个回合统计。缓存由模型服务管理，沿用会话不能保证命中。
-- Codex 和 Antigravity 优先用原进程追加消息。wim 最多保留六个空闲连接，每个保留五分半钟。重新连接或在同一项目中切换工作目录、只读模式时，按程序能力恢复原会话。角色身份、成员资格、授权或审批方式变化时隔离上下文。
-- 输入框右下角的方块只停止当前聊天里看得见的执行，文件改动会保留。分别回答可单独停一人，讨论时停止整轮。「继续讨论」只恢复被打断的发言。排队中的消息可撤回。程序未确认终态时先核对，再决定是否重新发送。
-- 未发送的消息只留在当前窗口或手机页面的内存中。切换聊天或联系人时保留各自的草稿，刷新、关闭或重启后清空。收件人或群成员变化后，发送前要重新确认。
-- 工具参数和返回内容经过脱敏并限制长度。Antigravity 的「原生思考」对应 agy 终端中可展开的内容，Codex 的「思考摘要」取自它实际返回的摘要。没有公开文字时，只显示工作说明或状态。各角色的聊天上下文独立，共用仓库时仍可读取相同文件。请只与可信设备共享。
+## Phone access
 
-| 操作 | macOS | Linux |
-| --- | --- | --- |
-| 搜索助理、项目、聊天或成员 | ⌘ K | Ctrl + K |
-| 聚焦输入框 | ⌘ L | Ctrl + L |
-| 打开项目 | ⌘ O | Ctrl + O |
-| 在当前项目新建聊天 | ⌘ N | Ctrl + N |
-| 引用选中文字 | ⇧ ⌘ Enter | Ctrl + Shift + Enter |
-| 新建项目 | ⇧ ⌘ N | Ctrl + Shift + N |
+Open **Settings → Phone connection** (设置 → 手机连接) and select one project chat. The desktop serves a web app directly to your phone. You'll need a reachable HTTPS address, a certificate your phone trusts, and the matching private key on the desktop.
 
-## 手机直连电脑
+Scan the QR code, compare the six digits on both screens, and approve pairing on the desktop. Keep wim running. You can follow progress, send a message, answer a permission request, or stop a run from the browser.
 
-在「设置 → 手机连接」选择要共享的项目聊天，或在当前项目点击「连接手机」。公网 IPv4 的格式如 `https://203.0.113.8:41782`，IPv6 如 `https://[2001:db8::8]:41782`。请把示例地址换成自己的公网 IP。省略端口时使用 41782，也可指定 1024 至 65535 的端口。电脑要能收到这个端口的入站 TCP 连接。若公网 IP 位于路由器，需由路由器把对应端口送到这台电脑。客户端不修改路由或防火墙，无穿透、无中继服务。运营商共享地址且没有可入站的公网 IPv6 时，当前方式无法从外网访问。
+Member chats are opt-in. A paired device can start work that changes files or incurs model charges. Stop sharing to revoke access.
 
-选择本机的 PEM 证书链和对应私钥，点击“开启连接”。手机须信任签发方，直接访问 IP 要求证书的 IP 地址与输入值一致。私钥由电脑的 HTTPS 服务读取，不传给手机。也支持指向电脑的域名。需要申请公网 IP 证书时可参考 [Let’s Encrypt 的 Certbot 说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)。IP 证书有效期短，请设置续期，证书更新后停止共享并重新开启。应用不代办签发或续期。仅在电脑本地调试时可用 `http://127.0.0.1:41782`。
+## Data and permissions
 
-用 iPhone 相机或 Android 扫码，选择 Safari 或 Chrome 打开，在两端核对六位数后，在电脑点击“允许配对”。二维码含一次性邀请，五分钟内有效。邀请链接只交给自己的设备。离开设置页后也可以继续配对。每次只共享一条聊天，电脑切换项目不改变共享范围。关闭共享、拒绝配对、主动断开或完全退出客户端都会撤销授权。短暂断网时手机保留最后一次收到的视图，恢复后重新同步。同一浏览器开第二个窗口时，旧窗口退出。网络应答丢失后，在当前页面原样重试会复用请求编号，手机不会自动补发。电脑需保持开机、联网且应用运行。
+- **Storage.** wim keeps chats, roles, and execution records in `rooms.sqlite` under the app's user data directory. The database has no application-level encryption. Your provider may retain its own history.
+- **Chat access.** On desktop, project leads can look up messages across their project, including one-to-one chats. The built-in assistant (小维) can search all projects. Custom assistants can search only the projects you select. All assistants need explicit project selection to delegate work.
+- **Agent access.** Providers may receive your prompts, quoted text, and files their tools read. Check the [approval settings](docs/images/wim-permissions-group.png) before starting work. Stopping a run leaves any file edits in place.
 
-手机端是随桌面包提供的网页应用。可在浏览器菜单中添加到主屏幕。如主屏幕应用与浏览器没有共用登录状态，先在电脑停止并重新开启共享，再到主屏幕应用粘贴新的配对链接。手机界面不提供离线数据库。无需另外安装 APK 或 iOS 安装包。
-
-默认只共享所选聊天。勾选「同时共享成员单聊」才会连同这条聊天下的成员单聊一起共享。手机可以调用本机成员、停止运行、回应程序请求，可能引起仓库改动和模型费用。请只配对可信设备。手机可查看群消息板、最新方案和任务，发起讨论或实施。消息板编辑、历史版本、成员管理、文件选择、项目配置和工作区差异面板保留在桌面。
-
-## 接入与数据边界
-
-Codex 使用 App Server，Antigravity、OpenCode、DeepSeek Harness、Grok Build 和自定义 ACP 工具共用 ACP v1 适配器，Pi 使用 RPC，Claude Code 和 GitHub Copilot 使用各自 SDK。原生会话能否续接、是否能挂载协调工具取决于程序和版本。Codex 和 ACP 的协调工具需要本机 Node.js。Pi 支持直接点名，未挂载 wim 的委托工具。Ollama 可使用本机模型支持的协作工具，不提供仓库读写工具。
-
-群聊工具仅提供当前群公开的记录。`read_message` 按编号读取原文，`search_discussion` 搜索讨论，`read_session` 按成员读取本群公开发言，`read_execution` 按消息和步骤查阅公开的执行详情。长内容可翻页。它们不打开厂商的会话文件、其他群或成员私聊。原生程序本身的文件访问权限由各自的设置决定。
-
-wim 不提供云中转。模型提供方可能收到消息、引用、回传正文及编程工具自行读取的资料。各程序也可能按自己的设置联网。请勿在启动参数或消息中填写凭据。
-
-聊天、角色和执行记录保存在 wim 用户数据目录的 `rooms.sqlite`。仅支持 v8 格式。空库首次打开时自动初始化，无法识别的库会被拒绝打开，原数据保留。
-
-群资料以 SQLite 中的版本为准。macOS 默认在 `~/Library/Application Support/wim/groups/<群 ID>/` 生成可查看的 `BOARD.md`、`PLAN.md` 和 `plans/vN.md`，不会往项目目录写协作资料。请在界面或通过群工具更新，直接编辑生成文件不会同步回数据库。
-
-数据库没有应用层加密。在侧栏悬停聊天行，点「… → 删除」并确认可删除该聊天。删除群聊会清理本机消息板、方案、群任务和执行记录，成员私聊仍保留。删除最后一条聊天也会保留项目。用项目名旁的「… → 删除」可移除整个项目及其全部聊天。以上操作均保留磁盘上的项目文件和各程序自己的历史。
-
-## 开发、验收与打包
-
-桌面与手机共用 React 界面和会话规则。Electron 主进程负责窗口和连接，独立宿主进程负责消息调度、SQLite 持久化和 Git 变更查询。新增标准 ACP 程序时在供应商中填写配置。技术选择、模块边界和回归场景见[架构与验证](docs/architecture.md)。
-
-### 日常无窗口回归
+## Development
 
 ```sh
 pnpm check
@@ -163,23 +84,17 @@ pnpm smoke
 pnpm mobile
 ```
 
-`pnpm check` 执行类型检查、模块依赖检查、单元与集成测试及构建。首次运行无窗口界面检查前安装 Chromium 无头程序。`pnpm smoke` 复用一个后台进程，验证真实构建的界面、宿主、数据库和本地协议测试程序。`pnpm mobile` 使用回环 HTTPS 验证两种手机布局与配对，需要 OpenSSL。这些检查使用隔离的临时目录，不调用真实模型。
+`pnpm check` runs type checks, module boundary checks, tests, and a build. The smoke and mobile suites use isolated profiles and local protocol fixtures. They run without model calls. Mobile checks also require OpenSSL.
 
-### CI 和独立桌面验收
+<details>
+<summary>Desktop tests, icons, and packaging</summary>
 
-原生窗口、系统菜单和崩溃恢复在独立测试机或 CI 上检查。以下命令会启动桌面应用。
+Run `pnpm smoke:desktop` and `pnpm recover` on a dedicated test machine or in CI. Both open native windows. Set `WIM_APP` to test a packaged executable.
 
-```sh
-pnpm smoke:desktop
-pnpm recover
-pnpm exec playwright-core install webkit
-WIM_WEBKIT=1 pnpm mobile
-```
+Edit [the source icon](src/ui/wim.svg) and run `pnpm icons` with headless Chromium installed. On macOS this also regenerates the app bundle icon.
 
-`WIM_APP` 指向打包后的可执行文件。`WIM_SHOTS` 指定截图目录。`WIM_WEBKIT=1` 为手机检查启用 WebKit。
+Run `pnpm build` followed by `pnpm package` to create a local build in `release/`. Set `WIM_OUT` to choose a different directory. Local macOS builds use an ad hoc signature by default.
 
-### 打包
+</details>
 
-`pnpm package` 默认构建当前平台的开发包，输出到 `release`，可用 `WIM_OUT` 指定输出目录。也可以运行 `node scripts/package.mjs darwin arm64` 或 `node scripts/package.mjs darwin x64`。在 macOS 上构建 Mac 开发包时，默认使用本机临时签名并在归档前校验，未经 Apple 公证。其他平台交叉构建的 Mac 包不签名。正式签名需在 macOS 上配置开发者身份 `APPLE_SIGN_IDENTITY`。启用 `WIM_NOTARIZE=1` 时还需提供 `APPLE_ID`、`APPLE_TEAM_ID` 与 `APPLE_APP_SPECIFIC_PASSWORD`，请通过本地环境或密钥管理工具注入。
-
-品牌图标随应用打包，使用 [Lobe Icons](https://github.com/lobehub/lobe-icons) 的 SVG 文件，保留[许可声明](public/lobe-icons-LICENSE.txt)。
+[Product guide (中文)](docs/product.md) · [Architecture and testing (中文)](docs/architecture.md) · [Provider icon credits](public/lobe-icons-LICENSE.txt)
