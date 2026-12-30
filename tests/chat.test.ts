@@ -46,6 +46,48 @@ const invite = {
   version: 0,
 } as const
 
+test('首条消息和新聊天一起保存，失败或重放不会留下空聊天或重复消息', () => {
+  const db = new SQLiteStore(':memory:')
+  const newChatId = crypto.randomUUID()
+  const first = {...chat,newChatId,memberId:'design',recipientVersion:2}
+  try {
+    const initial = db.transact('init',s=>({...project(),revision:s.revision+1}))
+    const submit = (command: Command, requestId = 'first') => db.transact(requestId,s=>({
+      ...send(s,command,requestId),revision:s.revision+1,
+    }),command)
+    expect(()=>submit({...first,recipientVersion:1})).toThrow()
+    expect(db.load()).toEqual(initial)
+    const state = submit(first)
+    expect(state.rooms).toHaveLength(2)
+    expect(state.rooms[1]).toMatchObject({id:newChatId,leadId:'planner',team:initial.rooms[0]!.team,
+      project:initial.rooms[0]!.project,chat:{memberId:'design',version:1}})
+    expect(state.entries).toMatchObject([{roomId:newChatId,memberId:'design',id:'first'}])
+    expect(submit(first)).toEqual(state)
+    expect(()=>submit(first,'different')).toThrow(/已存在/)
+  } finally { db.close() }
+})
+
+test('无目录项目可以直接建群，首次点名也只创建一个独立聊天', () => {
+  const newChatId = crypto.randomUUID()
+  for (const command of [{...invite,newChatId,version:1,participants:[...invite.participants]},{...chat,newChatId,mentions:[coder]}]) {
+    const state = send(testRoom(),command)
+    expect(state.rooms).toHaveLength(2)
+    expect(state.rooms[0]?.chat).toBeUndefined()
+    expect(state.rooms[1]).toMatchObject({id:newChatId,chat:{projectId:'home',version:2,participants:['planner','coder']}})
+  }
+})
+
+test('在新聊天从成员入口首次私发，保留单聊标识，点名另一人仍能建群', () => {
+  const newChatId = crypto.randomUUID()
+  const first = {...chat,newChatId,memberId:'coder',contact:true as const}
+  const privateChat = send(project(),first)
+  expect(privateChat.entries[0]).toMatchObject({roomId:newChatId,memberId:'coder',post:{contact:true}})
+  const group = send(project(),{...first,mentions:[coder,design]})
+  expect(group.rooms[1]?.chat).toMatchObject({memberId:'coder',participants:['coder','design']})
+  expect(group.entries[0]?.post?.group).toBe(true)
+  expect(group.entries[0]?.post?.contact).toBeUndefined()
+})
+
 test('只标记手动点名的文字，正文中同名样例不亮起。位置错位时不能投递', () => {
   const text = '参考 @Codex，最终请 @Codex 评估'
   const start = text.lastIndexOf('@')

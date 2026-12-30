@@ -200,7 +200,7 @@ export class SQLiteStore implements Store {
         .run(
           requestId,
           command ? this.operation(command) : null,
-          command && 'roomId' in command ? command.roomId : null,
+          command && 'roomId' in command ? ('newChatId' in command && command.newChatId) || command.roomId : null,
         )
       if (!receipt.changes && command) this.received(requestId, command)
       if (!receipt.changes) return current

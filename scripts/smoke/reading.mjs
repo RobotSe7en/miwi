@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { checkJump } from '../check-surfaces.mjs'
 
-export async function checkReading({ page, capture, snapshot }) {
+export async function checkReading({ page, capture, snapshot, roomId }) {
   const button = (name) => page.getByRole('button', { name, exact: true })
   const log = page.getByRole('log')
   const input = page.getByRole('textbox', { name: '消息', exact: true })
   const jump = button('回到最新消息')
-  await button('在拾光中新建聊天').click()
+  await button('拾光').click()
   await button('收件人 Antigravity').waitFor()
   const state = await snapshot()
-  const room = state.rooms.find((r) => r.chat)
+  const room = state.rooms.find((r) => r.id === roomId)
+  room.chat = {memberId:room.leadId,version:1}
   const row = {
     memberId: room.leadId,
     roomId: room.id,

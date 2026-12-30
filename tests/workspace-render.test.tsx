@@ -211,7 +211,7 @@ test('项目负责人保留自己的协作分支和项目负责人委托，排�
 })
 
 test('展开项目时聊天行不显示助理协调的链接图标，保留项目的协调说明', () => {
-  const project = {...room, chat: {memberId:room.leadId,version:1}}
+  const project = {...room, title:'需求讨论', chat: {memberId:room.leadId,version:1}}
   const master: Room = {id:'master',name:'小维',leadId:room.leadId,createdAt:0,
     kind:'coordinator',coordinated:[room.id]}
   const {html} = render(undefined,[],{},[master,project],'',false,room.id,true)
@@ -720,6 +720,34 @@ test('助理区、统一设置和委托通知按实际助理分开，项目允�
   expect(history.html).toContain('旧助理')
   expect(history.html).not.toContain('查看旧助理的原消息')
   expect(history.html).not.toContain('查看小维的原消息')
+})
+
+test('从项目负责人单聊新建聊天，空聊天不占历史行，负责人仍指向原单聊', () => {
+  const project = {...room,team:undefined}
+  const fresh: Room = {...project,id:'new',createdAt:2,chat:{memberId:room.leadId,version:1}}
+  const entry = turn('private',room.leadId,'原单聊内容',{direct:false,post:{id:'private',contact:true}})
+  for (const selected of [project,fresh]) {
+    const contact = selected === project
+    const {html,ids} = render(contact ? room.leadId : undefined,[entry],{},[project,fresh],'',false,selected.id,true)
+    const rows = html.match(/<button class="(?:project-person|thread)"[^>]*>.*?<\/button>/gs) ?? []
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatch(/@产品经理.*项目负责人/)
+    expect(rows[0]!.includes('aria-current="true"')).toBe(contact)
+    expect(html).toContain('产品经理的单聊菜单')
+    expect(ids).toEqual(contact ? ['private'] : [])
+  }
+})
+
+test('只有单聊记录的空聊天不显示新聊天，已有消息、手动命名和群聊仍保留', () => {
+  const fresh = {...room,chat:{memberId:room.leadId,version:1}}
+  const named = {...fresh,id:'named',title:'新聊天'}
+  const group = {...fresh,id:'group',chat:{...fresh.chat,participants:[room.leadId,'实施']}}
+  const message = turn('sent','实施','讨论排期',{roomId:'sent'})
+  const contact = turn('solo','实施','私聊内容',{post:{id:'solo',contact:true}})
+  const {html} = render(undefined,[message,contact],{},[fresh,named,group,{...fresh,id:'sent'}],'',false,fresh.id,true)
+  const rows = [...html.matchAll(/<button class="thread"[^>]*aria-label="([^"]+)"/g)].map(match=>match[1])
+  expect(rows.sort()).toEqual(['新聊天','群聊','讨论排期'])
+  expect(html).toContain('实施的单聊菜单')
 })
 
 test('同一项目在群聊和普通聊天间切换，历史单聊不插入成员区或挤动聊天行', () => {

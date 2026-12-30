@@ -45,7 +45,7 @@ type Props = {
   direct: boolean
   contact?: boolean
   toGroup: boolean
-  switching?: boolean
+  projectRoomId?: string
   active: ActiveRun[]
   blocker?: Entry
   problem?: string
@@ -73,7 +73,7 @@ export function Composer({
   direct,
   contact,
   toGroup,
-  switching,
+  projectRoomId,
   problem,
   onConfirm,
   onPick,
@@ -257,8 +257,7 @@ export function Composer({
     !directoryBlocked &&
     !tooLong &&
     !pending &&
-    !problem &&
-    !switching
+    !problem
 
   function send() {
     if (!canSend || query) return
@@ -303,7 +302,7 @@ export function Composer({
     </>
   )
   return (
-    <footer className={expanded ? 'expanded' : undefined} aria-busy={switching || undefined}>
+    <footer className={expanded ? 'expanded' : undefined}>
       <div className="footer-inner">
         {onConfirm ? (
           <p className="failure" role="alert">
@@ -414,7 +413,6 @@ export function Composer({
               </div>
             )}
             <textarea
-              disabled={switching}
               aria-label="消息"
               ref={input}
               rows={window.room.mobile ? 1 : 2}
@@ -511,7 +509,7 @@ export function Composer({
                   disabled={pending}
                   onClick={() =>
                     void run(async () => {
-                      const extra = await window.room.pickContext(room.id)
+                      const extra = await window.room.pickContext(projectRoomId ?? room.id)
                       if (extra) updateText([text, extra].filter(Boolean).join('\n\n'), 0, false)
                       input.current?.focus()
                     })
@@ -541,7 +539,7 @@ export function Composer({
                   aria-expanded={choosing}
                   aria-haspopup="listbox"
                   aria-controls={choosing ? 'members' : undefined}
-                  disabled={pending || switching}
+                  disabled={pending}
                   onClick={() => {
                     setMenu(
                       choosing ? undefined : groupChat ? { ownerVersion: groupChat.version } : 'role',
@@ -558,7 +556,7 @@ export function Composer({
                 <PermissionPicker
                   rows={permissions}
                   recipientId={displayed?.id}
-                  disabled={pending || !!switching}
+                  disabled={pending}
                   onOpen={() => setMenu(undefined)}
                   onPick={(row, option) => {
                     onPermission(row, option)

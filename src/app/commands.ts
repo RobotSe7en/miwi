@@ -4,7 +4,7 @@ import {changeBoard,references} from '../core/board.ts'
 import { audience, configureChat, forgetRecipient, messageEntry, refreshOwner, renameChat, validateApprovals, validateQuote } from '../core/chat.ts'
 import { arrange, discussionId, resumeDiscussion, stopDiscussion } from '../core/discussion.ts'
 import { checkConnection, confirmedConnection, configureProvider } from '../core/providers.ts'
-import { namedProject, renameProject } from '../core/projects.ts'
+import { namedProject, newProjectChat, renameProject } from '../core/projects.ts'
 import { projectKey } from '../core/labels.ts'
 import { deleteChat, deleteProject, deleteRoom } from '../core/chat-removal.ts'
 import { retryAccess } from '../core/approval.ts'
@@ -99,14 +99,12 @@ export function apply(
     if (leadId) recipient(state.members, leadId)
     const memberId = command.memberId ?? source?.leadId
     if (memberId) recipient(state.members, memberId)
-    const chat = memberId !== undefined ? {
-      memberId, version: 1,
-      ...(!project && source ? { projectId: projectKey(source) } : {}),
-    } : undefined
     const sameProject = source ?? (project && state.rooms.find(r=>r.project?.root===project.root))
     const name = sameProject?.name ?? command.name
     const info = project && namedProject(project, sameProject ? sameProject.project?.displayName ?? '' : name)
-    const next: Room = { id, name, leadId, chat, team: source?.team, project: info, createdAt: at }
+    if (source) return { ...state, rooms:[...state.rooms, newProjectChat({...source,project:info},id,at,memberId)] }
+    const chat = memberId !== undefined ? {memberId,version:1} : undefined
+    const next: Room = { id, name, leadId, chat, project: info, createdAt: at }
     const owner = sameProject ? projectLeadId(sameProject) : leadId
     return {
       ...state,
@@ -115,6 +113,15 @@ export function apply(
   }
   const room = state.rooms.find((r) => r.id === command.roomId)
   if (!room) throw new Error('项目不存在')
+  if ((command.type === 'chat' || command.type === 'setChat') && command.newChatId) {
+    if (isCoordinator(room) || (command.type === 'chat' ? command.paired : !command.participants))
+      throw Error('请从当前项目新建聊天')
+    const {newChatId, ...first} = command
+    if (state.rooms.some(r=>r.id === newChatId)) throw Error('聊天已存在')
+    const next = newProjectChat(room,newChatId,at,command.type === 'chat' && command.contact ? room.leadId : command.memberId)
+    // The first message or group and its new room commit in one transaction.
+    return apply({...state,rooms:[...state.rooms,next]}, {...first,roomId:newChatId}, id,at)
+  }
   if(command.type==='editBoard') return changeBoard(state,room,command,'user',at)
   if (command.type === 'deleteCoordinator') return deleteCoordinator(state,room,command.name)
   if (command.type === 'setChat') return configureChat(state, room, command, at)

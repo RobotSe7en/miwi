@@ -99,7 +99,7 @@ function Disconnect({ hasDrafts, cancel, disconnect }: {
 }
 
 export function Sidebar({
-  toggle, search, rooms, grouped, groups, marks, newThread, openProject, room, team, busy, phone,
+  toggle, search, rooms, sources, grouped, groups, marks, newThread, openProject, room, team, busy, phone,
   open, select, activity, focus, selection, rememberedThread, pinned, togglePin, chatPins, toggleChatPin, rename, remove,
   permissionRooms, permissionTargets, pinnedExpanded, transientOpen, expand,
 }: {
@@ -120,6 +120,7 @@ export function Sidebar({
   toggle: ReactNode
   search: RefObject<HTMLInputElement | null>
   rooms: Room[]
+  sources: ReadonlyMap<string,Room>
   grouped: ReturnType<typeof threadGroups>
   groups: ReturnType<typeof sidebarProjects>
   marks: ReturnType<typeof draftIndicators>
@@ -165,7 +166,7 @@ export function Sidebar({
   const term = query.trim()
   const [position, setPosition] = useState<SearchPosition>({ term: '', keys: [] })
   const live = useMemo(() => term
-    ? searchTargets(sidebarProjects(grouped, team, term, marks.contacts), team, term, assistants, room, rememberedThread,
+    ? searchTargets(sidebarProjects(grouped, team, term, marks), team, term, assistants, room, rememberedThread,
       term === position.term ? position.keys : [],showMain)
     : [], [grouped, team, term, assistants, room, rememberedThread, position.term, position.keys, marks,showMain])
   const { targets, activeKey, keys } = reconcileSearch(position, term, live)
@@ -316,12 +317,13 @@ export function Sidebar({
             const closed = !(pinnedExpanded.has(key) || transientOpen === key)
             const current = threads.find(t => t.room === room)
             const target = preferredThread(group, room, rememberedThread)
+            const projectRoom = sources.get(target.room.id) ?? target.room
             const activePerson = current && focus ? team.find(m => m.id === focus) : undefined
-            const people = projectContacts(group,target,pinRank)
+            const people = projectContacts(group,target,pinRank,activePerson?.id)
             const contactSlots = new Set(people.map(p=>p.slot))
             const history: (typeof target & { contact?: Member })[] = []
             if (!closed || !group.showThreads) for (const t of threads) {
-              if (group.showThreads && (t.singleChats.length ? showMain(t.room)
+              if (group.showThreads && !t.emptyChat && (t.singleChats.length ? showMain(t.room)
                 : t === target || t.hasEntries || !group.shared || !t.projectPlaceholder ||
                   draftRooms.includes(t.room.id) || owners.has(t.room.id))) history.push(t)
               for (const {member, title, timestamp} of t.singleChats) {
@@ -331,8 +333,9 @@ export function Sidebar({
               // A visitor's completed chat stays searchable. Surface drafts and
               // outstanding work in history without adding a project member.
               for (const member of t.contacts) {
-                if (t.people.includes(member) || t.singleChats.some(c=>c.member.id === member.id)) continue
                 const slot = draftKey(t.room.id,member.id)
+                if (contactSlots.has(slot) || t.singleChats.some(c=>c.member.id === member.id)) continue
+                if (t.people.includes(member) && !t.emptyChat) continue
                 const status = t.contactsById?.get(member.id)
                 if (!(t === current && member === activePerson) && !chatPins.has(slot) &&
                   !marks.contacts.get(t.room.id)?.has(member.id) && !permissionTargets.has(slot) &&
@@ -347,7 +350,7 @@ export function Sidebar({
             const expandable = people.length > 0 || group.showThreads || history.length > 0
             const expanded = expandable ? !closed : undefined
             const ProjectFolder = expanded ? FolderOpen : Folder
-            const rootSelected = !!current && (closed || (!group.showThreads && !activePerson))
+            const rootSelected = !!current && (closed || ((!group.showThreads || current.emptyChat) && !activePerson))
             return <div hidden={!!term} className="thread-group" key={key}>
               <div className="project-row">
                 <button className="repo-name" title={assistantNames.has(label) ? '项目 · ' + label : label}
@@ -377,17 +380,17 @@ export function Sidebar({
                     draft={closed ? marks.hasProjectDraft(threads) : marks.hasSlotDraft(target.room.id,'')} />}
                 </button>
                 <RowActions label={label} kind="项目" pinned={pinned.has(key)}
-                  togglePin={()=>togglePin(key)} edit={()=>open({projectRoomId:target.room.id})}
-                  remove={()=>remove({room:target.room,name:label,project:true})}/>
+                  togglePin={()=>togglePin(key)} edit={()=>open({projectRoomId:projectRoom.id})}
+                  remove={()=>remove({room:projectRoom,name:label,project:true})}/>
                 <button className="icon new-chat" aria-label={'在'+label+'中新建聊天'}
                   title="新建聊天" onClick={() => newThread(target.room)}>
                   <SquarePen size={16} />
                 </button>
               </div>
-              {!closed && people.map(({thread,member:m,status,slot,pin}) => {
+              {!closed && people.map(({thread,member:m,status,slot,pin,extra}) => {
                 const alias = thread.room.contactTitles?.[m.id]
                 const name = [alias,'@' + m.name,label,thread.title].filter(Boolean).join(' · ')
-                const roles = thread !== target ? [thread.shortTitle] : labelsFor(thread.room,m.id)
+                const roles = extra ? [thread.shortTitle] : labelsFor(target.room,m.id)
                 return <div key={slot} className="chat-row">
                   <button className="project-person" aria-label={name}
                     title={[name,...roles].join(' · ')}
@@ -397,7 +400,7 @@ export function Sidebar({
                     {pin !== undefined && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
                     {status && <Activity threads={[status]} permission={permissionTargets.has(slot)} />}
                     {marks.hasSlotDraft(thread.room.id,m.id) && <DraftDot />}
-                    {roles[0] && <small className="truncate" data-lead={thread === target && m.id===thread.room.leadId || undefined}>{roles[0]}</small>}
+                    {roles[0] && <small className="truncate" data-lead={!extra && m.id===target.room.leadId || undefined}>{roles[0]}</small>}
                   </button>
                   {status?.hasEntries && chatActions({room:thread.room,contactId:m.id,name:alias ?? m.name})}
                 </div>
@@ -432,7 +435,7 @@ export function Sidebar({
                     {draft && (t.qualifier ? <DraftDot /> : <small className="draft-flag">草稿</small>)}
                     {t.qualifier && !numbered && <small className="qualifier truncate">{t.qualifier}</small>}
                   </button>
-                  {(!t.contact || status?.hasEntries) && chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
+                  {!sources.has(t.room.id) && (!t.contact || status?.hasEntries) && chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
                   </div>
                 })}
                 {hidden.length > 0 && <button className="history-toggle" aria-expanded={full}

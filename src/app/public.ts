@@ -9,6 +9,7 @@ export { chatReaders, type ChatSource } from '../core/project-history.ts'
 import type { ChatSource } from '../core/project-history.ts'
 export { groupVersion, contactMemberId, hasConfiguredChat, leavesContact, replyTime, latestMessageTime, savedChatTitle } from '../core/chat.ts'
 export { chatRemoval } from '../core/chat-removal.ts'
+export { newProjectChat } from '../core/projects.ts'
 export { replyBlocks, visibleReply, type ReplyBlock, type ReplyPart } from '../core/message-text.ts'
 export { externalLink } from '../core/reply-links.ts'
 // Only user-facing fields cross the renderer boundary.

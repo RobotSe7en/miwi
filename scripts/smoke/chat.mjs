@@ -82,7 +82,9 @@ export async function checkChat({ page, snapshot, capture, dispatch, beforeDispa
   await page.reload()
   await button('收件人 Antigravity').waitFor()
   assert.equal(await input.inputValue(), '', '刷新后不恢复未发送内容')
+  assert.equal((await snapshot()).rooms.filter(room=>room.chat).length,0,'未发送的草稿不创建聊天')
   assert.equal(await page.getByRole('img', { name: '有未发草稿' }).count(), 0)
+  await button('在拾光中新建聊天').click()
   await enter('先讨论角色管理方案')
   await sent(0)
   const {

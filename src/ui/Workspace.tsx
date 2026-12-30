@@ -17,8 +17,8 @@ import {
 } from './icons'
 import {
   compactDistinct, canDelegate, contactMemberId, isCoordinator, leavesContact, relaySummaries, projectKey,
-  projectLeadId, DEFAULT_COORDINATOR_ID, authorName, hasConfiguredChat,
-  sameTeam, needsHelpReply, replacedDelivery, discussionId, visibleReply,
+  projectLeadId, DEFAULT_COORDINATOR_ID, authorName,
+  needsHelpReply, replacedDelivery, discussionId, visibleReply,
   messageBlocker, messageProject, projectUnavailable,
   queuedBlockers,
   affectedHandoffs,
@@ -47,7 +47,7 @@ import { assistantActivity } from './assistant-activity'
 import { Settings } from './Settings'
 import { Sidebar, type Popup } from './Sidebar'
 import { useWorkspaceShortcuts } from './shortcuts'
-import { useDrafts } from './useDrafts'
+import { useChatRooms } from './useChatRooms'
 import {
   destination,
   draftKey, draftIndicators,
@@ -110,7 +110,6 @@ export function Workspace({
   dispatch: Dispatch
   live: Record<string, Live>
 }) {
-  const { rooms } = snapshot
   const { state: phone, setState: setPhone, online } = usePairing()
   const mobile = !!window.room.mobile
   const members = useMemo(() => snapshot.members.filter((m) => !m.archived), [snapshot.members])
@@ -122,6 +121,8 @@ export function Workspace({
   const [selection, setSelection] = useState(() => ({
     id: mobile ? '' : (localStorage.getItem('lastRoom') ?? ''),
   }))
+  const { rooms, sources, start, drafts, addresses, draftRooms, slots, setCompose, focusMember } =
+    useChatRooms(snapshot,members,selection.id)
   const [memory, setRememberedThread] = useState<Record<string, string>>(() => {
     const value = stored('rememberedThread')
     return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
@@ -169,13 +170,10 @@ export function Workspace({
   const settings = !mobile && popup && popup !== 'group' ? popup : undefined
   const dismissPopup = useCallback(() => setPopup(undefined), [])
   const { run, pending, error } = useAction()
-  const creating = useAction()
-  const navigationVersion = useRef(0)
   const [scanResult, setScanResult] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const [sent, setSent] = useState<Record<string, number>>({})
   const [permissions,setPermissions] = useState<PermissionMemory>(()=>new Map())
-  const { drafts, addresses, draftRooms, slots, setCompose, focusMember } = useDrafts(rooms, members)
   const input = useRef<HTMLTextAreaElement>(null)
   const focusEntry = useRef<(entryId: string, details?: boolean, passage?: Passage) => void>(null)
   const grouped = useMemo(
@@ -183,25 +181,30 @@ export function Workspace({
     [rooms, snapshot.entries, snapshot.members],
   )
   const room = rooms.find((r) => r.id === selection.id) ?? rooms.find(isCoordinator) ?? rooms[0]
+  const source = sources.get(selection.id)
+  const savedRoom = source ?? room
+  const savedId = source?.id ?? selection.id
   const selectedKey = room && !isCoordinator(room) && room.id === selection.id ? projectKey(room) : undefined
   const initialSelection = useRef(selection)
   useLayoutEffect(() => {
     if (mobile) return
+    if (savedId) localStorage.setItem('lastRoom', savedId)
+    else localStorage.removeItem('lastRoom')
     setTransientOpen(selection === initialSelection.current ? undefined : selectedKey)
     if (!selectedKey) return
     setRememberedThread(old =>
-      old[selectedKey] === selection.id ? old : { ...old, [selectedKey]: selection.id },
+      old[selectedKey] === savedId ? old : { ...old, [selectedKey]: savedId },
     )
-  }, [selection, selectedKey, mobile])
+  }, [selection, selectedKey, savedId, mobile])
   const master = room && isCoordinator(room)
   const [projectError, setProjectError] = useState('')
   const retryProject = useRef<() => void>(null)
   const address = (!master && room ? addresses[room.id] : undefined) ?? defaultAddress
   const focus = address.focus
-  const inspector = useInspector(room, focus)
+  const inspector = useInspector(room, focus, savedRoom?.id)
   const { tabs, navigation } = inspector
   const watchingChanges = tabs?.expanded && tabs.active === 'changes'
-  const watched = room?.project && !watchingChanges ? room.id : undefined
+  const watched = savedRoom?.project && !watchingChanges ? savedRoom.id : undefined
   useEffect(() => {
     setProjectError('')
     const check = window.room.refresh
@@ -317,11 +320,14 @@ export function Workspace({
     return alerts.sort((a,b) => a.priority - b.priority || b.entry.updatedAt - a.entry.updatedAt)
   }, [visible, entries, live])
   const projects = useMemo(() => {
-    const list = sidebarProjects(grouped, members, '', marks.contacts)
+    const list = sidebarProjects(grouped, members, '', marks)
     if (!pins.size) return list
     const index = new Map(list.map(g=>[g.key,g]))
     return [...[...pins].flatMap(key=>index.get(key) ?? []), ...list.filter(g=>!pins.has(g.key))]
   }, [grouped, members, marks, pins])
+  const settingsGroups = useMemo(() => settings && sources.size
+    ? threadGroups(snapshot.rooms,snapshot.entries,snapshot.members) : grouped,
+    [settings,sources,snapshot,grouped])
   useLayoutEffect(()=>{
     if (mobile || !pins.size) return
     const active = projects.filter(g=>pins.has(g.key))
@@ -454,31 +460,14 @@ export function Workspace({
 
   function newThread(room: Room | undefined) {
     if (!room || isCoordinator(room)) return
-    void creating.run(async () => {
-      const origin = navigationVersion.current
-      const empty = rooms.find(
-        (r) =>
-          projectKey(r) === projectKey(room) && hasConfiguredChat(r) && !r.chat.participants &&
-          r.chat.memberId === room.leadId &&
-          !snapshot.entries.some((e) => e.roomId === r.id) &&
-          !draftRooms.includes(r.id) &&
-          !r.title &&
-          sameTeam(room, r),
-      )
-      const id =
-        empty?.id ??
-        (await dispatch({
-          type: 'createRoom',
-          name: room.name,
-          path: room.project?.root,
-          fromRoomId: room.id,
-        }))
-      if (origin !== navigationVersion.current) return
-      if (empty) focusMember(empty)
-      expand(projectKey(room),true)
-      select(id)
-      requestAnimationFrame(() => input.current?.focus())
-    })
+    select(start(room))
+    expand(projectKey(room),true)
+    requestAnimationFrame(() => input.current?.focus())
+  }
+
+  const dispatchChat: Dispatch = command => {
+    if (!source || (command.type !== 'chat' && command.type !== 'setChat')) return dispatch(command)
+    return dispatch({...command,roomId:source.id,newChatId:command.roomId})
   }
 
   const focusInput = useCallback(() => {
@@ -503,11 +492,8 @@ export function Workspace({
   })
 
   const select = useCallback((id: string) => {
-    navigationVersion.current++
     setBack(undefined)
     if (mobile) setCollapsed(true)
-    else if (id) localStorage.setItem('lastRoom', id)
-    else localStorage.removeItem('lastRoom')
     setSelection({ id })
   }, [mobile])
 
@@ -586,7 +572,7 @@ export function Workspace({
   function pick(member: Member) {
     if (!room) return
     setCompose(state => pickRecipient(state,room,member))
-    if (room.chat && !room.chat.participants && !mobile && !focus && member.id !== room.chat.memberId)
+    if (!source && room.chat && !room.chat.participants && !mobile && !focus && member.id !== room.chat.memberId)
       void run(async () => {
         await dispatch({type:'setChat',roomId:room.id,memberId:member.id,version:room.chat!.version})
       })
@@ -610,6 +596,7 @@ export function Workspace({
       toggle={toggle}
       activity={activity}
       rooms={rooms}
+      sources={sources}
       grouped={grouped}
       groups={projects}
       marks={marks}
@@ -797,7 +784,7 @@ export function Workspace({
             <span>{scanError}</span> · 重试扫描
           </button>
         )}
-        <Failure error={error || creating.error} />
+        <Failure error={error} />
         {projectError && <p className="failure" role="alert">
           {projectError}
           <button className="confirm-version" onClick={() => retryProject.current?.()}>重试</button>
@@ -884,8 +871,8 @@ export function Workspace({
             </FileNavigation.Provider>
             {person?.archived && !hasDraft(draft) ? <div className="archived-contact">角色已归档</div> : <Composer
               key={'composer-' + key}
-              switching={creating.pending}
               room={room}
+              projectRoomId={savedRoom?.id}
               input={input}
               members={team}
               draft={draft}
@@ -911,7 +898,7 @@ export function Workspace({
               onPick={pick}
               active={active}
               blocker={blocker}
-              dispatch={dispatch}
+              dispatch={dispatchChat}
               onSent={(toGroup, stillHere) => {
                 const cleared = setCompose(state => clearSubmitted(state, room, address, draft))
                 if (!cleared || !stillHere) return false
@@ -942,7 +929,7 @@ export function Workspace({
         <Inspector
           key={inspector.key}
           state={inspector}
-          room={room}
+          room={savedRoom!}
           entries={entries}
           members={members}
           dispatch={dispatch}
@@ -966,7 +953,7 @@ export function Workspace({
         />
       )}
       {popup === 'group' && room && !master && (
-        <ChatMembers room={room} current={to} members={team} close={dismissPopup} dispatch={dispatch}
+        <ChatMembers room={room} current={to} members={team} close={dismissPopup} dispatch={dispatchChat}
           saved={member=>{
             setCompose(state=>pickRecipient(state,room,member))
             dismissPopup()
@@ -997,11 +984,11 @@ export function Workspace({
     {settings && (
         <Settings
           launch={settings}
-          room={room}
+          room={savedRoom}
           snapshot={snapshot}
           members={members}
-          grouped={grouped}
-          projects={projects}
+          grouped={settingsGroups}
+          projects={settingsGroups === grouped ? projects : sidebarProjects(settingsGroups,members,'',marks)}
           remembered={rememberedThread}
           phone={phone}
           setPhone={setPhone}

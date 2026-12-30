@@ -74,7 +74,7 @@ export function ChatMembers({
       ),
   )
   const [query, setQuery] = useState('')
-  const [chosen, setChosen] = useState(original?.memberId ?? current?.id)
+  const [chosen, setChosen] = useState(group ? original?.memberId : current?.id)
   const matches = members.filter((member) =>
     [member.name, ...labelsFor(room, member.id), member.model].some((name) =>
       name?.toLowerCase().includes(query.trim().toLowerCase()),

@@ -1,5 +1,5 @@
 import { contactMemberId, discussionRecord, hasConfiguredChat, latestMessageTime, replyTime, firstSentence, projectLeadId, threadTopic as topic } from '../app/public.ts'
-import { draftKey } from './drafts.ts'
+import { draftKey, type draftIndicators } from './drafts.ts'
 export { heading, threadTopic as topic } from '../app/public.ts'
 import type { Entry, Member, Room, Relay, ProjectInfo } from '../app/public'
 import { approvalLabel, approvalProvider, staticApprovals } from '../app/public'
@@ -79,6 +79,10 @@ export type Thread = ChatActivity & {
   privateHistory?: { member: Member; title: string; timestamp: number }[]
 }
 
+function unstartedChat(t: Thread) {
+  return hasConfiguredChat(t.room) && !t.room.chat.participants && !t.room.title && !t.main
+}
+
 function recordActivity(summary: ChatActivity, entry: Entry, time: number) {
   summary.hasEntries = true
   summary.timestamp = Math.max(summary.timestamp,time)
@@ -140,13 +144,14 @@ export function threadGroups(rooms: Room[], entries: Entry[], members: Member[] 
     if (group.threads.length < 2) continue
     const hasChat = group.threads.some(t => hasConfiguredChat(t.room))
     for (const t of group.threads) {
-      if (hasConfiguredChat(t.room) || t.defaultTitle || t.room.title) continue
-      if (group.root && t.title !== '新聊天') continue
-      // Pairing and delegation select a room. Only navigation can select a
-      // private exchange, for which it must carry the actual recipient.
-      t.projectPlaceholder = true
       const singles = t.contactsById
-      t.title = hasChat || singles?.size ? '项目聊天' : '新聊天'
+      if (!unstartedChat(t)) {
+        if (hasConfiguredChat(t.room) || t.defaultTitle || t.room.title) continue
+        if (group.root && t.title !== '新聊天') continue
+        t.projectPlaceholder = true
+        t.title = hasChat || singles?.size ? '项目聊天' : '新聊天'
+      }
+      // A private exchange remains reachable even when the room has no main conversation.
       if (singles) t.privateHistory = members.filter(m=>singles.has(m.id)).map(member=>({
         member,title:t.room.contactTitles?.[member.id] ?? '与 '+member.name+' 的单聊',timestamp:singles.get(member.id)!.timestamp,
       })).sort((a,b)=>b.timestamp-a.timestamp)
@@ -520,7 +525,7 @@ function titleQualifiers(threads: Thread[], people: Map<string, Member>) {
 
 export function sidebarProjects(
   groups: ReturnType<typeof threadGroups>, members: Member[], query = '',
-  draftContacts?: ReadonlyMap<string, ReadonlySet<string>>,
+  drafts?: ReturnType<typeof draftIndicators>,
 ) {
   const labels = projectLabels(groups.flatMap(g => g.threads.map(t => t.room)))
   const shortLabels = compactDistinct([...labels].map(([id,label]) => ({id,label})))
@@ -533,7 +538,8 @@ export function sidebarProjects(
     const label = labels.get(projectKey(first))!
     const shared = group.threads.every(t => sameTeam(first,t.room))
     const short = compactHistoryLabels(group.threads.map(t => t.title))
-    const qualifiers = titleQualifiers(group.threads, people)
+    const empty = (t: Thread) => unstartedChat(t) && !drafts?.main.has(t.room.id)
+    const qualifiers = titleQualifiers(group.threads.filter(t => !empty(t)), people)
     const threads = group.threads.flatMap(t => {
       const projectMatch = matches(label) || matches(t.room.name)
       const match = projectMatch || matches(t.title)
@@ -544,11 +550,11 @@ export function sidebarProjects(
       }
       const list = [...new Set([projectLeadId(t.room), ...teamIds(t.room)])].flatMap(find)
       // Direct conversations are navigation targets, never additions to project assignments.
-      const ids = new Set([...(draftContacts?.get(t.room.id) ?? []), ...(t.contactsById?.keys() ?? [])])
+      const ids = new Set([...(drafts?.contacts.get(t.room.id) ?? []), ...(t.contactsById?.keys() ?? [])])
       const contacts = [...ids].flatMap(find)
       const singleChats = t.privateHistory?.filter(row=>projectMatch || matches('成员单聊') || matches(row.title)) ?? []
       return match || list.length || contacts.length || singleChats.length
-        ? [{ ...t, match, people:list, contacts, singleChats, ...qualifiers.get(t.room.id), shortTitle:short.get(t.title) ?? t.title }]
+        ? [{ ...t, match, emptyChat:empty(t), people:list, contacts, singleChats, ...qualifiers.get(t.room.id), shortTitle:short.get(t.title) ?? t.title }]
         : []
     })
     return threads.length ? [{ key:projectKey(first), label, shortLabel:shortLabels.get(projectKey(first))!, shared, threads, showThreads:showThreads(group.threads, label) }] : []
@@ -558,18 +564,35 @@ export function sidebarProjects(
 type ProjectGroup = ReturnType<typeof sidebarProjects>[number]
 type ProjectThread = ProjectGroup['threads'][number]
 
+// An empty shortcut can open the project's standalone conversation. Don't
+// choose between distinct histories or replace an existing contact draft.
+function contactSources(group: ProjectGroup, target: ProjectThread, focus?: string) {
+  const sources = new Map<string, ProjectThread>()
+  for (const thread of group.threads) {
+    if (thread === target || !thread.contacts.length || !(thread.projectPlaceholder || unstartedChat(thread)) ||
+        !sameTeam(thread.room,target.room)) continue
+    for (const member of thread.contacts) {
+      if (member.id === focus || target.contacts.includes(member)) continue
+      sources.set(member.id, sources.has(member.id) ? target : thread)
+    }
+  }
+  return sources
+}
+
 // The roster follows assignments, never the recency of private messages.
-export function projectContacts(group: ProjectGroup, target: ProjectThread, pins: ReadonlyMap<string,number>) {
-  function row(thread:ProjectThread, member:Member) {
+export function projectContacts(group: ProjectGroup, target: ProjectThread, pins: ReadonlyMap<string,number>, focus?: string) {
+  const sources = contactSources(group,target,focus)
+  function row(thread:ProjectThread, member:Member, extra = false) {
     const slot = draftKey(thread.room.id,member.id)
     const status = thread.contactsById?.get(member.id)
-    return {thread,member,slot,status,pin:pins.get(slot)}
+    return {thread,member,slot,status,pin:pins.get(slot),extra}
   }
-  const rows = target.people.map(member=>row(target,member))
+  const rows = target.people.map(member=>row(sources.get(member.id) ?? target,member))
   if (pins.size) for (const thread of group.threads) {
     if (thread === target) continue
     for (const member of thread.people) {
-      const contact = row(thread,member)
+      if (sources.get(member.id) === thread) continue
+      const contact = row(thread,member,true)
       if (contact.pin !== undefined && contact.status?.hasEntries) rows.push(contact)
     }
   }
@@ -621,9 +644,10 @@ export function searchTargets(
     const retained = group.shared && prior.size &&
       group.threads.find(t => t.people.some(m => !t.contacts.includes(m) && prior.has(personKey(t.room, m))))
     const preferred = retained || preferredThread(group, room, memory)
+    const sources = contactSources(group, preferred)
     for (const t of group.threads) {
       const generic = genericTitle(t, group.label)
-      if (t.match && (!t.privateHistory?.length || showMain(t.room))) results.push({
+      if (t.match && !t.emptyChat && (!t.privateHistory?.length || showMain(t.room))) results.push({
         key: 'room:' + t.room.id, room: t.room, fullTitle: t.title,
         name: generic ? group.label : t.title, shortName: generic ? group.shortLabel : t.shortTitle,
         context: [t.qualifier, !generic && group.label, (names.has(group.label) || names.has(t.title)) && '项目'].filter(Boolean).join(' · '),
@@ -633,6 +657,7 @@ export function searchTargets(
       })
       const defaults = group.shared && t !== preferred ? [] : t.people
       for (const member of new Set([...defaults, ...t.contacts])) {
+        if (t === preferred && (sources.get(member.id) ?? t) !== t) continue
         if (t.singleChats.some(row=>row.member.id===member.id)) continue
         const alias = t.room.contactTitles?.[member.id]
         if (alias) {

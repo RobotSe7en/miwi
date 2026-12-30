@@ -130,13 +130,13 @@ export async function checkDirectorylessDeletion({page,dispatch,snapshot}) {
   await page.getByRole('dialog').waitFor({state:'hidden'})
   assert.equal(await button('工作手册').count(),1)
   assert.equal(await button('新聊天').count(),0)
-  assert.equal(await button('与 Codex 的单聊').count(),1)
+  assert.equal(await button('与 Codex 的单聊').count(),0)
   assert.equal(await page.locator('header h1').innerText(),'目录校对')
-  await button('与 Codex 的单聊').click()
+  await contact.click()
   assert.match(await page.locator('article').first().innerText(),/私下确认封面/)
   await button('在工作手册中新建聊天').click()
-  await page.locator('.thread[aria-current]').filter({hasText:'新聊天'}).waitFor()
-  assert.equal(await button('新聊天').count(),1)
+  await page.locator('header h1').filter({hasText:'新聊天'}).waitFor()
+  assert.equal(await button('新聊天').count(),0)
   assert.equal((await snapshot()).rooms.find(r=>r.id===group).chat.projectId,base)
 }
 
@@ -178,7 +178,7 @@ export async function checkSettingsDeletion({page,dispatch,roomId,project,snapsh
   assert.ok(state.rooms.some(r=>r.id===roomId && !r.chat && !r.title))
   assert.equal(state.entries.length,1)
   assert.equal(state.entries[0].post.contact,true)
-  await button('与 Codex 的单聊').click()
+  await page.locator('.project-person').filter({hasText:'Codex'}).click()
   assert.match(await page.locator('article').first().innerText(),/不要影响这份私聊/)
   assert.equal(await input.inputValue(),'')
 }

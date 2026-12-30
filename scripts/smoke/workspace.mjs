@@ -212,7 +212,7 @@ export async function checkWorkspace({page, root, roomId, dispatch, snapshot, ca
   assert.equal((await snapshot()).rooms.find(r=>r.id===roomId).leadId,leadId)
 }
 
-export async function checkCollaboration({page,roomId,dispatch,capture,snapshot,beforeDispatch}) {
+export async function checkCollaboration({page,roomId,dispatch,capture,snapshot}) {
   const {input,click,button}=controls(page)
   const create=(name,effort)=>dispatch({type:'savePersona',version:0,mode:'create',memberId:coder,
     name,instructions:'核对角色管理',effort,model:'fixture'})
@@ -235,16 +235,11 @@ export async function checkCollaboration({page,roomId,dispatch,capture,snapshot,
   assert.equal((await snapshot()).rooms.find(r=>r.id===roomId).leadId,leadId)
   for (const human of [false,true]){
     if (human) {
-      const hold=Promise.withResolvers()
-      beforeDispatch.set('createRoom',()=>hold.promise)
+      const previous = (await snapshot()).rooms.length
       await click('在拾光中新建聊天')
-      try {
-        assert.ok(await input.isDisabled(),'切换聊天时旧输入框不能接收新内容')
-      } finally {
-        hold.resolve()
-        beforeDispatch.delete('createRoom')
-      }
       await page.locator('header h1').filter({hasText:'新聊天'}).waitFor()
+      assert.ok(await input.isEnabled(),'在本地打开空白编辑区后可以直接输入')
+      assert.equal((await snapshot()).rooms.length,previous)
       assert.equal(await input.inputValue(),'')
     }
     await button('收件人 Antigravity').waitFor()

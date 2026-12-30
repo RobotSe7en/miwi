@@ -26,12 +26,11 @@ type Tabs = {
 }
 
 // Keep tab choices local to each conversation and independent of message streaming.
-export function useInspector(room: Room | undefined, focus?: string) {
+export function useInspector(room: Room | undefined, focus?: string, roomId = room?.id) {
   const group = !!room?.chat?.participants && !focus
   const project = !window.room.mobile && room?.project
   const git = !!project && project.kind !== 'folder'
   const root = project ? project.root : undefined
-  const roomId = room?.id
   const panes = useMemo(() => {
     const list: Pane[] = []
     if (group) list.push('board', 'plan', 'tasks')

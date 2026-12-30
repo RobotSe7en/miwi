@@ -48,6 +48,7 @@ test('配对默认只共享当前聊天，快照和增量都不夹带成员单�
   }
   const ids = new Set(['main'])
   expect.soft(phoneCommand(direct, 'home')).toBe(false)
+  expect(phoneCommand({...chat,newChatId:crypto.randomUUID()},'home',true,ids)).toBe(false)
   expect.soft(phoneCommand(direct, 'home', true, ids)).toBe(true)
   expect(phoneCommand({type:'deleteProject',roomId:'home',revision:0},'home',true,ids)).toBe(false)
   expect(phoneCommand({type:'deleteChat',roomId:'home',version:0},'home',true,ids)).toBe(false)

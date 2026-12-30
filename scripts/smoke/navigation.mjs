@@ -145,8 +145,10 @@ export async function checkNavigation({
       leadId: 'installed-codex',
     })
   }
-  for (let i = 0; i < 12; i++)
-    await dispatch({ type: 'createRoom', name: '协作' + i, path: project, fromRoomId: roomId })
+  for (let i = 0; i < 12; i++) {
+    const id = await dispatch({ type: 'createRoom', name: '协作' + i, path: project, fromRoomId: roomId })
+    await dispatch({ type: 'renameChat', roomId:id, from:'', title:'协作' })
+  }
   await button('小维').click()
   const repos = page.locator('.repo-name')
   assert.equal(await repos.count(), 24)
@@ -297,20 +299,19 @@ export async function checkNavigation({
   await field.fill('规划')
   await button('创建项目').click()
   await button('在规划中新建聊天').click()
-  await page.locator('.thread[aria-current]').waitFor()
-  assert.equal(await page.locator('.thread[aria-current]').innerText(), '新聊天')
+  await page.locator('header h1').filter({hasText:'新聊天'}).waitFor()
   assert.doesNotMatch(await page.locator('.head-title').innerText(), /#\d+/, '空项目不占用聊天序号')
-  assert.equal(
-    await page.locator('.thread-group:has(.thread[aria-current])').locator('.thread').count(),
-    1,
-  )
+  const history = page.locator('.thread-group').filter({has:button('规划')}).locator('.thread')
+  assert.equal(await history.count(),0,'空白新聊天不占历史行')
   const before = (await snapshot()).rooms.length
   await button('在规划中新建聊天').click()
   assert.equal((await snapshot()).rooms.length, before, '重复点击不产生多条空聊天')
   await input.fill('先放在这里的想法')
   await button('在规划中新建聊天').click()
   await page.waitForFunction(() => document.querySelector('.composer textarea')?.value === '')
-  assert.equal((await snapshot()).rooms.length, before + 1)
+  assert.equal((await snapshot()).rooms.length, before,'另开聊天时旧草稿只留在内存')
+  assert.equal(await history.count(),1)
+  assert.match(await history.innerText(),/草稿/)
   assert.equal(await button('规划').count(), 1)
   assert.equal(await repos.count(), 25)
   const folder = join(root, 'nested-app')

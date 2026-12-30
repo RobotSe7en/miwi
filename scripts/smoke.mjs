@@ -4,7 +4,7 @@ import { checkChat, checkGroupOwner } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
 import { checkReading } from './smoke/reading.mjs'
 import { checkButtons } from './smoke/buttons.mjs'
-import { checkProjectDraft, checkProjectHistory } from './smoke/project-history.mjs'
+import { checkEmptyChat, checkProjectDraft, checkProjectHistory } from './smoke/project-history.mjs'
 import { checkPermissions } from './smoke/permissions.mjs'
 import { checkProviders } from './smoke/providers.mjs'
 import { checkAssistants } from './smoke/assistants.mjs'
@@ -37,6 +37,7 @@ try {
     checkButtons,
     checkProjectHistory,
     checkProjectDraft,
+    checkEmptyChat,
     checkCollaboration,
     checkRelay,
     checkRelayLines,

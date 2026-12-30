@@ -1,4 +1,5 @@
 import { errorMessage } from '../src/ui/controls.tsx'
+import { draftKey, draftIndicators } from '../src/ui/drafts.ts'
 import { testRoom } from '../fixtures/agents.ts'
 import { expect, test } from 'vitest'
 import type { Entry, Status } from '../src/app/public.ts'
@@ -6,7 +7,7 @@ import {
   discussionView,
   lastExchange,
   threadOption, scopeMatches,
-  preferredThread, historyPage,
+  preferredThread, historyPage, projectContacts,
   prunePreferences,
   searchTargets,
   reconcileSearch,
@@ -598,6 +599,33 @@ test('项目入口使用房间名。两份单聊可分别查找，只有单聊�
   }
 })
 
+test('成员入口和姓名搜索复用项目单聊，置顶不重复，独立的私聊记录和草稿各自保留', () => {
+  const next = {...projectRoom,id:'new',chat:{memberId:'planner',version:1}}
+  const contact = {...item('done'),roomId:projectRoom.id,memberId:developer.id,post:{id:'old',contact:true as const}}
+  const slot = draftKey(projectRoom.id,developer.id)
+  const pins = new Map([[slot,0]])
+  for (const mode of ['empty','draft','sent']) {
+    const entries = mode === 'sent' ? [contact,{...contact,id:'new',roomId:next.id}] : [contact]
+    const marks = draftIndicators(new Set(mode === 'draft' ? [draftKey(next.id,developer.id)] : []),'')
+    const grouped = threadGroups([projectRoom,next],entries,people)
+    const group = sidebarProjects(grouped,people,'',marks)[0]!
+    const target = preferredThread(group,next,{})
+    const rows = projectContacts(group,target,pins).filter(row=>row.member===developer)
+    const expected = mode === 'empty' ? [projectRoom.id] : [projectRoom.id,next.id]
+    expect(rows.map(row=>row.thread.room.id)).toEqual(expected)
+    const results = searchTargets(sidebarProjects(grouped,people,'开发',marks),people,'开发',[],next,{})
+    expect(results.flatMap(hit=>hit.room?.id ?? []).sort()).toEqual(expected)
+  }
+})
+
+test('空白新聊天仅有成员私聊草稿，切走后仍可以从该成员回到原草稿', () => {
+  const next = {...projectRoom,id:'new',chat:{memberId:'planner',version:1}}
+  const marks = draftIndicators(new Set([draftKey(next.id,developer.id)]),'')
+  const group = sidebarProjects(threadGroups([projectRoom,next],[],people),people,'',marks)[0]!
+  const rows = projectContacts(group,preferredThread(group,projectRoom,{}),new Map())
+  expect(rows.find(row=>row.member===developer)?.thread.room).toBe(next)
+})
+
 test('搜索单聊完整标题和直接打开指向同一个人，归档后仍指向历史，不能回退到项目负责人',()=>{
   for (const archived of [false,true]){
     const contact={...developer,id:'guest',name:'校对',archived}
@@ -621,7 +649,7 @@ test('共享项目分工时可从搜索返回聊过的其他角色，保留具�
   const members = [...people,visitor]
   const chat = {memberId:projectRoom.leadId,version:1}
   const other = { ...projectRoom,id:'other',chat }
-  const rooms = [{...projectRoom,chat},other]
+  const rooms = [{...projectRoom,chat,title:'需求'}, {...other,title:'交付'}]
   const message = {...item('done'),memberId:visitor.id,roomId:'other',direct:true,text:'私下讨论',post:{id:'one',contact:true as const}}
   const grouped = threadGroups(rooms,[message])
   const search = (term:string) => searchTargets(sidebarProjects(grouped,members,term),members,term,[],rooms[0],{})
@@ -701,7 +729,7 @@ test('空会话采用首条小维派发首句，用户消息和自定义标题�
   expect(threadGroups([{...projectRoom,title:'自定'}], rows)[0]?.threads[0]?.title).toBe('自定')
 })
 
-test('第一条独立聊天不因空白的项目聊天而带编号，手动改名和实际同名仍可区分', () => {
+test('空白新聊天不占搜索结果或同名编号，写入草稿后可找回', () => {
   for (const project of [projectRoom.project, undefined]) {
     const base = { ...projectRoom, project }
     const chat = { memberId:base.leadId, version:1, projectId:project ? undefined : base.id }
@@ -711,7 +739,13 @@ test('第一条独立聊天不因空白的项目聊天而带编号，手动改�
       ['项目聊天',undefined], ['新聊天',undefined],
     ])
     expect(rows('我的计划')[0]!.title).toBe('我的计划')
-    expect(rows('新聊天').every(t => t.qualifier)).toBe(true)
+    expect(rows('新聊天').every(t => !t.qualifier)).toBe(true)
+    const grouped = threadGroups([base,child],[])
+    const search = (slots:Set<string>) => searchTargets(
+      sidebarProjects(grouped,people,'新聊天',draftIndicators(slots,draftKey(child.id,''))),people,'新聊天',[],child,{},
+    )
+    expect(search(new Set())).toHaveLength(0)
+    expect(search(new Set([draftKey(child.id,'')])).map(hit=>hit.room)).toEqual([child])
   }
 })
 

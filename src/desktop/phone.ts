@@ -42,6 +42,7 @@ export function address(value: string) {
 
 export function phoneCommand(command: Command, roomId: string, includeContacts = false, shared?: ReadonlySet<string>) {
   if (command.type === 'chat') {
+    if (command.newChatId) return false
     if (command.contact && !includeContacts) return false
     if (command.quote && shared && !shared.has(command.quote.entryId)) return false
   }

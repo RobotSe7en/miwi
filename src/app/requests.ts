@@ -105,6 +105,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('setChat'),
     roomId: id,
+    newChatId: z.uuid().optional(),
     memberId: id,
     version: z.int().nonnegative(),
     participants: z.array(id).min(1).max(64).optional(),
@@ -130,6 +131,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('chat'),
+      newChatId: z.uuid().optional(),
       ...contextFields,
       implement:z.literal(true).optional(),
       roomId: id,

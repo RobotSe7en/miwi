@@ -45,18 +45,23 @@ export function draftSlots(drafts: ComposeState['drafts']) {
 
 export function draftIndicators(slots: Set<string>, editing: string) {
   const rooms = new Set<string>()
+  const main = new Set<string>()
   const contacts = new Map<string, Set<string>>()
   for (const slot of slots) {
     const split = slot.indexOf('\0')
     const room = slot.slice(0, split)
     if (slot !== editing) rooms.add(room)
     const member = slot.slice(split + 1)
-    if (!member) continue
+    if (!member) {
+      main.add(room)
+      continue
+    }
     const ids = contacts.get(room) ?? new Set<string>()
     ids.add(member)
     contacts.set(room, ids)
   }
   return {
+    main,
     contacts,
     hasDrafts: slots.size > 0,
     draftRooms: [...rooms],
