@@ -81,17 +81,14 @@ try {
     name: '恢复检查',
     leadId: 'installed-codex',
   })
-  await send({type:'setScope',roomId:'coordinator',projects:[roomId]})
-  await send({type:'chat',roomId:'coordinator',memberId:'installed-codex',text:'跨项目恢复'})
-  await page.locator('.relay-line').click()
+  await page.getByRole('button',{name:'恢复检查',exact:true}).click()
+  await send({type:'chat',roomId,memberId:'installed-codex',text:'等待中止'})
   const turn = page.locator('article')
   await turn.getByText('已收到权限矩阵。', { exact: true }).waitFor()
   process.kill(worker.pid, 'SIGKILL')
   await turn.getByText('待核对', { exact: true }).waitFor()
   await turn.getByText(/无法确认上次任务的结果/).waitFor()
   assert.equal(await page.locator('article').count(), 1)
-  await page.getByRole('button',{name:'小维',exact:true}).click()
-  await page.locator('.relay-line').filter({hasText:'待核对'}).click()
   const replacement = await app.evaluate(
     ({ app }) => app.getAppMetrics().find((p) => p.name === 'wim Agent Host')?.pid,
   )

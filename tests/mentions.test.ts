@@ -44,7 +44,7 @@ test('输入完成的短名、中文空格分工、长名字可消歧，输入�
   expect(mentionAt(query,query.length,withDuty,roles)?.matches[0]?.member).toEqual(coder)
   expect(find('请 @Codex Review')?.matches[0]?.member).toEqual(review)
   expect(find('@Codex 现在')).toBeUndefined()
-  expect(mentionAt('@Cod',4,{...room,kind:'coordinator'},roles)).toBeUndefined()
+  expect(mentionAt('@Cod',4,{...room,kind:'assistant'},roles)).toBeUndefined()
   expect(composingInput(false,{isComposing:true})).toBe(true)
   expect(composingInput(true,{isComposing:false})).toBe(true)
   expect(composingInput(false,{isComposing:false})).toBe(false)

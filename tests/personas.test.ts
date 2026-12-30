@@ -51,7 +51,7 @@ const chat = {
   text: '第一轮',
 } as const
 
-test('模型和强度属于身份，各角色互不改写，取消配置就恢复程序默认', () => {
+test('模型和强度属于身份，各角色互不改写，空值不能清除已选模型', () => {
   const a = apply(
     seed,
     commandSchema.parse({ ...developer, model: 'astra', effort: 'high' }),
@@ -63,10 +63,8 @@ test('模型和强度属于身份，各角色互不改写，取消配置就恢�
     ['astra', 'high'],
     ['sol', 'low'],
   ])
-  const reset = apply(b, commandSchema.parse({ ...developer, version: 1, model: '', effort: '' }), 'clear', 3)
-  expect(reset.members[0]?.model).toBeUndefined()
-  expect(reset.members[0]?.persona?.effort).toBeUndefined()
-  expect(reset.members[1]).toEqual(b.members[1])
+  expect(()=>apply(b,commandSchema.parse({...developer,version:1,model:''}),'clear',3)).toThrow()
+  expect(b.members[0]?.model).toBe('astra')
   expect(commandSchema.safeParse({ ...developer, effort: 'high\n--option' }).success).toBe(false)
 })
 
@@ -150,7 +148,7 @@ test('同程序的开发和评审独立续接，跨身份引用只转发选段�
     await completed('report-work')
     expect(job('work').text).toContain(developer.instructions)
     expect(job('report-work').text).toContain('交付文件 summary.mjs')
-    expect(job('report-work').text).toContain(reviewer.instructions)
+    expect(job('review-private').text).toContain(reviewer.instructions)
     expect(job('report-work').text).not.toMatch(/只对开发可见|开发职责|评审自己的会话/)
     expect(job('report-work').sessionId).toBe('session-review-private')
     expect(store.load().entries.find((e) => e.id === 'work')!.text).toBe('只对开发可见的细节')
@@ -182,18 +180,17 @@ test('同程序的开发和评审独立续接，跨身份引用只转发选段�
     send('reset',chat)
     await completed('reset')
     expect(['temporary','later','reset'].map(id=>job(id).approval)).toEqual(['full_access','auto_review','user'])
-    // Native sessions can remember permission decisions. Returning to the
-    // saved role reopens its own history without the two temporary modes.
+    // 排队时上一条仍未完成，不能复用临时审批或更早的上下文。
     expect(job('temporary').sessionId).toBeUndefined()
     expect(job('later').sessionId).toBeUndefined()
-    expect(job('reset').sessionId).toBe('session-second')
+    expect(job('reset').sessionId).toBeUndefined()
     expect(store.load().members.find(m=>m.id===developer.memberId)?.persona?.approval).toBe('user')
     send('policy', { ...developer, version: 1, approval: 'auto_review' })
     send('changed', { ...chat, text: 'approval=never' })
     await completed('changed')
     expect(job('changed').sessionId).toBeUndefined()
     expect(job('changed').approval).toBe('auto_review')
-    expect(store.session('home_installed-codex_native_v2')).toBe('session-changed')
+    expect(store.session(store.load().entries.at(-1)!.sessionKey)).toBe('session-changed')
     send('adjust', { ...developer, version: 2, name: '前端开发', instructions: '只负责界面' })
     send('fresh', chat)
     await completed('fresh')
@@ -228,7 +225,7 @@ test('普通重试不打断，历史消息的临时完全访问只允许在电�
     const stopped=apply(sent,{...ref,type:'stop',version:1},'stop',2)
     const retry={type:'retry',...ref,version:2} as const
     if(approval!=='full_access'){
-      expect(apply(stopped,retry,'again',3).entries.at(-1)?.post?.approvals).toEqual(approvals)
+      expect(apply(stopped,retry,'again',3).entries.at(-1)?.approvals).toEqual(approvals)
       continue
     }
     expect(()=>apply(stopped,retry,'retry',3)).toThrow(/确认.*权限/)
@@ -236,7 +233,7 @@ test('普通重试不打断，历史消息的临时完全访问只允许在电�
     expect(phoneCommand(confirmed,chat.roomId)).toBe(false)
     expect(()=>apply(stopped,{...retry,version:1,confirmAccess:true},'stale',4)).toThrow(/已更新/)
     const again=apply(stopped,confirmed,'again',5)
-    expect(again.entries.at(-1)?.post?.approvals).toEqual(approvals)
+    expect(again.entries.at(-1)?.approvals).toEqual(approvals)
     expect(again.members).toBe(seed.members)
   }
 })
@@ -299,7 +296,7 @@ test('投递事务核对双方确认的版本，失败不记回执，重新确�
     }
     const command = commandSchema.parse(confirmed)
     db.transact('send',s=>({...apply(s,command,'send',4),revision:s.revision+1}),command)
-    expect(db.load().entries[0]).toMatchObject({memberId:developer.memberId,role:'arrange',post:{group:true,panel:{invited:[{memberId:'check'}]}}})
+    expect(db.load().entries[0]).toMatchObject({memberId:'check'})
   } finally { db.close() }
 })
 
@@ -323,26 +320,13 @@ test('新身份不继承审批，编辑省略保留，清空使旧草稿和重�
   expect(() => apply(cleared, { ...chat, recipientVersion: 1 }, 'draft', 8)).toThrow(/角色已更新/)
 })
 
-test('仅变更审批也保护执行中消息，冻结待转交和跨项目待回传', () => {
+test('仅变更审批也保护执行中消息，包括挂起的调用者', () => {
   const sent = apply(apply(seed, developer, 'dev', 1), chat, 'work', 2)
   const change = { ...developer, version: 1, approval: 'full_access' }
   const row = sent.entries[0]!
   for (const status of ['queued', 'running', 'stopping', 'unknown'] as const)
     expect(() => apply({ ...sent, entries: [{ ...row, status }] }, change, 'edit', 3)).toThrow(/执行/)
-  const relay = {
-    scopeEpoch: 0, id: row.id, rootId: 'root', masterRoomId: 'master', masterLeadId: 'lead',
-    targetRoomId: row.roomId, targetMemberId: row.memberId, targetLabel: '项目', mode: 'lead',
-  } as const
-  const held = apply({ ...sent, entries: [
-    { ...row, status: 'done', relay: { ...relay, phase: 'dispatch' } },
-    { ...row, id: 'report', roomId: 'master', memberId: 'lead', status: 'failed',
-      relay: { ...relay, phase: 'return' } },
-    { ...row, id: 'help', status: 'done', cooperation: { teamEpoch: 0, rootId: 'other',
-      workId: 'ask', leadId: row.memberId, workerId: 'worker', phase: 'help' } },
-  ] }, change, 'edit', 3)
-  expect(held.entries[0]?.relay?.held).toBe('assignment')
-  expect(held.entries[1]?.relay?.held).toBe('assignment')
-  expect(held.entries[2]?.cooperation?.held).toBe('assignment')
+  expect(()=>apply({...sent,entries:[{...row,status:'done',waitingBatchId:row.id}]},change,'edit',3)).toThrow()
 })
 
 test('输入框权限只发给实际收件人，重复、越界、过时和手机越权设置不能被接受',()=>{
@@ -358,10 +342,9 @@ test('输入框权限只发给实际收件人，重复、越界、过时和手�
   expect(phoneCommand(parsed,'home')).toBe(false)
   expect(phoneCommand(chat,'home')).toBe(true)
   const state=apply(group,parsed,'ok',4)
-  expect(state.entries[0]?.post?.approvals).toEqual([choice])
+  expect(state.entries[0]?.approvals).toEqual([choice])
   expect(state.members).toBe(group.members)
-  expect(state.entries[0]?.memberId).toBe(developer.memberId)
-  expect(state.entries[0]?.post?.panel?.invited).toEqual([{memberId:'check',version:1}])
+  expect(state.entries[0]?.memberId).toBe('check')
   expect(state.entries[0]?.text).not.toContain('auto_review')
   for(const approvals of [[choice,choice],[{...choice,memberId:"unrelated"}],
       [{...choice,version:0}],[{...choice,approval:'turbo'}]]){

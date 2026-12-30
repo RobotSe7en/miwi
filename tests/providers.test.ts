@@ -253,7 +253,7 @@ test('默认账号和手动配置的账号名称可区分，不把角色改名�
 test('移除前列出需要调整的项目和助理，同一聊天里兼任多职只列一次', () => {
   const { load, dev } = setup()
   const state = load()
-  const project = {
+  const project = {kind:'chat' as const,chatVersion:0,authoritySeq:0,
     id: 'p',
     name: '应用',
     leadId: 'solo',

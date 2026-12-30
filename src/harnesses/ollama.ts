@@ -103,8 +103,7 @@ export class OllamaHarness implements Harness {
     this.checked = undefined
     signal.throwIfAborted()
     const { name: model, tools: supportsTools } = checked ?? (await this.installed(signal))
-    const coordination = job.coordination ?? job.participation ?? job.group
-    const actions = supportsTools ? leadActions(coordination, job.projectChats,job.resources) : []
+    const actions = supportsTools ? leadActions(job.tools) : []
     const tools = actions.length
       ? actions.map(({ name, description, input }) => ({
           type: 'function',

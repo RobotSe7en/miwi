@@ -64,7 +64,7 @@ export async function checkMentionLayout({ page, capture, snapshot, roomId }) {
   await button('收件人 Antigravity').waitFor()
   const state = await snapshot()
   const room = state.rooms.find((r) => r.id === roomId)
-  room.chat = {memberId:room.leadId,version:1}
+  room.chatVersion=1
   const result = [
     '### 需要用户决定的事项',
     '1. **下一步优先切入方向**：确定下一阶段先推进项目设置的交互调整、数据源连接器的设计，还是先改进协作流程和消息的阅读体验。',

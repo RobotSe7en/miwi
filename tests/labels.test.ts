@@ -51,12 +51,12 @@ test.each([
 ])('绝对路径与后续正文有独立边界 %s', (input, expected) => expect(withoutPaths(input)).toBe(expected))
 
 test('项目按最早创建时间与最小会话标识稳定消歧，跳过已占用的原名', () => {
-  const plain = (id: string, name = ' 方案 ', createdAt = 2): Room => ({id, name, createdAt, leadId:''})
+  const plain = (id: string, name = ' 方案 ', createdAt = 2): Room => ({kind:'chat' as const,chatVersion:0,authoritySeq:0,id, name, createdAt, leadId:''})
   const folder = (id: string, createdAt: number): Room => ({
     ...plain(id,'另一个标题',createdAt), project:{root:'/team/方案',kind:'folder'},
   })
   const rooms: Room[] = [plain('d'), folder('z',2), plain('b'), folder('a',4), plain('c','方案 #1'),
-    plain('f','干净'), {...plain('m','干净'),kind:'coordinator'}]
+    plain('f','干净'), {...plain('m','干净'),kind:'assistant'}]
   const before = structuredClone(rooms)
   const expected = {'/team/方案':'方案 #2', b:'方案 #3', d:'方案 #4', c:'方案 #1', f:'干净'}
   expect(Object.fromEntries(projectLabels(rooms))).toEqual(expected)
@@ -71,7 +71,7 @@ test('名单字段只能占一列一行', () => {
 
 test('清洗后的重名、预占编号与原始输入', () => {
   const rooms = ['网页|客户端','网页／客户端','测试 1','测试  \r\n 1','测试 1   #1','小维','👩🏽‍💻'].map((name,i) =>
-    ({id:String(i), name, leadId:'', createdAt:1}))
+    ({kind:'chat' as const,chatVersion:0,authoritySeq:0,id:String(i), name, leadId:'', createdAt:1}))
   const before = structuredClone(rooms)
   const labels = projectLabels(rooms.toReversed())
   expect(rooms.map(r => sanitizeRosterText(labels.get(r.id)!))).toEqual([
@@ -82,7 +82,7 @@ test('清洗后的重名、预占编号与原始输入', () => {
 
 test('仅所选目录参与路径消歧，缩短后避开全量原名和编号', () => {
   const roots = ['/a/.wim','/b/.wim']
-  const [a,b,c,d] = [...roots,'.wim','.wim #1'].map((name,i): Room => ({
+  const [a,b,c,d] = [...roots,'.wim','.wim #1'].map((name,i): Room => ({kind:'chat' as const,chatVersion:0,authoritySeq:0,
     id:String(i),name,leadId:'',createdAt:i,project:i<2?{kind:'folder',root:name}:undefined,
   })) as [Room, Room, Room, Room]
   const all = [a,b,c,d]
@@ -159,7 +159,7 @@ test('长中文父目录无分隔符时仍同时保留差异和短目录', () =>
 })
 
 test('续聊预览保留问题后半句，标题仍用首句。只移除开头已绑定的点名',()=>{
-  const question={text:'@甲 @乙 各自回答。换到新项目需要什么？联系 @甲。',post:{id:'e',mentions:[{start:0,end:2},{start:3,end:5}]}}
+  const question={text:'@甲 @乙 各自回答。换到新项目需要什么？联系 @甲。',mentions:[{start:0,end:2},{start:3,end:5}]}
   expect(threadQuestion(question)).toBe('各自回答。换到新项目需要什么？联系 @甲。')
   expect(threadTopic(question)).toBe('各自回答')
   expect(threadQuestion({text:'@甲 这是粘贴的普通文字'})).toBe('@甲 这是粘贴的普通文字')

@@ -10,7 +10,7 @@ export async function checkReading({ page, capture, snapshot, roomId }) {
   await button('收件人 Antigravity').waitFor()
   const state = await snapshot()
   const room = state.rooms.find((r) => r.id === roomId)
-  room.chat = {memberId:room.leadId,version:1}
+  room.chatVersion=1
   const row = {
     memberId: room.leadId,
     roomId: room.id,
@@ -131,14 +131,11 @@ export async function checkReading({ page, capture, snapshot, roomId }) {
       version: 2,
       text: '查一下这条',
       result: '已核实',
-      post: {
-        id: 'quote',
-        quote: {
+      quote: {
           entryId: 'long',
           version: 2,
           part: 'result',
           text: '第58项，核对订单的校验方式。',
-        },
       },
     },
   ]

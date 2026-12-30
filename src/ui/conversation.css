@@ -5,7 +5,7 @@
   flex-direction: column;
   position: relative;
 }
-.discussion-progress {
+.member-activity-list {
   flex: none;
   width: min(calc(100% - 2 * var(--gutter)), var(--measure));
   margin-inline: auto;
@@ -70,19 +70,6 @@
 .messages { margin: 0 auto; width: min(100%, var(--measure)); padding: 24px 0; }
 .messages .earlier { display: flex; margin: 0 auto 20px; }
 .messages article + article { margin-top: 25px; }
-.group-decision {
-  display:flex; align-items:center; justify-content:flex-end; gap:5px;
-  margin:-12px 5px 0; color:var(--muted); font-size:13px; overflow-wrap:anywhere;
-}
-.group-decision .discussion-link { min-height:28px; }
-.mobile .group-decision .discussion-link { min-height:44px; padding-inline:9px; }
-.group-decision + .answer { margin-top:6px; }
-.messages article:has(.group-decision) + article { margin-top:15px; }
-.discussion-link {
-  gap:3px; color:var(--muted); font-size:13px; padding:3px 6px;
-}
-.discussion-link:enabled:hover { background:var(--hover); color:var(--ink); }
-.messages article + article:has(.group-forward[data-attached]) { margin-top:2px; }
 .body-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.72; font-size: 15px; }
 .question { display: flex; flex-direction:column; align-items:flex-end; gap:6px; margin-bottom: 20px; }
 .question .body-text {
@@ -146,70 +133,29 @@
 .permission .action-row { justify-content: flex-end; }
 .permission .secondary { background: var(--surface); color: var(--ink); }
 
-.delegation { margin: 0 0 14px 33px; color:var(--muted); font-size:13px; }
-.delegation summary { width:fit-content; max-width:100%; cursor:pointer; padding:5px 0; }
-.delegation summary, .origins .shared summary {
-  display:flex; align-items:center; gap:5px; list-style:none; min-height:28px; color:var(--muted);
-}
-:is(.delegation,.origins .shared) summary::-webkit-details-marker { display:none; }
-:is(.delegation,.origins .shared) summary > svg { flex:none; transform:rotate(-90deg); transition:transform .16s; }
-:is(.delegation,.origins .shared)[open] summary > svg { transform:none; }
-.delegation summary:hover { color:var(--ink); }
-.delegation summary span + span { margin-left:12px; }
-.delegation .request-text { max-height:40vh; overflow:auto; margin-top:6px; padding:12px 15px; border-radius:12px; background:var(--panel); color:var(--ink); }
-.delegation .body-text { font-size:14px; }
 .permission p.code { max-height: min(42dvh,380px); overflow:auto; }
 
 .answer .status { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
-.shared-update { display:flex; align-items:flex-start; gap:9px; font-size:14px; line-height:1.6; overflow-wrap:anywhere; margin:8px 0; }
-.shared-update svg { color:var(--muted); margin-top:3px; flex:none; }
-.shared-update strong { font-weight:560; margin-inline-end:10px; }
-.shared-update[data-help] :is(svg,strong) { color:var(--warning); }
-.help-reply { margin-top: 10px; max-width: 100%; overflow-wrap: anywhere; }
+.member-question {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.member-question > svg { color: var(--warning); align-self: center; }
+.member-question > span { overflow-wrap: anywhere; white-space: pre-wrap; }
+.help-reply { max-width: 100%; overflow-wrap: anywhere; }
 .help-question { max-height: 24dvh; overflow: auto; margin: 0; line-height: 1.6; white-space: pre-wrap; }
 
-.handoff-trail:popover-open {
-  background:var(--surface); border:0; box-shadow:var(--float);
-  display:flex; align-items:center; justify-content:center;
-  gap:4px; padding:8px; border-radius:24px; color:inherit; max-width:94vw;
-}
-.handoff-trail > div { display:flex; align-items:center; min-width:0; gap:4px; color:var(--faint); }
-.handoff-trail button { min-width:0; flex-shrink:1; height:30px; padding:0 8px; font-size:12px; color:var(--ink); }
-.handoff-trail .avatar { width:18px; height:18px; }
-.handoff-trail small { font-size:12px; color:var(--muted); white-space:nowrap; }
-.handoff-trail [data-status=failed] { color:var(--red); }
-.handoff-trail [data-status=running] { color:var(--green); }
-.handoff-trail[data-list]:popover-open { flex-direction:column; align-items:stretch; justify-content:flex-start; width:min(320px,88vw); max-height:65vh; overflow:auto; }
-.handoff-trail[data-list] > div { flex:none; }
-.handoff-trail[data-list] > div > svg { display:none; }
-.handoff-trail[data-list] button { width:100%; justify-content:flex-start; height:37px; gap:10px; padding-inline:12px; font-size:14px; }
-.handoff-trail[data-list] button .truncate { display:block; }
-.handoff-trail[data-list] button small { margin-left:auto; }
 .messages article:focus-visible .entry-heading strong { text-decoration:underline; text-underline-offset:4px; }
-@container (max-width:470px) {
-  .handoff-trail button .truncate { display:none; }
-}
-
 .history { gap:3px; min-height:24px; }
-@supports (position-area:bottom) {
-  .handoff-trail:popover-open { position-anchor:auto; position-area:bottom; position-try-fallbacks:top; margin:6px 0; }
-}
 .answer .entry-heading time { margin-left:auto; }
 .incoming { padding:12px 15px; border-radius:12px; background:var(--panel); margin-bottom:16px; overflow-wrap:anywhere; }
 .incoming strong { display:block; margin-bottom:6px; font-size:13px; }
 .incoming .request-text[inert] { max-height:140px; overflow:hidden; border-bottom:1px solid var(--line); }
 .incoming > button { min-height:30px; margin-top:5px; font-size:13px; color:var(--accent-dark); }
-.relay-line {
-  display:flex; justify-content:space-between; max-width:calc(100% - 33px); min-width:0; margin:10px 0 0 33px;
-  background:var(--panel); color:var(--ink); font-size:13px; padding:8px 13px;
-}
-.relay-line:enabled:hover { background:light-dark(#e7e7e7,#414141); }
-.relay-line small { flex:none; color:var(--muted); }
-.relay-line small:has(.name-label) { min-width:0; max-width:48%; }
-
-.handoff-trail [data-branch] { border-top:1px solid var(--line); padding-top:4px; }
-.handoff-trail small { overflow:hidden; text-overflow:ellipsis; max-width:54%; }
-
 .copy-reply { width:27px; height:27px; margin-left:-6px; color:var(--muted); }
 @media (hover:hover) {
   .answer:not(:hover,:focus-within) .copy-reply:not([data-copied=true]) { opacity:0; }

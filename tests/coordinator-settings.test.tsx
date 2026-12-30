@@ -15,10 +15,10 @@ function editSettings(name:string, ...edits: string[]) {
     edits.shift()
     room.id='self-created'
   }
-  snapshot.rooms = [room, {id:'project',name:'示例',leadId:'',createdAt:1}]
+  snapshot.rooms = [room, {kind:'chat' as const,chatVersion:0,authoritySeq:0,id:'project',name:'示例',leadId:'',createdAt:1}]
   snapshot.members = [{id:'new',name:'开发',driver:'codex',description:'',canWrite:true}]
   const projects = sidebarProjects(threadGroups(snapshot.rooms,[]),snapshot.members)
-  snapshot.entries = [{id:'message',roomId:room.id,memberId:'old',status:'done',text:'你好',result:'收到',
+  snapshot.entries = [{sessionKey:'test',depth:0,authoritySeq:0,readOnly:false,id:'message',roomId:room.id,memberId:'old',status:'done',text:'你好',result:'收到',
     error:'',version:1,createdAt:1,updatedAt:1}]
   let handover: Parameters<typeof Handover>[0] | undefined
   const dispatch = vi.fn(async ()=>'')
@@ -125,7 +125,7 @@ test.each([[],['= 小维  '],['=新称呼','改回小维']])('没有改动时禁
 })
 
 test.each([true,false])('交接与取消指定的文案按会话区分，跨项目 %s', coordinator=>{
-  const room = coordinator ? initialSnapshot().rooms[0]! : {id:'p',name:'项目',leadId:'',createdAt:1}
+  const room = coordinator ? initialSnapshot().rooms[0]! : {kind:'chat' as const,chatVersion:0,authoritySeq:0,id:'p',name:'项目',leadId:'',createdAt:1}
   const member = {id:'new',name:'开发',driver:'codex' as const,description:'',canWrite:true}
   for (const to of [member,null]) {
     const html = renderToStaticMarkup(<Handover room={room} entries={[]} to={to} dispatch={async()=>''} onClose={()=>{}} />)

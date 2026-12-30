@@ -7,30 +7,26 @@ import {
   useRef,
   type KeyboardEvent,
 } from 'react'
-import type { Entry, ExecutionStep, Member, References, Room } from '../app/public'
+import type { ExecutionStep, Room } from '../app/public'
 import type { Dispatch } from './controls'
 import {
   Check,
   FileCode2,
   FilePenLine,
   FolderOpen,
-  List,
   ListTree,
-  MessageSquare,
   PanelRight,
   Plus,
   X,
 } from './icons'
-import { GroupPanel } from './GroupPanel'
+import { NotePanel } from './NotePanel'
 import { ChangePanel } from './ChangePanel'
 import { FileNavigation } from './Reply'
 import { ProjectFiles } from './ProjectFiles'
 import { isFileTab, tabName, type InspectorState, type Tab } from './inspector-tabs'
 
 const icons = {
-  board: MessageSquare,
-  plan: FilePenLine,
-  tasks: List,
+  note:FilePenLine,
   changes: ListTree,
   files: FolderOpen,
 }
@@ -242,24 +238,16 @@ function TabStrip({ state }: { state: InspectorState }) {
 type Props = {
   state: InspectorState
   room: Room
-  entries: Entry[]
-  members: Member[]
   completed: number
   lastEdit?: ExecutionStep
-  cite: (refs: References) => void
-  open: (id: string) => void
   dispatch: Dispatch
 }
 
 export function Inspector({
   state,
   room,
-  entries,
-  members,
   completed,
   lastEdit,
-  cite,
-  open,
   dispatch,
 }: Props) {
   const { tabs, navigation } = state
@@ -270,18 +258,7 @@ export function Inspector({
       return <ChangePanel {...project} target={tabs!.target} openFile={navigation!.open} />
     if (tab === 'files' || isFileTab(tab))
       return <ProjectFiles {...project} file={tab === 'files' ? undefined : tabName(tab)} />
-    return (
-      <GroupPanel
-        room={room}
-        entries={entries}
-        members={members}
-        tab={tab}
-        change={state.show}
-        dispatch={dispatch}
-        open={open}
-        cite={cite}
-      />
-    )
+    return <NotePanel room={room} mobile={!!window.room.mobile} dispatch={dispatch}/>
   }
   return (
     <Activity mode={tabs.expanded ? 'visible' : 'hidden'}>

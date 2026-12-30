@@ -62,8 +62,7 @@ export async function copilot(
     const notes = publicNotes(step)
     const inputs = new Map<string, { name?: string; json: string }>()
     let response = 0
-    const tools = job.coordination ?? job.participation ?? job.group
-    const actions = leadActions(tools, job.projectChats,job.resources)
+    const actions = leadActions(job.tools)
     const options: SessionOptionsBase = {
       model,
       ...(job.effort && { reasoningEffort: job.effort }),

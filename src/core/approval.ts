@@ -138,38 +138,26 @@ export function expandedAccess(provider: ApprovalProvider, mode?: string) {
   }
 }
 
-// Only the same role in the same room can carry its own choice back from
-// a handoff. Delegated work never borrows the sender's elevated access.
-function messageChoices(entry: Entry, entries: Entry[]) {
-  if (entry.post) return entry.post.approvals
-  const root = entry.cooperation?.rootId ?? entry.relay?.rootId
-  if (root)
-    return entries.find(
-      (row) => row.id === root && row.roomId === entry.roomId && row.memberId === entry.memberId,
-    )?.post?.approvals
+export function clonedApproval(member: Member) {
+  const provider = approvalProvider(member)
+  const mode = roleApproval(member)
+  if (!expandedAccess(provider, mode)) return mode
+  if (provider === 'acp') throw Error('无法确定该程序的安全审批方式')
+  return provider === 'codex' ? 'user' : provider === 'copilot' ? 'manual' : 'default'
 }
 
-export function messageApproval(entry: Entry, member: Member, entries: Entry[]) {
-  const override = messageChoices(entry, entries)?.find((c) => c.memberId === member.id)
+export function messageApproval(entry: Entry, member: Member) {
+  const override = entry.approvals?.find((c) => c.memberId === member.id)
   if (override && override.version !== (member.persona?.version ?? 0))
     throw Error('角色已变更，请重新选择审批方式')
   return override?.approval ?? roleApproval(member)
 }
-
-// A retry can outlive the window that granted elevated access. An independent
-// answer replays only one recipient. A discussion can wake other participants.
-export function retryAccess(entry: Entry, members: Member[], entries: Entry[]) {
-  if (entry.status !== 'failed' && entry.status !== 'stopped') return []
-  const group = entry.post?.panel && entry.role !== 'individual'
-  return (
-    messageChoices(entry, entries)?.flatMap(({ memberId, approval }) => {
-      if (!group && entry.memberId !== memberId) return []
-      const member = members.find((m) => m.id === memberId)
-      if (!member) return []
-      const provider = approvalProvider(member)
-      return expandedAccess(provider, approval)
-        ? [member.name + ' · ' + approvalLabel(provider, approval)]
-        : []
-    }) ?? []
-  )
+export function retryAccess(entry: Entry, members: Member[]) {
+  const member = members.find((m) => m.id === entry.memberId)
+  if (!member || !['stopped', 'failed'].includes(entry.status)) return []
+  const provider = approvalProvider(member)
+  const approval = entry.approvals?.find((c) => c.memberId === member.id)?.approval
+  return expandedAccess(provider, approval)
+    ? [member.name + ' · ' + approvalLabel(provider, approval)]
+    : []
 }

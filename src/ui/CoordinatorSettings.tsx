@@ -9,7 +9,7 @@ import {
   labelsFor,
   projectLeadId,
   canDelegate,
-  affectedRelays,
+  affectedWaits,
   type AgentPreset,
   type Room,
   type Member,
@@ -61,7 +61,7 @@ export function CoordinatorSettings({
   const [room, setSource] = useState<Room>(
     () =>
       existing ?? {
-        kind: 'coordinator',
+        kind:'assistant',chatVersion:1,authoritySeq:0,
         id: '',
         name: '',
         createdAt: 0,
@@ -149,7 +149,7 @@ export function CoordinatorSettings({
   // An unavailable member renders as an empty option. Keep their ID for name edits.
   const leadId = assignmentChanged ? choice : room.leadId
   const changed = leadId !== room.leadId
-  const affected = existing ? affectedRelays(snapshot.entries, room, leadId, ids) : 0
+  const affected = existing&&(leadId!==room.leadId||room.coordinated?.some(id=>!ids.includes(id)))?affectedWaits(snapshot.entries,[room]):0
   const selected = eligible.find((m) => m.id === choice)
   const missingRole = !!choice && !selected
   const invalidRole = missingRole ? '角色已归档，请重新选择' : undefined

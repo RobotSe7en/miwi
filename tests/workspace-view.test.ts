@@ -4,10 +4,8 @@ import { testRoom } from '../fixtures/agents.ts'
 import { expect, test } from 'vitest'
 import type { Entry, Status } from '../src/app/public.ts'
 import {
-  discussionView,
-  lastExchange,
   threadOption, scopeMatches,
-  preferredThread, historyPage, projectContacts,
+  preferredThread, historyPage,
   prunePreferences,
   searchTargets,
   reconcileSearch,
@@ -25,7 +23,7 @@ test('仅为空白仓库提供最近可用分工，沿用范围只有人选，�
     canWrite: true,
     driver: 'codex' as const,
   }))
-  const current = {
+  const current = {kind:'chat' as const,chatVersion:0,authoritySeq:0,
     id: 'current',
     name: 'work',
     leadId: 'dev',
@@ -96,7 +94,7 @@ test('侧栏查找项目、成员或模型，清空后恢复原有排列，不�
   expect(searchSidebar(rooms, team, ' ')).toEqual({ people: team, projects: rooms })
 })
 
-const item = (status: Status): Entry => ({
+const item = (status: Status): Entry => ({sessionKey:'test',depth:0,authoritySeq:0,readOnly:false,
   id: status,
   roomId: 'home',
   memberId: 'coder',
@@ -107,36 +105,6 @@ const item = (status: Status): Entry => ({
   version: 1,
   result: '',
   error: '',
-})
-
-function discussionRow(rootId: string, id: string, role: Entry['role'], extra?: Partial<Entry>): Entry {
-  return {
-    ...item('done'), id, role,
-    post: { id: rootId, group: true, panel: {
-      rootId, ownerId: 'planner', ownerVersion: 0,
-      invited: [{ memberId: 'coder', version: 0 }, { memberId: 'planner', version: 0 }],
-    } },
-    ...extra,
-  }
-}
-
-test('群发言按首次说话的时间排列，用户插话不会被挪到上一轮结论后面', () => {
-  const root = discussionRow('a', 'a', 'arrange', {createdAt:1, plan: { mode: 'discuss', workspace: false } })
-  const next = discussionRow('b', 'b', 'arrange', {createdAt:4, plan: { mode: 'separate', workspace: false } })
-  const entries = [
-    root,
-    discussionRow('a', 'slow', 'opinion', {createdAt:2, updatedAt:7, result:'慢', inference:{firstTextAt:5}}),
-    discussionRow('a', 'fast', 'opinion', {createdAt:2, updatedAt:8, result:'快', inference:{firstTextAt:3}}),
-    next,
-    discussionRow('a', 'proposal', 'moderate',{createdAt:8,updatedAt:9}),
-    discussionRow('a', 'check', 'audit',{createdAt:9,updatedAt:10}),
-    discussionRow('b', 'one', 'individual',{createdAt:11,updatedAt:12}),
-  ]
-  const view = discussionView(entries)
-  expect(view.lines.map(line=>line.entry.id)).toEqual(['a','fast','b','slow','proposal','check','one'])
-  expect(entries[1]!.id).toBe('slow')
-  expect(view.links.get('a')).toEqual({ target: 'proposal' })
-  expect(view.links.get('proposal')).toEqual({ target: 'a' })
 })
 
 test('每个仓库下面按最新消息展示会话，标题取自用户第一句话', () => {
@@ -226,82 +194,6 @@ test('配对前可以核对手机将使用的首句，同一仓库的本地改�
   expect(byId(second.id)).toMatchObject({ title: '新聊天', defaultTitle: '' })
 })
 
-function cooperationChain() {
-  const first = { ...item('done'), id: 'a' }
-  const work = {
-    ...first,
-    id: 'b',
-    memberId: 'planner',
-    reportTo: first.memberId,
-    originId: first.id,
-    cooperation:{teamEpoch:0,leadId:first.memberId,workerId:'planner',workId:'b',rootId:first.id,phase:'work' as const},
-  }
-  const end = { ...first, id: 'c', originId: work.id, reportIds: [work.id],
-    cooperation:{...work.cooperation,phase:'return' as const} }
-  return {first,work,end}
-}
-
-test('协作导航只从实际相连的委托和回传生成，独立消息不挂上一次进度', async () => {
-  const { handoffHistory } = await import('../src/ui/workspace-view.ts')
-  const {first,work,end}=cooperationChain()
-  expect(handoffHistory([first,{...work,cooperation:undefined}]).size).toBe(0)
-  expect(handoffHistory([first]).size).toBe(0)
-  expect(handoffHistory([first, work]).get('b')).toEqual([first, work])
-  const history = handoffHistory([first, work, end, { ...first, id: 'd' }])
-  expect(history.get('c')).toEqual([first, work, end])
-  expect(history.has('b') || history.has('d')).toBe(false)
-
-})
-
-test('同一需求分别委托两人时，导航保留两条路径，各自的复核和回传紧跟原委托，后续发言不覆盖旧记录', async () => {
-  const { handoffHistory } = await import('../src/ui/workspace-view.ts')
-  const first = { ...item('done'), id: 'root' }
-  const branch = (id: string) => ({
-    ...first,
-    id,
-    memberId: id,
-    reportTo: first.memberId,
-    originId: first.id,
-    cooperation: {
-      teamEpoch: 0,
-      rootId: first.id,
-      workId: id,
-      leadId: first.memberId,
-      workerId: id,
-      phase: 'work' as const,
-    },
-  })
-  const a = branch('a'),
-    b = branch('b')
-  const back = (work: typeof a) => ({
-    ...first,
-    id: work.id + '-back',
-    originId: work.id,
-    reportIds: [work.id],
-    cooperation: { ...work.cooperation, phase: 'return' as const },
-  })
-  const other = { ...first, id: 'other' }
-  const chain = handoffHistory([first, a, b, back(b), back(a), other])
-  expect([...chain.keys()]).toEqual(['a-back'])
-  expect(chain.get('a-back')?.map((e) => e.id)).toEqual(['root', 'a', 'a-back', 'b', 'b-back'])
-  expect(handoffHistory([first, { ...a, roomId: 'elsewhere' }, back(a)]).size).toBe(0)
-  expect(handoffHistory([first, a, { ...back(b), originId: a.id }]).get('a')).toEqual([first, a])
-})
-
-test('展开历史可顺着委托找到执行和回传，引用、其他会话和独立直发不产生错误跳转', async () => {
-  const { executionLinks } = await import('../src/ui/workspace-view.ts')
-  const {first,work,end}=cooperationChain()
-  expect(executionLinks([first,{...work,cooperation:undefined},{...end,cooperation:undefined}]).size).toBe(0)
-  const quoted = { ...first, id:'q',originId:work.id }
-  const other = { ...work, id: 'other', roomId: 'different' }
-  const unrelated = { ...work, id: 'new', originId: undefined }
-  const links = executionLinks([first, work, end, quoted, other, unrelated])
-  expect(links.get(first.id)).toEqual([work])
-  expect(links.get(work.id)).toEqual([end])
-  expect(links.has(quoted.id)).toBe(false)
-  expect(links.size).toBe(2)
-})
-
 test('默认标题只用用户首句，保留版本与文件中的点号。手工名称保持原样', () => {
   const room = testRoom().rooms[0]!
   for (const [text, title] of [
@@ -326,7 +218,7 @@ test('中文问叹号后紧跟英文也断句，首句内的组合表情完整�
     threadGroups(
       [room],
       [
-        { ...item('done'), text: '内部进度', reportIds: ['delivery'] },
+        { ...item('done'), text: '内部进度', resumesEntryId:'delivery' },
         { ...item('done'), text },
       ],
     )[0]!.threads[0]!.title
@@ -336,30 +228,6 @@ test('中文问叹号后紧跟英文也断句，首句内的组合表情完整�
   expect(title('a'.repeat(69) + 'e\u0301\n下一句')).toBe('a'.repeat(69) + 'e\u0301')
   expect(title('检查 https://example.org/?page=1 的内容。继续。')).toBe(
     '检查 https://example.org/?page=1 的内容',
-  )
-})
-
-test('协作记录清楚区分设计、复核、求助、续接和回传', async () => {
-  const { handoffAction, handoffStage, turnHeading } = await import('../src/ui/workspace-view.ts')
-  const base = { ...item('done'), reportTo: 'lead', cooperation: {
-    teamEpoch: 0, rootId: 'a', workId: 'b', leadId: 'lead', workerId: 'd', phase: 'work' as const, duty: '设计',
-  } }
-  expect(handoffStage(base)).toBe('设计')
-  expect(turnHeading(base)).toBe('设计')
-  expect(turnHeading({ ...base, cooperation:{...base.cooperation,duty:undefined} })).toBe('受托执行')
-  const help = {
-    ...base,
-    reportIds: ['x'],
-    cooperation: { teamEpoch: 0, rootId: 'a', workId: 'b', leadId: 'c', workerId: 'd', phase: 'help' as const },
-  }
-  expect(handoffAction(help)).toBe('求助')
-  expect(handoffStage(help)).toBe('处理求助')
-  expect(turnHeading(help)).toBe('处理求助')
-  expect(handoffStage({ ...help, cooperation: { ...help.cooperation, phase: 'resume' } })).toBe(
-    '继续执行',
-  )
-  expect(handoffStage({ ...help, cooperation: { ...help.cooperation, phase: 'return' } })).toBe(
-    '回传',
   )
 })
 
@@ -413,7 +281,7 @@ test('自动标题去除 Markdown 标题、列表和待办框。保留正文、�
 test('首行只有格式标记时用项目回退标题，委托正文不能变成用户会话标题', () => {
   const room = testRoom().rooms[0]!
   const start = { ...item('done'), text: '- [ ]' }
-  const work = { ...start, reportTo: 'lead', text: '内部委托', originId: start.id }
+  const work = { ...start, text: '内部委托', parentId: start.id }
   const thread = threadGroups([room], [start, work])[0]!.threads[0]!
   expect(thread.title).toBe(room.name)
   expect(thread.defaultTitle).toBe('')
@@ -468,60 +336,11 @@ test('项目显示项目负责人、执行者与其他身份，不受安装顺�
   expect(projectMembers(members, { ...room, team: undefined })).toBe(members)
 })
 
-test('更换项目负责人只允许挑选当前身份已完成的公开讨论，摘要不预填空模板或拼接私聊与自动转交', async () => {
-  const { handoverSources, handoverText } = await import('../src/ui/workspace-view.ts')
-  const { rooms, members } = testRoom()
-  const original = {
-    ...item('done'),
-    memberId: 'planner',
-    id: 'start',
-    text: '讨论导出',
-    result: '保留中文',
-  }
-  const other = { ...original, id: 'another', text: '其他', result: '不可自动带走' }
-  const latest = { ...original, id: 'proposal', text: '整理方案', result: '按日期分组' }
-  const entries = [
-    original,
-    latest,
-    { ...other, memberId: 'coder' },
-    { ...other, direct: true },
-    { ...other, question: true },
-    { ...other, status: 'failed' as const },
-    { ...other, reportIds: ['123'] },
-    { ...other, originId: original.id },
-    { ...other, roomId: 'elsewhere' },
-    { ...other, reportTo: 'coder' },
-    {
-      ...other,
-      cooperation: {
-        teamEpoch: 0,
-        rootId: 'a',
-        workId: 'b',
-        phase: 'work' as const,
-        workerId: 'planner',
-        leadId: 'coder',
-      },
-    },
-  ]
-  const choices = handoverSources(rooms[0]!, members[0], entries)
-  expect(choices).toEqual([latest, original])
-  expect(handoverSources(rooms[0]!, undefined, entries)).toEqual([])
-  expect(
-    handoverSources(
-      rooms[0]!,
-      { ...members[0]!, persona: { version: 2, instructions: '', originalName: 'planner' } },
-      entries,
-    ),
-  ).toEqual([])
-  expect(handoverText(choices[0])).toBe('原始需求\n整理方案\n\n上次回复\n按日期分组')
-  expect(handoverText(undefined)).toBe('')
-})
-
 test('小维常驻，项目按目录消歧，无目录按会话独立，分工不同保留收件归属', () => {
   const { rooms, members } = testRoom()
   const base = rooms[0]!
   const project = { kind: 'folder' as const, root: '/a/demo' }
-  const master = { ...base, id: 'coordinator', kind: 'coordinator' as const, name: '小维' }
+  const master = { ...base, id: 'coordinator', kind:'assistant' as const, name: '小维' }
   const a = { ...base, id: 'a', project, team: [{ memberId: 'planner' }, { memberId: 'coder', duty: '编译' }] }
   const b = { ...a, id: 'b', leadId: 'coder' }
   const groups = threadGroups([master, a, b, { ...b, id: 'c', project: { ...project, root: '/b/demo' } }, base, { ...base, id: 'd' }], [])
@@ -543,18 +362,8 @@ const developer = { ...example.members[1]!, name: '开发', description: '工具
   persona: { version: 2, originalName: '原开发', instructions: '私密设定' } }
 const people = [example.members[0]!, developer]
 
-test('首次定位仅取该会话内本人的最近直接交流，跳过协作和回传', () => {
-  const dev = { ...item('done'), direct:true }
-  const lead = { ...item('done'), memberId:'planner' }
-  const entries = [dev, lead, dev, ...['relay','cooperation','reportIds'].map(field => ({...dev,[field]:true})),
-    { ...dev, roomId:'elsewhere' }, { ...lead, direct:true }, item('done')]
-  expect(lastExchange(entries,projectRoom,'coder')).toBe(2)
-  expect(lastExchange(entries,projectRoom,'planner')).toBe(1)
-  expect(lastExchange(entries,projectRoom,'other')).toBe(-1)
-})
-
 test('跨目录同名会话按公开字段和职责搜索，项目人选优先，支持由谁担任且不索引私有配置', () => {
-  const master = { ...projectRoom, id:'master', kind:'coordinator' as const, name:'小维', leadId:'coder', project:undefined }
+  const master = { ...projectRoom, id:'master', kind:'assistant' as const, name:'小维', leadId:'coder', project:undefined }
   const b = { ...projectRoom, id:'b', project:{ ...projectRoom.project, root:'/b/demo' } }
   const groups = threadGroups([master, projectRoom, b], [])
   const results = (term:string) => searchTargets(sidebarProjects(groups, people, term), people, term,[master],undefined, {})
@@ -573,84 +382,12 @@ test('跨目录同名会话按公开字段和职责搜索，项目人选优先�
   expect(results('复核')).toHaveLength(0)
 })
 
-test('项目入口使用房间名。两份单聊可分别查找，只有单聊时不生成指向空白房间的结果',()=>{
-  const rooms=[projectRoom,{...projectRoom,id:'other',chat:{memberId:projectRoom.leadId,version:1}}]
-  const messages=people.map((m,i)=>({...item('done'),id:'msg'+i,roomId:projectRoom.id,memberId:m.id,
-    direct:true,post:{id:'post'+i,contact:true as const}}))
-  for(const entries of [messages.slice(0,1),messages]){
-    const grouped=threadGroups(rooms,entries,people)
-    const primary=sidebarProjects(grouped,people)[0]!.threads.find(t=>t.room===projectRoom)!
-    expect(threadOption(primary)).toBe('项目聊天')
-    expect(primary.title).toBe('项目聊天')
-    const search=(term:string)=>searchTargets(sidebarProjects(grouped,people,term),people,term,[],rooms[1],{})
-    const exact='项目聊天'
-    const mainMatches=sidebarProjects(grouped,people,exact)
-    expect(search(exact).some(r=>r.room===projectRoom)).toBe(false)
-    const withDraft=searchTargets(mainMatches,people,exact,[],rooms[1],{},[],r=>r.id===projectRoom.id)
-    expect(withDraft.filter(r=>r.room===projectRoom).map(r=>r.member)).toEqual([undefined])
-    const results=search('成员单聊')
-    expect(new Set(results.map(t=>t.member?.id))).toEqual(new Set(entries.map(e=>e.memberId)))
-    for(const entry of entries){
-      const person=people.find(m=>m.id===entry.memberId)!
-      const [hit]=search('与 '+person.name+' 的单聊')
-      expect(hit?.room).toBe(projectRoom)
-      expect(hit?.member).toBe(person)
-    }
-  }
-})
-
-test('成员入口和姓名搜索复用项目单聊，置顶不重复，独立的私聊记录和草稿各自保留', () => {
-  const next = {...projectRoom,id:'new',chat:{memberId:'planner',version:1}}
-  const contact = {...item('done'),roomId:projectRoom.id,memberId:developer.id,post:{id:'old',contact:true as const}}
-  const slot = draftKey(projectRoom.id,developer.id)
-  const pins = new Map([[slot,0]])
-  for (const mode of ['empty','draft','sent']) {
-    const entries = mode === 'sent' ? [contact,{...contact,id:'new',roomId:next.id}] : [contact]
-    const marks = draftIndicators(new Set(mode === 'draft' ? [draftKey(next.id,developer.id)] : []),'')
-    const grouped = threadGroups([projectRoom,next],entries,people)
-    const group = sidebarProjects(grouped,people,'',marks)[0]!
-    const target = preferredThread(group,next,{})
-    const rows = projectContacts(group,target,pins).filter(row=>row.member===developer)
-    const expected = mode === 'empty' ? [projectRoom.id] : [projectRoom.id,next.id]
-    expect(rows.map(row=>row.thread.room.id)).toEqual(expected)
-    const results = searchTargets(sidebarProjects(grouped,people,'开发',marks),people,'开发',[],next,{})
-    expect(results.flatMap(hit=>hit.room?.id ?? []).sort()).toEqual(expected)
-  }
-})
-
-test('空白新聊天仅有成员私聊草稿，切走后仍可以从该成员回到原草稿', () => {
-  const next = {...projectRoom,id:'new',chat:{memberId:'planner',version:1}}
-  const marks = draftIndicators(new Set([draftKey(next.id,developer.id)]),'')
-  const group = sidebarProjects(threadGroups([projectRoom,next],[],people),people,'',marks)[0]!
-  const rows = projectContacts(group,preferredThread(group,projectRoom,{}),new Map())
-  expect(rows.find(row=>row.member===developer)?.thread.room).toBe(next)
-})
-
-test('搜索单聊完整标题和直接打开指向同一个人，归档后仍指向历史，不能回退到项目负责人',()=>{
-  for (const archived of [false,true]){
-    const contact={...developer,id:'guest',name:'校对',archived}
-    const rooms=[projectRoom,{...projectRoom,id:'other',chat:{memberId:projectRoom.leadId,version:1}}]
-    const row={...item('done'),roomId:projectRoom.id,memberId:contact.id,direct:true,post:{id:'one',contact:true as const}}
-    const grouped=threadGroups(rooms,[row],[...people,contact])
-    const active=archived?people:[...people,contact]
-    const term='与 校对 的单聊'
-    const targets=searchTargets(sidebarProjects(grouped,active,term),active,term,[],rooms[1],{})
-    expect(targets).toHaveLength(1)
-    expect(targets[0]!.member).toBe(contact)
-    expect(targets[0]!.room?.id).toBe(row.roomId)
-    expect(targets[0]!.key).toBe('person:'+row.roomId+':guest')
-    const short=searchTargets(sidebarProjects(grouped,active,'校对'),active,'校对',[],rooms[1],{})
-    expect(short.filter(r=>r.room?.id===row.roomId)).toHaveLength(1)
-  }
-})
-
 test('共享项目分工时可从搜索返回聊过的其他角色，保留具体聊天且不读取私信正文', () => {
   const visitor = {...developer,id:'guest',name:'校对',persona:undefined}
   const members = [...people,visitor]
-  const chat = {memberId:projectRoom.leadId,version:1}
-  const other = { ...projectRoom,id:'other',chat }
-  const rooms = [{...projectRoom,chat,title:'需求'}, {...other,title:'交付'}]
-  const message = {...item('done'),memberId:visitor.id,roomId:'other',direct:true,text:'私下讨论',post:{id:'one',contact:true as const}}
+  const other = { ...projectRoom,id:'other',kind:'dm' as const,dmMemberId:visitor.id }
+  const rooms = [{...projectRoom,title:'需求'}, {...other,title:'交付'}]
+  const message = {...item('done'),memberId:visitor.id,roomId:'other',text:'私下讨论'}
   const grouped = threadGroups(rooms,[message])
   const search = (term:string) => searchTargets(sidebarProjects(grouped,members,term),members,term,[],rooms[0],{})
   const hits = search('校对')
@@ -661,15 +398,15 @@ test('共享项目分工时可从搜索返回聊过的其他角色，保留具�
   expect(group.threads.some(t=>t.people.includes(visitor))).toBe(false)
   expect(scopeMatches(group,'校对')).toHaveLength(0)
   expect(sidebarProjects(grouped,[...people,{...visitor,archived:true}],'校对')).toHaveLength(0)
-  const prior=threadGroups(rooms,[{...message,memberId:'coder'}])
+  const prior=threadGroups([rooms[0]!,{...rooms[1]!,dmMemberId:'coder'}],[{...message,memberId:'coder'}])
   const found=searchTargets(sidebarProjects(prior,members,'开发'),members,'开发',[],rooms[0],{})
-  expect(found.filter(hit=>hit.room).map(hit=>hit.room?.id).sort()).toEqual(['home','other'])
+  expect(found.filter(hit=>hit.room).map(hit=>hit.room?.id)).toEqual(['other'])
 })
 
 test('共享分工优先当前会话，其次用户记住的旧会话，删除后回退最新', () => {
   const newer = { ...projectRoom, id:'new' }
   const group = sidebarProjects(threadGroups([projectRoom, newer], [
-    { ...item('done'), roomId:'new', result:'已汇总', updatedAt:100, reportIds:['return'] },
+    { ...item('done'), roomId:'new', result:'已汇总', updatedAt:100, resumesEntryId:'return' },
   ]), people, '独立核对')[0]!
   const memory = { [group.key]: projectRoom.id }
   expect(preferredThread(group, newer, memory).room).toBe(newer)
@@ -680,7 +417,7 @@ test('共享分工优先当前会话，其次用户记住的旧会话，删除�
 
 test('搜索键区分项目、人员、小维及角色库，后台重排只更新实时信息，移除选中后不自动补选', () => {
   const b = { ...projectRoom, id:'b', project:{ ...projectRoom.project, root:'/b/demo' } }
-  const master = { ...projectRoom, id:'master', kind:'coordinator' as const, leadId:'coder', project:undefined }
+  const master = { ...projectRoom, id:'master', kind:'assistant' as const, leadId:'coder', project:undefined }
   function results(rooms = [projectRoom, b], member = developer, term = 'codex') {
     const members = [people[0]!, member]
     return searchTargets(sidebarProjects(threadGroups(rooms, []), members, term), members, term,[master],undefined, {})
@@ -714,26 +451,10 @@ test('同一共享分工项目中，未访问会话收到消息也不会替换�
   expect(after[0]?.room).toBe(projectRoom)
 })
 
-test('空会话采用首条小维派发首句，用户消息和自定义标题优先', () => {
-  const dispatch: Entry = { ...item('done'), roomId:projectRoom.id, text:'整理交付。请复核', relay:{
-    phase:'dispatch', mode:'lead', scopeEpoch:0, id:'dispatch', rootId:'root', masterRoomId:'master',
-    masterLeadId:'planner', targetRoomId:projectRoom.id, targetLabel:projectRoom.name, targetMemberId:projectRoom.leadId,
-  } }
-  const internal: Entry = { ...dispatch, relay:undefined, text:'内部', cooperation:{
-    phase:'work', teamEpoch:0, rootId:dispatch.id, workId:'work', workerId:'coder', leadId:projectRoom.leadId,
-  } }
-  const user = { ...item('done'), roomId:projectRoom.id, text:'我的问题' }
-  const rows = [internal, dispatch, {...dispatch,text:'下一项'}]
-  expect(threadGroups([projectRoom], rows)[0]?.threads[0]?.title).toBe('整理交付')
-  expect(threadGroups([projectRoom], [...rows,user])[0]?.threads[0]?.title).toBe('我的问题')
-  expect(threadGroups([{...projectRoom,title:'自定'}], rows)[0]?.threads[0]?.title).toBe('自定')
-})
-
 test('空白新聊天不占搜索结果或同名编号，写入草稿后可找回', () => {
   for (const project of [projectRoom.project, undefined]) {
     const base = { ...projectRoom, project }
-    const chat = { memberId:base.leadId, version:1, projectId:project ? undefined : base.id }
-    const child = { ...base, id:'second', chat }
+    const child = { ...base, id:'second',chatVersion:1,projectKey:project?.root??base.id }
     const rows = (title?: string) => sidebarProjects(threadGroups([{...base,title}, child], []), people)[0]!.threads
     expect.soft(rows().map(row => [row.title, row.qualifier])).toEqual([
       ['项目聊天',undefined], ['新聊天',undefined],
@@ -768,7 +489,7 @@ test('导航偏好只保留存续项目及其自身的会话', () => {
   }))
   const expanded = new Set(['/a','/b','/deleted','coordinator'])
   const memory = { '/a':'a','/b':'a','/c':'deleted','/deleted':'b',coordinator:'coordinator' }
-  const clean = prunePreferences([...rooms, { ...rooms[0]!, kind:'coordinator', id:'coordinator' }], expanded, memory)
+  const clean = prunePreferences([...rooms, { ...rooms[0]!, kind:'assistant', id:'coordinator' }], expanded, memory)
   expect(clean.expandedProjects).toEqual(new Set(['/a','/b']))
   expect(clean.rememberedThread).toEqual({ '/a':'a' })
   expect(prunePreferences([], clean.expandedProjects, clean.rememberedThread))
@@ -783,13 +504,12 @@ test('新消息和首次回复能更新会话顺序，启动、进度、路由�
     threadGroups(rooms,[{...first,...extra},second,...more])[0]!.threads[0]!.room.id
   for (const status of ['queued','running','stopping','stopped','failed','unknown'] as const)
     expect(recent({status})).toBe('other')
-  expect(recent({status:'done',role:'arrange',result:'路由决策'})).toBe('other')
-  expect(recent({status:'done',result:'答复',inference:{firstTextAt:15}})).toBe('other')
-  expect(recent({inference:{firstTextAt:25}})).toBe('home')
+  expect(recent({status:'done',result:'答复',firstTextAt:15})).toBe('other')
+  expect(recent({firstTextAt:25})).toBe('home')
   expect(recent({status:'done',result:'答复'})).toBe('home')
   expect(recent({},[{...first,id:'last',text:'再问一件事',createdAt:30}])).toBe('home')
   expect(recent({},[{...first,id:'worker',text:'',createdAt:30,
-    post:{id:'worker',sender:{entryId:'first',memberId:'coder',name:'开发'}}}])).toBe('other')
+    sender:{entryId:'first',memberId:'coder',name:'开发'}}])).toBe('home')
 })
 
 test('折叠历史始终为完整列表的前四条，状态不插队，所有置顶项保留在前面', () => {
@@ -807,21 +527,9 @@ test('折叠历史始终为完整列表的前四条，状态不插队，所有�
   expect(rows(true)).toEqual(threads.map(t=>t.room.id))
 })
 
-test('群聊和同一房间里的成员单聊分别使用各自的最新消息和置顶状态', () => {
-  const [a,b] = threadGroups([projectRoom,{...projectRoom,id:'other'}],[
-    {...item('done'),text:'群里',createdAt:10},
-    {...item('done'),roomId:'other',text:'另一个聊天',createdAt:20},
-    {...item('done'),post:{id:'done',contact:true},text:'私下',createdAt:30},
-  ])[0]!.threads
-  const contact = {...a!,contact:developer,timestamp:30}
-  const rows = [a!,contact,b!]
-  expect(historyPage(rows,true,new Map()).visible).toEqual([contact,b,a])
-  expect(historyPage(rows,true,new Map([['home\0',0]])).visible).toEqual([a,contact,b])
-})
-
 test('短标题完整，长标题保留数字、ASCII 词、路径与组合表情，避免制造重名', () => {
   function compact(titles:string[]) {
-    const rooms = titles.map((name,i) => ({ ...projectRoom,name,id:String(i) }))
+    const rooms = titles.map((name,i) => ({ ...projectRoom,title:name,id:String(i) }))
     return sidebarProjects(threadGroups(rooms,[]),people)[0]!.threads.map(t => t.shortTitle)
   }
   const numbers = ['04','14','24','34']
@@ -838,7 +546,7 @@ test('短标题完整，长标题保留数字、ASCII 词、路径与组合表�
 })
 
 test('仅项目内完全同名的会话按独有分工或稳定序号区分，不显示创建时间，搜索不丢失标识', () => {
-  const rooms = ['b','a','c'].map((id,i) => ({...projectRoom,id,name:i===2?'唯一':'同名',createdAt:120000,
+  const rooms = ['b','a','c'].map((id,i) => ({...projectRoom,id,title:i===2?'唯一':'同名',createdAt:120000,
     team:[{memberId:'planner'},{memberId:'coder',duty:['前端组件','接口联调','接口联调'][i]!}]}))
   const groups = () => sidebarProjects(threadGroups(rooms,[]),people)
   const tags = () => groups()[0]!.threads.map(t=>t.qualifier)
@@ -880,7 +588,7 @@ test.each([
   ['设计系统实施与维护职责分工', '设计…', ['Batch13','Batch14']],
 ] as const)('同名历史的长尾分工、成员搜索与目标选项 %s', (prefix, head, batches) => {
   const name = '多端协作验收记录重点关注换人之后的历史保留以及移动端样式🇨🇳👩🏻‍⚕️'
-  const rooms = batches.map(id => ({...projectRoom, id, name,
+  const rooms = batches.map(id => ({...projectRoom, id, title:name,
     team:[{memberId:'planner'},{memberId:'coder', duty:prefix+id+'批交付'}]}))
   const groups = sidebarProjects(threadGroups(rooms,[]),people,'开发')
   const tags = batches.map(id => head+id+'批交付')
@@ -901,7 +609,7 @@ test('兼任项目负责人时搜索保留身份，不重复展示已精简的�
 test('项目缩写不随搜索缩小范围，小维和普通项目明确区分', () => {
   const names = ['04','14','24','34'].map(n=>'移动平台设计系统第'+n+'次')
   const rooms = [...names,'小维','方案'].map(name=>({...projectRoom,project:undefined,name,id:name}))
-  const master = {...rooms[4]!,kind:'coordinator' as const,id:'master'}
+  const master = {...rooms[4]!,kind:'assistant' as const,id:'master'}
   const groups = (q='') => sidebarProjects(threadGroups(rooms,[]),people,q)
   for (const name of names) {
     const label = groups().find(g=>g.key===name)!.shortLabel
@@ -914,7 +622,7 @@ test('项目缩写不随搜索缩小范围，小维和普通项目明确区分',
 })
 
 test('范围匹配返回其他会话和命中分工，保持现有选择', () => {
-  const rooms = ['网页维护','移动版发布'].map((name,i)=>({...projectRoom,name,id:String(i),
+  const rooms = ['网页维护','移动版发布'].map((name,i)=>({...projectRoom,title:name,id:String(i),
     team:i ? [{memberId:'coder',duty:'手势验收'}] : []}))
   const group = sidebarProjects(threadGroups(rooms,[]),[{...developer,name:'交互设计'}])[0]!
   for (const term of ['手势验收','交互设计','移动版发布']) {
@@ -928,7 +636,7 @@ test('范围匹配返回其他会话和命中分工，保持现有选择', () =>
 test.each(['小维','阿乔'])('跨项目称呼 %s 与项目、成员及角色库同名仍可按身份检索', name=>{
   const members = [people[0]!, {...developer,name}]
   const project = {...projectRoom,name,project:undefined}
-  const master = {...project,kind:'coordinator' as const,id:'master',leadId:people[0]!.id}
+  const master = {...project,kind:'assistant' as const,id:'master',leadId:people[0]!.id}
   const find = (q:string) => searchTargets(sidebarProjects(threadGroups([project],[]),members,q),members,q,[master],undefined,{})
   const hits = find(name)
   expect(hits.find(t=>t.room===master)).toMatchObject({name,context:'跨项目'})
@@ -951,7 +659,7 @@ test('角色审批标签统一，未知 ACP 模式保留原名或标识', async 
 })
 
 test('搜索多个助理时按名称或担任角色逐个列出并以会话编号区分',()=>{
-  const assistants=['小南','小北'].map((name,i)=>({id:'a'+i,kind:'coordinator' as const,name,leadId:'coder',createdAt:i}))
+  const assistants=['小南','小北'].map((name,i)=>({chatVersion:0,authoritySeq:0,id:'a'+i,kind:'assistant' as const,name,leadId:'coder',createdAt:i}))
   const search=(query:string)=>searchTargets([],people,query,assistants,undefined,{}).filter(t=>t.room)
   expect(search('小北').map(t=>t.key)).toEqual(['master:a1'])
   expect(search('开发').map(t=>t.key)).toEqual(['master:a0','master:a1'])
@@ -969,7 +677,7 @@ test('同一聊天中排队的消息不会替换运行或正在停止的状态',
 })
 
 test('搜索优先完整称呼和当前项目的联系人，输入 @ 可在同名时直接找到项目成员',()=>{
-  const master = { ...projectRoom, id:'master',kind:'coordinator' as const, name:'小维',leadId:'coder',project:undefined }
+  const master = { ...projectRoom, id:'master',kind:'assistant' as const, name:'小维',leadId:'coder',project:undefined }
   const first = { ...projectRoom,id:'first',name:'小维文档',project:{...projectRoom.project,root:'/b/小维文档'} }
   const members=[people[0]!,{...developer,name:'小维'}]
   const rooms=threadGroups([first,projectRoom],[])

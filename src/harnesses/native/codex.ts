@@ -217,11 +217,10 @@ export const codex: Protocol = (wire, member, job) => {
             !schema.properties || typeof schema.properties !== 'object' ||
             Array.isArray(schema.properties) || Object.keys(schema.properties).length ||
             Object.keys(schema).some(k => k !== 'type' && k !== 'properties')) return answer(false)
-          const tools = job.coordination ?? job.participation ?? job.group
-          const action = leadActions(tools, job.projectChats,job.resources).find(t => t.name === meta.tool_name)
+          const action = leadActions(job.tools).find(t => t.name === meta.tool_name)
           const input = action?.input.safeParse(meta.tool_params)
           if (!action || !input?.success) return answer(false)
-          const label = permissionLabel(job.coordination ?? job.group, action.name, input.data, job.projectChats)
+          const label = permissionLabel(job.tools, action.name, input.data)
           questions.present(id,p.itemId,label,answer)
           return
         }

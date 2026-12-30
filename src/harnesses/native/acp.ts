@@ -134,7 +134,7 @@ export const acp: Protocol = (wire, member, job) => {
       pendingInput.delete(id)
       questions.withdraw(id)
     }
-    else if ((job?.coordination || job?.group || job?.resources || job?.projectChats) && update.rawInput !== undefined) pendingInput.set(id, update.rawInput)
+    else if (job?.tools && update.rawInput !== undefined) pendingInput.set(id, update.rawInput)
     tools.set(id, previous)
     return previous.kind
   }
@@ -239,8 +239,8 @@ export const acp: Protocol = (wire, member, job) => {
           if (!once?.optionId || typeof title !== 'string' || !title.trim()) return cancel()
           const name = wimTool(title)
           const detail = name
-            ? permissionLabel(job.coordination ?? job.group, name,
-                toolInput(name, params.toolCall.rawInput ?? pendingInput.get(item)), job.projectChats)
+            ? permissionLabel(job.tools, name,
+                toolInput(name, params.toolCall.rawInput ?? pendingInput.get(item)))
             : title
           questions.present(id,item,detail,(allowed) => {
             const optionId = allowed ? once.optionId : reject?.optionId

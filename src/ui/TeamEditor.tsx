@@ -127,8 +127,6 @@ export function MemberLibrary({
 
 export function TeamEditor({
   draft,
-  threadOnly,
-  fixedOwnerId,
   members,
   update,
   add,
@@ -136,8 +134,6 @@ export function TeamEditor({
   edit,
 }: {
   draft: TeamDraft
-  threadOnly: boolean
-  fixedOwnerId?: string
   members: Member[]
   update: (draft: TeamDraft) => void
   add: () => void
@@ -146,8 +142,8 @@ export function TeamEditor({
 }) {
   const short = useMemberName()
   const { team } = draft
-  const leadId = fixedOwnerId ?? draft.leadId
-  const leadTitle = threadOnly && fixedOwnerId === undefined ? '聊天负责人' : '项目负责人'
+  const leadId = draft.leadId
+  const leadTitle = '项目负责人'
   const byId = new Map(members.map((m) => [m.id, m]))
   function modify(id: string, patch: Partial<Assignment>) {
     update({
@@ -171,11 +167,6 @@ export function TeamEditor({
           添加
         </button>
       </div>
-      {fixedOwnerId !== undefined && (
-        <p className="hint wrap">
-          群负责人由项目统一指定。要更换负责人，请在分工范围选择「整个项目」。
-        </p>
-      )}
       <ul aria-label="项目成员">
         {team
           .toSorted((a, b) => Number(b.memberId === leadId) - Number(a.memberId === leadId))
@@ -216,19 +207,10 @@ export function TeamEditor({
                       </label>
                     </div>
                     <div className="roster-actions">
-                      {fixedOwnerId === undefined && (
-                        <button
-                          type="button"
-                          onClick={() => update({ ...draft, leadId: isLead ? '' : id })}
-                        >
-                          {(isLead ? '取消' : '设为') + leadTitle}
-                        </button>
-                      )}
-                      {fixedOwnerId !== id && (
-                        <button type="button" onClick={() => remove(id)}>
-                          {threadOnly ? '从此聊天移除' : '从项目移除'}
-                        </button>
-                      )}
+                      <button type="button" onClick={() => update({ ...draft, leadId: isLead ? '' : id })}>
+                        {(isLead ? '取消' : '设为') + leadTitle}
+                      </button>
+                      <button type="button" onClick={() => remove(id)}>从项目移除</button>
                     </div>
                   </div>
                 )}

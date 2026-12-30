@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { ArrowRight } from './icons'
-import { affectedRelays, affectedHandoffs, type Entry, type Member, type Room } from '../app/public'
+import { affectedWaits, type Entry, type Member, type Room } from '../app/public'
 import { Avatar, Select, Dialog, SettingsPane, Failure, type Dispatch, useAction } from './controls'
 import { handoverSources, handoverText, heading } from './workspace-view'
 
 export function Handover({
   room,
-  threadOnly,
   projects,
   name,
   entries,
@@ -17,7 +16,6 @@ export function Handover({
   onClose,
 }: {
   room: Room
-  threadOnly?: boolean
   projects?: string[]
   name?: string
   entries: Entry[]
@@ -38,16 +36,14 @@ export function Handover({
     ([id, value]) => value !== handoverText(sources.find((e) => e.id === id)),
   )
   const memberId = to?.id ?? ''
-  const coordinator = room.kind === 'coordinator'
+  const coordinator = room.kind==='assistant'
   const title = coordinator
     ? to
       ? '更换助理角色'
       : '取消助理角色'
-    : (to ? '更换' : '取消') + (threadOnly ? '聊天负责人' : '项目负责人')
+    : (to ? '更换' : '取消') + '项目负责人'
   const empty = coordinator ? '未指定角色' : '手动选择成员'
-  const affected = coordinator
-    ? affectedRelays(entries, room, memberId, projects ?? room.coordinated ?? [])
-    : affectedHandoffs(entries, [room], { ...room, leadId: memberId })
+  const affected=affectedWaits(entries,[room])
 
   function change() {
     if (blocked) return

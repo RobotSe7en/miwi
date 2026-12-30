@@ -28,22 +28,22 @@ const fixture = testRoom()
 
 test('删除聊天只清除对应的草稿和失效的引用，保留其他聊天的收件人和草稿文字', () => {
   const main = draftKey('room','')
-  const contact = draftKey('room','coder')
+  const dm = draftKey('dm','')
   const other = draftKey('other','')
   const state:ComposeState = {
-    addresses:{room:{focus:'coder'}},
+    addresses:{dm:{focus:'coder'},room:{selected:'lead'}},
     drafts:{
       [main]:{text:'待删除'},
-      [contact]:{text:'仍在编辑',quote:{entryId:'old',part:'text',text:'原文',version:1}},
+      [dm]:{text:'仍在编辑',quote:{entryId:'old',part:'text',text:'原文',version:1}},
       [other]:{text:'另一个项目'},
     },
   }
-  const cleared = forgetChat(state,'room',undefined,new Set(['old']))
-  expect(cleared.drafts).toEqual({[contact]:{text:'仍在编辑'},[other]:state.drafts[other]})
-  expect(cleared.addresses).toEqual(state.addresses)
-  const single = forgetChat(state,'room','coder',new Set())
-  expect(single.drafts).toEqual({[main]:state.drafts[main],[other]:state.drafts[other]})
-  expect(single.addresses).toEqual({})
+  const cleared = forgetChat(state,new Set(['room']),new Set(['old']))
+  expect(cleared.drafts).toEqual({[dm]:{text:'仍在编辑'},[other]:state.drafts[other]})
+  expect(cleared.addresses).toEqual({dm:state.addresses.dm})
+  const project = forgetChat(state,new Set(['room','dm']),new Set())
+  expect(project.drafts).toEqual({[other]:state.drafts[other]})
+  expect(project.addresses).toEqual({})
 })
 const room = { ...fixture.rooms[0]!, team: fixture.members.map((m) => ({ memberId: m.id })) }
 const version = (member: Member, version: number) => ({
@@ -59,10 +59,10 @@ const slot = draftKey(room.id, dev.id)
 const state: ComposeState = { addresses: {}, drafts: { [slot]: original } }
 
 test('从消息继续编辑时只提交显式选中的内容，不继承之前的会话选项', () => {
-  const draft = { text: '继续看看', refs: ['M1'], context: 'independent' }
-  const command = chatSubmission(room, lead, false, draft)
-  expect(command).toMatchObject({ text: draft.text, refs: ['M1'] })
-  expect(command).not.toHaveProperty('context')
+  const draft = { text: '继续看看', quote, unused: true }
+  const command = chatSubmission(room, lead, draft)
+  expect(command).toMatchObject({ text: draft.text, quote })
+  expect(command).not.toHaveProperty('unused')
 })
 
 test('下方选角色保持草稿和引用，@ 只绑定输入中的文字，不替换草稿或默认对象', () => {
@@ -79,7 +79,7 @@ test('下方选角色保持草稿和引用，@ 只绑定输入中的文字，不
     direct: false,
   })
   expect(prepared.drafts[slot]).toBe(original)
-  const command = commandSchema.parse(chatSubmission(room, lead, false, prepared.drafts[pm]!))
+  const command = commandSchema.parse(chatSubmission(room, lead, prepared.drafts[pm]!))
   expect(command).toMatchObject({
     text: '之前 @Codex 请确认',
     memberId: lead.id,
@@ -98,7 +98,7 @@ test('下方选角色保持草稿和引用，@ 只绑定输入中的文字，不
 })
 
 test('主体不同的直聊、普通聊天与小维草稿分开，版本改变后不能静默转发', () => {
-  const master = { ...room, kind: 'coordinator' as const }
+  const master = { ...room, kind:'assistant' as const }
   expect(destination(master, { focus: dev.id, selected: dev.id })).toEqual({
     id: lead.id,
     key: draftKey(room.id, lead.id),
@@ -125,7 +125,7 @@ test('主体不同的直聊、普通聊天与小维草稿分开，版本改变�
 test('私聊下方切换联系人打开对方自己的草稿，不移交当前选段或点名', () => {
   const group = {
     ...room,
-    chat: { memberId: lead.id, version: 1, participants: [lead.id, 'another'] },
+    kind:'group' as const,chatVersion:1,participants:[lead.id, 'another'],
   }
   const initial: ComposeState = {
     addresses: { home: { focus: dev.id } },
@@ -151,7 +151,7 @@ test('私聊点名他人时标记目标群的版本，群聊变化后需要确�
   const base = { ...state, addresses: { home: { focus: dev.id } } }
   const group = {
     ...room,
-    chat: { memberId: lead.id, version: 2, participants: [lead.id, dev.id] },
+    kind:'group' as const,chatVersion:2,participants:[lead.id, dev.id],
   }
   const makeDraft = (m: Member) =>
     updateDraft(base, room, slot, dev, {
@@ -165,16 +165,16 @@ test('私聊点名他人时标记目标群的版本，群聊变化后需要确�
   expect(draftProblem(self, group, dev, [lead, dev], true)).toBeUndefined()
   const other = makeDraft(lead)
   expect.soft(draftProblem(other, group, dev, [lead, dev], true)).toMatch(/群/)
-  expect.soft(chatSubmission(group, dev, true, other, true)?.groupVersion).toBe(0)
+  expect.soft(chatSubmission(group, dev, other, true)?.chatVersion).toBe(0)
   const confirmed = confirmDraftVersions(other, group, dev, [lead, dev], true)
   expect(draftProblem(confirmed, group, dev, [lead, dev], true)).toBeUndefined()
-  expect(chatSubmission(group, dev, true, confirmed, true)?.groupVersion).toBe(2)
+  expect(chatSubmission(group, dev, confirmed, true)?.chatVersion).toBe(2)
 })
 
 test('在群聊所在项目里编辑失败的私信，仍然定位到该成员的私信草稿', () => {
   const group = {
     ...room,
-    chat: { memberId: lead.id, version: 1, participants: [lead.id, dev.id] },
+    kind:'group' as const,chatVersion:1,participants:[lead.id, dev.id],
   }
   const result = resumeDraft(
     { addresses: {}, drafts: {} },
@@ -195,27 +195,23 @@ test('点名多人无须选择回复方式，保留建群时的收件人，只�
     { memberId: dev.id, start: 3, end: 5, version: 2 },
   ]
   const draft = { text, mentions }
-  const cmd = chatSubmission(room, lead, false, draft)!
-  expect(commandSchema.parse(cmd)).toMatchObject({ memberId: lead.id, groupVersion: 0 })
+  const cmd = chatSubmission(room, lead, draft)!
+  expect(commandSchema.parse(cmd)).toMatchObject({ memberId: lead.id, chatVersion: 0 })
   expect(cmd).not.toHaveProperty('replyMode')
   expect(
-    chatSubmission(room, lead, false, { ...draft, mentions: mentions.slice(0, 1) }),
+    chatSubmission(room, lead, { ...draft, mentions: mentions.slice(0, 1) }),
   ).not.toHaveProperty('replyMode')
-  expect(chatSubmission(room, lead, false, { ...draft, text: '@甲 @乙 ' })).toBeUndefined()
-  expect(chatSubmission(room, lead, false, { ...draft, text: '@甲 @乙 ', quote })).toBeDefined()
+  expect(chatSubmission(room, lead, { ...draft, text: '@甲 @乙 ' })).toBeUndefined()
+  expect(chatSubmission(room, lead, { ...draft, text: '@甲 @乙 ', quote })).toBeDefined()
 })
 
 test('群负责人变更后，单人点名、多人点名和普通的群草稿都需要确认新的负责人', () => {
   const members = [lead, dev]
   const group = {
     ...room,
-    chat: {
-      memberId: lead.id,
-      participants: [lead.id, dev.id],
-      version: 1,
-    },
+    kind:'group' as const,chatVersion:1,participants:[lead.id, dev.id],
   }
-  const other = { ...room, leadId: dev.id, chat: { ...group.chat, memberId: dev.id, version: 2 } }
+  const other = { ...group, leadId:dev.id,chatVersion:2 }
   const draft = editDraft(group, lead, {
     text: '@' + lead.name + ' @' + dev.name + ' 核对',
     mentions: [
@@ -231,7 +227,7 @@ test('群负责人变更后，单人点名、多人点名和普通的群草稿�
   expect(draftProblem(draft, other, lead, members)).toContain('群负责人')
   const confirmed = confirmDraftVersions(draft, other, lead, members)
   expect(draftProblem(confirmed, other, lead, members)).toBeUndefined()
-  expect(chatSubmission(other, lead, false, confirmed)?.groupVersion).toBe(2)
+  expect(chatSubmission(other, lead, confirmed)?.chatVersion).toBe(2)
   expect(
     draftProblem({ ...draft, mentions: draft.mentions?.slice(0, 1) }, other, lead, members),
   ).toContain('群负责人')
@@ -246,26 +242,22 @@ test('旧草稿只点名被移除的人时，需要明确确认加回群，继�
   const members = [lead, dev, third]
   const group = {
     ...room,
-    chat: {
-      memberId: lead.id,
-      participants: [lead.id, dev.id, third.id],
-      version: 1,
-    },
+    kind:'group' as const,chatVersion:1,participants:[lead.id, dev.id, third.id],
   }
   const smaller = {
     ...room,
-    chat: { ...group.chat, participants: [lead.id, dev.id], version: 2 },
+    kind:'group' as const,participants: [lead.id, dev.id], chatVersion: 2,
   }
   const draft = editDraft(group, lead, {
     text: '@设计 核对',
     mentions: [{ memberId: 'third', start: 0, end: 3, version: 2 }],
   })
   const edited = editDraft(smaller, lead, { ...draft, text: draft.text + '时间' })
-  expect(chatSubmission(smaller, lead, false, edited)?.groupVersion).toBe(1)
+  expect(chatSubmission(smaller, lead, edited)?.chatVersion).toBe(1)
   expect(draftProblem(edited, smaller, lead, members)).toMatch(/加入群/)
   const confirmed = confirmDraftVersions(edited, smaller, lead, members)
   expect(draftProblem(confirmed, smaller, lead, members)).toBeUndefined()
-  expect(chatSubmission(smaller, lead, false, confirmed)?.groupVersion).toBe(2)
+  expect(chatSubmission(smaller, lead, confirmed)?.chatVersion).toBe(2)
 })
 
 test('切回草稿时保留点名和引用，已移除或改名的收件人不能误发', () => {
@@ -317,7 +309,7 @@ test('发送多人草稿时保留点名、正文和选段', () => {
   const { text, mentions } = insertMention(first, { start: first.caret, end: first.caret }, dev)
   expect(hasMessage({ text, mentions })).toBe(false)
   const typed = { text: text + '再算一次', mentions, quote }
-  const command = commandSchema.parse(chatSubmission(room, lead, false, typed))
+  const command = commandSchema.parse(chatSubmission(room, lead, typed))
   expect(command).toMatchObject({
     text: typed.text,
     quote,
@@ -333,6 +325,6 @@ test('尚未设置项目负责人时仍可点名单个收件人，转为群聊�
   const mention = { memberId: dev.id, version: 2, start: 0, end: dev.name.length + 1 }
   const draft = { text: '@' + dev.name + ' 请检查', mentions: [mention] }
   expect(draftProblem(draft, empty, undefined, [dev])).toBeUndefined()
-  expect(chatSubmission(empty, undefined, true, draft)?.memberId).toBe(dev.id)
+  expect(chatSubmission(empty, undefined, draft)?.memberId).toBe(dev.id)
   expect(draftProblem(draft, empty, lead, [dev, lead])).toContain('项目负责人')
 })

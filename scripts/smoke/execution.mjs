@@ -7,7 +7,7 @@ export async function checkExecution({ page, capture, snapshot }) {
   await page.setViewportSize({ width: 810, height: 650 })
   await button('在拾光中新建聊天').click()
   await button('收件人 Antigravity').click()
-  await page.getByRole('option', { name: 'Codex', exact: true }).click()
+  await page.getByRole('listbox',{name:'选择收件人'}).getByRole('option', { name: 'Codex', exact: true }).click()
   await input.fill('长步骤，等待中止')
   await button('发送').click()
   const list = page.locator('article[data-status=running] .steps')

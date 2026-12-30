@@ -1,36 +1,36 @@
 import type { DatabaseSync } from 'node:sqlite'
-export const schemaVersion = 8
+export const schemaVersion = 9
 
 // The live schema only contains data used by agent conversations.
 export const columns = {
   members: 'id name description canWrite driver executable args home model archived persona'.split(
     ' ',
   ),
-  rooms: 'id name leadId createdAt project team kind coordinated authority'.split(' '),
+  rooms:
+    'id kind name title projectKey project leadId dmMemberId team participants chatVersion coordinated authoritySeq note createdAt'.split(
+      ' ',
+    ),
   entries: (
-    'id roomId memberId text status version createdAt updatedAt result error originId ' +
-    'actor cooperation relay removedRelay direct project reportTo role recovery question capability reportIds startedAt grant'
+    'id roomId memberId text status version createdAt updatedAt startedAt result error rootId parentId batchId slotId ' +
+    'resumesEntryId blindBatchId waitingBatchId sessionKey fresh readOnly waitingUser depth absent paired authoritySeq ' +
+    'noteSeenVersion firstTextAt continuation capability recovery actor sender quote mentions approvals project usage'
   ).split(' '),
 }
 type Table = keyof typeof columns
 export const tables = Object.keys(columns) as Table[]
-export const boolean = new Set(['canWrite', 'archived', 'direct', 'question', 'removedRelay'])
-const integer = new Set([...boolean, 'createdAt', 'updatedAt', 'startedAt', 'version'])
-
-// A user's selected excerpt belongs to the post, shared by all deliveries
-// and retries. Stream/status updates never re-serialize it.
-export function setupChats(db: DatabaseSync) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS chats(roomId TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS chat_titles(roomId TEXT PRIMARY KEY, title TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS contact_titles(roomId TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY, roomId TEXT NOT NULL, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS deliveries(entryId TEXT PRIMARY KEY, postId TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS group_plans(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS group_tasks(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS inference(entryId TEXT PRIMARY KEY, data TEXT NOT NULL);
-  `)
-}
+export const boolean = new Set(['canWrite', 'archived', 'fresh', 'readOnly', 'waitingUser'])
+const integer = new Set([
+  ...boolean,
+  'createdAt',
+  'updatedAt',
+  'startedAt',
+  'version',
+  'chatVersion',
+  'authoritySeq',
+  'depth',
+  'noteSeenVersion',
+  'firstTextAt',
+])
 
 function createTable(db: DatabaseSync, table: Table) {
   const schema = columns[table].map((field) => {

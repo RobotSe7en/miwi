@@ -92,6 +92,8 @@ export async function checkWorkspace({page, root, roomId, dispatch, snapshot, ca
   await click('小维')
   assert.equal(await input.inputValue(),'留在小维的草稿')
   await click('拾光')
+  await button('在拾光中新建聊天').click()
+  await button('收件人 Antigravity').waitFor()
   await input.fill('先讨论离线授权检查')
   await click('发送')
   await page.locator('.permission').waitFor()
@@ -157,7 +159,7 @@ export async function checkWorkspace({page, root, roomId, dispatch, snapshot, ca
   const tab = name => panel.getByRole('tab',{name,exact:true})
   const start = panel.getByRole('group',{name:'选择要打开的内容'})
   await start.waitFor()
-  assert.deepEqual(await start.getByRole('button').allTextContents(), ['打开工作区改动','打开文件'])
+  assert.deepEqual(await start.getByRole('button').allTextContents(), ['打开置顶笔记','打开工作区改动','打开文件'])
   assert.equal(await panel.getByRole('tab').count(),0)
   assert.equal(await panel.locator('.change-panel,.project-files').count(),0)
   await click('打开工作区改动')
@@ -226,108 +228,4 @@ export async function checkWorkspace({page, root, roomId, dispatch, snapshot, ca
   assert.equal(await inspector.count(),0,'宽窗口打开文件改动后可直接按 Esc 关闭')
   assert.ok(await button('打开右侧栏').evaluate(el=>document.activeElement===el))
   assert.equal((await snapshot()).rooms.find(r=>r.id===roomId).leadId,leadId)
-}
-
-export async function checkCollaboration({page,roomId,dispatch,capture,snapshot}) {
-  const {input,click,button}=controls(page)
-  const create=(name,effort)=>dispatch({type:'savePersona',version:0,mode:'create',memberId:coder,
-    name,instructions:'核对角色管理',effort,model:'fixture'})
-  const dev=await create('开发','high')
-  await dispatch({type:'setTeam',roomId,leadId,team:[{memberId:leadId},{memberId:dev}]})
-  await click('拾光')
-  const reviewerField=page.getByRole('combobox',{name:'复核人',exact:true})
-  assert.equal(await page.locator('header .team-settings').count(),0)
-  await click('拾光的项目菜单')
-  await page.getByRole('menuitem',{name:'设置',exact:true}).click()
-  await click('配置 开发')
-  assert.equal(await reviewerField.count(),0)
-  await page.getByLabel('项目分工',{exact:true}).fill('开发功能')
-  await click('设为项目负责人')
-  assert.equal(await reviewerField.count(),0)
-  await capture('project-duty')
-  await click('取消项目负责人')
-  assert.equal(await page.getByLabel('项目分工',{exact:true}).inputValue(),'开发功能')
-  await click('取消')
-  assert.equal((await snapshot()).rooms.find(r=>r.id===roomId).leadId,leadId)
-  for (const human of [false,true]){
-    if (human) {
-      const previous = (await snapshot()).rooms.length
-      await click('在拾光中新建聊天')
-      await page.locator('header h1').filter({hasText:'新聊天'}).waitFor()
-      assert.ok(await input.isEnabled(),'在本地打开空白编辑区后可以直接输入')
-      assert.equal((await snapshot()).rooms.length,previous)
-      assert.equal(await input.inputValue(),'')
-    }
-    await button('收件人 Antigravity').waitFor()
-    await input.fill(human?'协作回归，交由用户决定':'协作回归，项目负责人决定')
-    await click('发送')
-    if (human) {
-      await button('回复开发').waitFor()
-      await page.reload()
-      await page.getByRole('img',{name:'待回复'}).first().waitFor()
-      await input.fill('未发送的私有草稿')
-      await click('回复开发')
-      const reply = page.getByLabel('答复', { exact: true })
-      await reply.fill('保留版本号')
-      await capture('help-user')
-      await click('关闭')
-      await click('回复开发')
-      assert.equal(await reply.inputValue(), '保留版本号')
-      await click('答复并继续')
-      await page.getByRole('dialog').waitFor({ state: 'hidden' })
-      assert.equal(await input.inputValue(), '未发送的私有草稿')
-    }
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll('article[data-status=done]').length === 5 ||
-        document.querySelector('.failure'),
-    )
-    assert.equal(await page.locator('.failure').count(), 0, await page.locator('main').innerText())
-    assert.deepEqual(await page.locator('.entry-heading strong').allTextContents(), [
-      'Antigravity',
-      '开发',
-      'Antigravity',
-      '开发',
-      'Antigravity',
-    ])
-    assert.equal(await page.getByRole('button', { name: '回复开发' }).count(), 0)
-    assert.equal(await page.getByRole('img', { name: '待回复' }).count(), 0)
-    assert.match(await page.locator('article').last().innerText(), /已汇总开发结果/)
-    await click('本轮协作记录')
-    const trail = page.getByRole('navigation', { name: '本轮协作' })
-    assert.equal(await trail.locator('button').count(), 5)
-    assert.match(await trail.innerText(), /处理求助[\s\S]*继续执行[\s\S]*回传/)
-    await capture(human ? 'resolved-trail' : 'full-trail')
-    await trail.locator('button').nth(1).click()
-
-    const phases=(await snapshot()).entries.slice(-4).map(e=>e.cooperation?.phase)
-    assert.deepEqual(phases,['work','help','resume','return'])
-  }
-}
-
-export async function checkRelay({page,roomId,dispatch,capture,snapshot}) {
-  const {input,click}=controls(page)
-  await click('小维')
-  await click('小维设置')
-  await page.getByLabel('协调 拾光',{exact:true}).check()
-  await click('保存设置')
-  await page.getByRole('region',{name:'设置',exact:true}).waitFor({state:'hidden'})
-  assert.deepEqual((await snapshot()).rooms.find(r=>r.id==='coordinator').coordinated,[roomId])
-  assert.equal(await page.locator('.repo-name .linked').count(),0)
-  await input.fill('跨项目回传验证')
-  await click('发送')
-  await page.locator('article[data-status=done]').nth(1).waitFor()
-  await page.emulateMedia({colorScheme:'dark'})
-  const line=page.locator('.relay-line').last()
-  assert.match(await line.innerText(), /拾光 · 点名 Codex\s*已汇总/)
-  await checkSurfaces(page,['.master-link','.relay-line'])
-  await capture('hub-delivery')
-  await line.click()
-  await page.locator('article:has(.incoming)').last().waitFor()
-  assert.equal(await page.locator('article[data-role=review]').count(),0)
-  await capture('hub-delivery-target')
-  await click('返回 小维')
-  await page.reload()
-  await page.locator('.relay-line').waitFor()
-  assert.equal(await page.locator('article[data-status=done]').count(),2)
 }

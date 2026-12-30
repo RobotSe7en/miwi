@@ -59,7 +59,7 @@ export function useModelPicker(member: Member, mode: 'create' | 'edit') {
   const changed = model !== (member.model || '') || effort !== (member.persona?.effort || '') ||
     approval !== initialApproval
   const field = approvalField(provider, approval, catalog, loading, setApproval)
-  const ready = !loading && !missing && !invalid && !field.invalid && (member.driver !== 'local' || !!model.trim())
+  const ready = (!member.model || !!model.trim()) && !loading && !missing && !invalid && !field.invalid && (member.driver !== 'local' || !!model.trim())
   const change = (value: string) => {
     setModel(value)
     if (effort && !levelsFor(value).includes(effort)) setEffort('')
@@ -79,7 +79,7 @@ export function useModelPicker(member: Member, mode: 'create' | 'edit') {
             onChange={(e) => change(e.target.value)}
             aria-invalid={missing}
           >
-            <option value="">{current ? '默认 · ' + current.label : '默认模型'}</option>
+            <option value="" disabled={!!member.model}>{current ? '默认 · ' + current.label : '默认模型'}</option>
             {missing && (
               <option value={model} disabled>
                 {model} · 不可用

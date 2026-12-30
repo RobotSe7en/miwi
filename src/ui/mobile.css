@@ -84,22 +84,22 @@
 .mobile .messages article + article { margin-top: 16px; }
 .mobile .answer { padding-left: 0; }
 .mobile .answer .entry-heading { margin-left: 0; margin-bottom: 6px; }
-.mobile .answer .entry-heading:has(> .discussion-link):has(> .copy-reply) {
+.mobile .answer .entry-heading:has(> .source-link):has(> .copy-reply) {
   flex-wrap:nowrap;
   gap:5px;
 }
-.mobile .entry-heading:has(> .discussion-link) > strong {
+.mobile .entry-heading:has(> .source-link) > strong {
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
   min-width:0;
 }
 @container phone (width < 366px) {
-  .mobile .entry-heading:has(> .discussion-link) time:has(+ .copy-reply) {
+  .mobile .entry-heading:has(> .source-link) time:has(+ .copy-reply) {
     position:absolute;
     clip-path:inset(50%);
   }
-  .mobile .entry-heading:has(> .discussion-link) .copy-reply { margin-left:auto; }
+  .mobile .entry-heading:has(> .source-link) .copy-reply { margin-left:auto; }
 }
 .mobile .answer .body-text, .mobile .question .body-text { font-size: 16px; line-height: 1.58; }
 .mobile .answer > .action-row { margin-top: 0; }

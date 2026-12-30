@@ -1,4 +1,4 @@
-import { useCallback, useContext, type ReactNode, type RefObject, useState, useLayoutEffect, useMemo, useRef } from 'react'
+import { useContext, type ReactNode, type RefObject, useState, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   ChevronRight, ChevronDown, CircleX, SquarePen, LoaderCircle, Clock3, Square, Folder, FolderOpen,
   MessageCircleQuestion, ShieldAlert, CircleAlert, MessagesSquare, MessageSquare, Search, Plus, Companion, Gear, Pin,
@@ -49,7 +49,7 @@ function MobileMembers({ room, team, busy, select, hasDrafts }: {
   const [confirm, ask] = useState(false)
   const disconnect = window.room.disconnect
   const contacts = window.room.includeContacts
-  const participants = !contacts && room?.chat?.participants
+  const participants = !contacts && room?.participants
   const people = participants ? team.filter(m => participants.includes(m.id)) : team
   const ids = room?.team && teamIds(room)
   if (confirm && disconnect)
@@ -58,7 +58,7 @@ function MobileMembers({ room, team, busy, select, hasDrafts }: {
     <div className="section-title"><h2>{participants ? '点名群成员' : !contacts ? '收件人' : ids ? '项目成员' : '成员'}</h2></div>
     <nav aria-label="成员" className="members">
       {contacts && room && !isCoordinator(room) && <div className="member-line">
-        <button onClick={() => select(room.id)}><FolderOpen size={20} />项目聊天</button>
+        <button onClick={() => select(room.projectKey??room.id)}><FolderOpen size={20} />项目聊天</button>
       </div>}
       {people.filter(m => participants || all || !ids || ids.has(m.id)).map(m =>
         <div className="member-line" key={m.id}>
@@ -139,7 +139,7 @@ export function Sidebar({
   const { draftRooms } = marks
   const pinRank = useMemo(()=>new Map([...chatPins].map((key,i)=>[key,i])),[chatPins])
   function chatActions(target:ChatTarget) {
-    const slot = draftKey(target.room.id,target.contactId ?? '')
+    const slot = draftKey(target.room.id,'')
     return <RowActions label={targetName(target)} kind={chatKind(target)} pinned={chatPins.has(slot)}
       togglePin={()=>toggleChatPin(slot)} edit={()=>rename(target)} remove={()=>remove(target)}/>
   }
@@ -160,15 +160,12 @@ export function Sidebar({
   useLayoutEffect(()=>{
     assistantList.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
   },[selection])
-  const showMain = useCallback((candidate:Room) =>
-    (candidate.id===room?.id && !focus) || marks.hasSlotDraft(candidate.id,'') || owners.has(candidate.id),
-    [room?.id,focus,marks,owners])
   const term = query.trim()
   const [position, setPosition] = useState<SearchPosition>({ term: '', keys: [] })
   const live = useMemo(() => term
     ? searchTargets(sidebarProjects(grouped, team, term, marks), team, term, assistants, room, rememberedThread,
-      term === position.term ? position.keys : [],showMain)
-    : [], [grouped, team, term, assistants, room, rememberedThread, position.term, position.keys, marks,showMain])
+      term === position.term ? position.keys : [])
+    : [], [grouped, team, term, assistants, room, rememberedThread, position.term, position.keys, marks])
   const { targets, activeKey, keys } = reconcileSearch(position, term, live)
   if (term !== position.term || keys.length !== position.keys.length ||
       keys.some((id, i) => id !== position.keys[i])) {
@@ -318,35 +315,14 @@ export function Sidebar({
             const current = threads.find(t => t.room === room)
             const target = preferredThread(group, room, rememberedThread)
             const projectRoom = sources.get(target.room.id) ?? target.room
-            const activePerson = current && focus ? team.find(m => m.id === focus) : undefined
-            const people = projectContacts(group,target,pinRank,activePerson?.id)
-            const contactSlots = new Set(people.map(p=>p.slot))
-            const history: (typeof target & { contact?: Member })[] = []
-            if (!closed || !group.showThreads) for (const t of threads) {
-              if (group.showThreads && !t.emptyChat && (t.singleChats.length ? showMain(t.room)
-                : t === target || t.hasEntries || !group.shared || !t.projectPlaceholder ||
-                  draftRooms.includes(t.room.id) || owners.has(t.room.id))) history.push(t)
-              for (const {member, title, timestamp} of t.singleChats) {
-                if (contactSlots.has(draftKey(t.room.id,member.id))) continue
-                history.push({...t,contact:member,title,shortTitle:title,qualifier:undefined,timestamp})
-              }
-              // A visitor's completed chat stays searchable. Surface drafts and
-              // outstanding work in history without adding a project member.
-              for (const member of t.contacts) {
-                const slot = draftKey(t.room.id,member.id)
-                if (contactSlots.has(slot) || t.singleChats.some(c=>c.member.id === member.id)) continue
-                if (t.people.includes(member) && !t.emptyChat) continue
-                const status = t.contactsById?.get(member.id)
-                if (!(t === current && member === activePerson) && !chatPins.has(slot) &&
-                  !marks.contacts.get(t.room.id)?.has(member.id) && !permissionTargets.has(slot) &&
-                  !status?.active && !status?.needsCheck && !status?.needsReply) continue
-                const title = t.room.contactTitles?.[member.id] ?? '与 '+member.name+' 的单聊'
-                history.push({...t,contact:member,title,shortTitle:title,qualifier:undefined,timestamp:status?.timestamp ?? 0})
-              }
-            }
+            const people=projectContacts(group,target,pinRank)
+            const activePerson=people.find(p=>p.thread===current&&p.thread.room.dmMemberId===p.member.id)?.member
+            const shortcuts=new Set(people.filter(p=>p.thread.room.kind==='dm').map(p=>p.thread.room.id))
+            const history=threads.filter(t=>group.showThreads&&!t.emptyChat&&!shortcuts.has(t.room.id)&&
+              (t===target || t.hasEntries || !group.shared || !t.projectPlaceholder ||draftRooms.includes(t.room.id)||owners.has(t.room.id)))
             const full = fullHistory.has(key)
             const {visible,hidden} = historyPage(history,full,pinRank)
-            const selectedHidden = !full && hidden.some(t => t.room === room && t.contact?.id === focus)
+            const selectedHidden = !full && hidden.some(t => t.room===room)
             const expandable = people.length > 0 || group.showThreads || history.length > 0
             const expanded = expandable ? !closed : undefined
             const ProjectFolder = expanded ? FolderOpen : Folder
@@ -358,7 +334,7 @@ export function Sidebar({
                   aria-description={coordinators.length ? '由' + coordinators.join('、') + '协调' : undefined}
                   aria-expanded={expanded}
                   onClick={() => {
-                    if (expandable && (current ? !focus || target.singleChats.length : !closed)) expand(key, closed)
+                    if (expandable && (current ? !focus : !closed)) expand(key, closed)
                     else choose(target.room)
                   }}
                   onKeyDown={e => {
@@ -388,7 +364,7 @@ export function Sidebar({
                 </button>
               </div>
               {!closed && people.map(({thread,member:m,status,slot,pin,extra}) => {
-                const alias = thread.room.contactTitles?.[m.id]
+                const alias = thread.room.dmMemberId===m.id?thread.room.title:undefined
                 const name = [alias,'@' + m.name,label,thread.title].filter(Boolean).join(' · ')
                 const roles = extra ? [thread.shortTitle] : labelsFor(target.room,m.id)
                 return <div key={slot} className="chat-row">
@@ -399,34 +375,27 @@ export function Sidebar({
                     <Avatar member={m} /><span className="truncate person-name">{alias ?? names.get(m.id)}</span>
                     {pin !== undefined && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
                     {status && <Activity threads={[status]} permission={permissionTargets.has(slot)} />}
-                    {marks.hasSlotDraft(thread.room.id,m.id) && <DraftDot />}
+                    {marks.hasSlotDraft(thread.room.id,thread.room.kind==='dm'?'':m.id) && <DraftDot />}
                     {roles[0] && <small className="truncate" data-lead={!extra && m.id===target.room.leadId || undefined}>{roles[0]}</small>}
                   </button>
-                  {status?.hasEntries && chatActions({room:thread.room,contactId:m.id,name:alias ?? m.name})}
+                  {status?.hasEntries && chatActions({room:thread.room,name:alias ?? m.name})}
                 </div>
               })}
               {!closed && <>
                 {visible.map(t => {
-                  const slot = draftKey(t.room.id,t.contact?.id ?? '')
-                  const status = t.contact ? t.contactsById?.get(t.contact.id) : t.main
-                  // Only fold member activity into a sibling chat when that
-                  // member has no separate shortcut for this room.
-                  const folded = t.contact || t === target || t.singleChats.length ? [] :
-                    t.contacts.filter(m=>t.people.includes(m) && !contactSlots.has(draftKey(t.room.id,m.id)))
-                  const activity = folded.flatMap(m=>t.contactsById?.get(m.id) ?? [])
-                  if (status) activity.push(status)
-                  const draft = marks.hasSlotDraft(t.room.id,t.contact?.id ?? '') ||
-                    folded.some(m=>marks.hasSlotDraft(t.room.id,m.id))
-                  const permission = permissionTargets.has(slot) ||
-                    folded.some(m=>permissionTargets.has(draftKey(t.room.id,m.id)))
+                  const slot = draftKey(t.room.id,'')
+                  const status=t.main
+                  const activity=status?[status]:[]
+                  const draft=marks.hasSlotDraft(t.room.id,'')
+                  const permission=permissionTargets.has(slot)
                   const suffix = t.qualifier ? ' · ' + t.qualifier : ''
                   const numbered = t.qualifier && /^#\d+$/.test(t.qualifier)
                   return <div key={slot} className="chat-row">
                   <button className="thread" data-target={t === target}
-                    aria-current={t.room === room && t.contact?.id === focus || undefined} aria-label={t.title + suffix}
+                    aria-current={t.room===room || undefined} aria-label={t.title + suffix}
                     title={t.title} aria-description={status?.needsReply ? '待回复' : undefined}
-                    onClick={() => choose(t.room, t.contact)}>
-                    {!t.contact && t.room.chat?.participants ? <MessagesSquare className="chat-symbol" size={15} aria-label="群聊"/> :
+                    onClick={() => choose(t.room)}>
+                    {t.room.participants ? <MessagesSquare className="chat-symbol" size={15} aria-label="群聊"/> :
                       <MessageSquare className="chat-symbol" size={15} />}
                     <span className="truncate">{t.shortTitle}</span>
                     {chatPins.has(slot) && <Pin size={12} className="chat-pin" aria-label="已置顶"/>}
@@ -435,7 +404,7 @@ export function Sidebar({
                     {draft && (t.qualifier ? <DraftDot /> : <small className="draft-flag">草稿</small>)}
                     {t.qualifier && !numbered && <small className="qualifier truncate">{t.qualifier}</small>}
                   </button>
-                  {!sources.has(t.room.id) && (!t.contact || status?.hasEntries) && chatActions({room:t.room,contactId:t.contact?.id,name:t.title,qualifier:t.qualifier})}
+                  {!sources.has(t.room.id) && chatActions({room:t.room,name:t.title,qualifier:t.qualifier})}
                   </div>
                 })}
                 {hidden.length > 0 && <button className="history-toggle" aria-expanded={full}

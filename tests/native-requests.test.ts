@@ -1,3 +1,4 @@
+import {definitions} from '../src/app/tools.ts'
 import { tmpdir } from 'node:os'
 import { expect, test, vi } from 'vitest'
 import type { Job } from '../src/app/ports.ts'
@@ -104,16 +105,16 @@ test('ACP 缓存读取单列时用本轮总量扣除输出，口径无法核对�
 
 test('Codex 的 wim 工具审批仅受理当前回合已挂载的动作，只回复本次决定', async () => {
   const onPermission = vi.fn(async () => true).mockResolvedValueOnce(false)
-  const projectChats = { scope: '全部项目' as const, list: vi.fn(), read: vi.fn(), search: vi.fn() }
+  const tools={definitions,call:vi.fn(),describeCall:()=> '列出聊天 · 春山日历'}
   const { sent, receive } = open(codex, {
-    mcp: { command: 'node', args: [] }, projectChats, onPermission,
+    mcp: { command: 'node', args: [] }, tools, onPermission,
   })
   receive({ id: 3, result: thread })
   receive({ id: 4, result: { turn: { id: 'current' } } })
   const method = 'mcpServer/elicitation/request'
   const _meta = {
     codex_approval_kind: 'mcp_tool_call', persist: ['session','always'],
-    tool_name: 'list_project_chats', tool_params: { project: '春山日历' },
+    tool_name: 'list_chats', tool_params: { project: '春山日历' },
   }
   const params = {
     threadId: 'session', turnId: 'current', serverName: 'wim', mode: 'form', _meta,
@@ -123,7 +124,7 @@ test('Codex 的 wim 工具审批仅受理当前回合已挂载的动作，只回
     { threadId: 'other' }, { turnId: 'later' }, { serverName: 'other' }, { mode: 'url' },
     { requestedSchema: { type: 'object', properties: { password: {} } } },
     { _meta: null }, { _meta: { ..._meta, codex_approval_kind: 'another' } },
-    { _meta: { ..._meta, tool_name: 'send_to_project' } },
+    { _meta: { ..._meta, tool_name: 'send_message' } },
     { _meta: { ..._meta, tool_params: { path: 'unknown' } } },
   ]) {
     receive({ id: 10, method, params: { ...params, ...bad } })
@@ -136,9 +137,9 @@ test('Codex 的 wim 工具审批仅受理当前回合已挂载的动作，只回
   receive({ id: 12, method, params })
   await Promise.resolve()
   expect(onPermission).toHaveBeenCalledTimes(2)
-  expect(onPermission).toHaveBeenCalledWith(expect.stringMatching(/查看项目聊天.*春山日历/u),expect.any(AbortSignal))
+  expect(onPermission).toHaveBeenCalledWith(expect.stringMatching(/列出聊天.*春山日历/u),expect.any(AbortSignal))
   expect(sent.at(-1)).toEqual({ id: 12, result: { action: 'accept', content: {} } })
-  expect(projectChats.list).not.toHaveBeenCalled()
+  expect(tools.call).not.toHaveBeenCalled()
 })
 
 test('Codex 角色选择在新建和续接时实际生效，不改程序授权配置，不接受静默换模', () => {
@@ -422,12 +423,12 @@ test('真实工具请求附带协作工具名称时能辨认出委托，不代�
     method: 'session/request_permission',
     params: {
       sessionId: 'current',
-      toolCall: { title: 'MCP Tool send_to_agent' },
+      toolCall: { title: 'MCP Tool send_message' },
       options: [{ kind: 'allow_once', optionId: 'once' }],
     },
   })
   await Promise.resolve()
-  expect(onPermission).toHaveBeenCalledWith(expect.stringContaining('分派任务'),expect.any(AbortSignal))
+  expect(onPermission).toHaveBeenCalledWith(expect.stringContaining('发送消息'),expect.any(AbortSignal))
   expect(sent.at(-1)?.result.outcome.outcome).toBe('cancelled')
 })
 
@@ -455,7 +456,7 @@ test('Codex 把本轮命令、文件和工具转换为步骤，不记录推理�
     status: 'completed',
     changes: [{ path: '/project/a.ts', kind: { type: 'update' }, diff: 'SECRET' }],
   })
-  item('item/started', { type: 'mcpToolCall', id: 'm', tool: 'send_to_agent', arguments: 'SECRET' })
+  item('item/started', { type: 'mcpToolCall', id: 'm', tool: 'send_message', arguments: 'SECRET' })
   expect(onStep).toHaveBeenCalledTimes(4)
   expect(onStep.mock.calls[0]![0]).toMatchObject({
     kind: 'command',
@@ -611,9 +612,9 @@ test('Antigravity 的 MCP 委托不应显示成执行本地命令，工具正文
         },
       },
     })
-  call({ title: 'MCP Tool send_to_agent', rawInput: { text: 'SECRET' } })
-  call({ name: 'send_to_agent', rawInput: { text: 'SECRET' } })
-  call({ toolCallId:'unrelated',title: 'MCP Tool send_to_agent not the tool', rawInput: { text: 'SECRET' } })
+  call({ title: 'MCP Tool send_message', rawInput: { text: 'SECRET' } })
+  call({ name: 'send_message', rawInput: { text: 'SECRET' } })
+  call({ toolCallId:'unrelated',title: 'MCP Tool send_message not the tool', rawInput: { text: 'SECRET' } })
   expect(onStep.mock.calls.map(([e]) => e.kind)).toEqual(['delegate', 'delegate', 'command'])
   expect(JSON.stringify(onStep.mock.calls)).not.toContain('SECRET')
 })
@@ -692,10 +693,7 @@ test('ACP 的跨角色工具在授权和执行步骤中正确标明动作，不�
   const { receive } = open(acp, { onStep, onPermission })
   receive({ id: 2, result: { sessionId: 'current' } })
   for (const [name, label] of Object.entries({
-    answer_help: '回复求助',
-    request_help: '向项目负责人求助',
-    read_delivery: '查看任务进度',
-    publish_progress: '更新进度',
+    ask_user:'向你提问',send_message:'发送消息',read_chat:'查阅聊天记录',update_note:'更新置顶笔记',
   })) {
     const title = 'MCP Tool ' + name
     receive({
@@ -724,7 +722,7 @@ test('ACP 的跨角色工具在授权和执行步骤中正确标明动作，不�
         },
       },
     })
-    expect(onStep).toHaveBeenLastCalledWith({ id: name, kind: 'tool', detail: name, state: 'done' })
+    expect(onStep).toHaveBeenLastCalledWith({ id:name,kind:name==='send_message'?'delegate':'tool',detail:name,tool:name,restricted:true,state:'done' })
   }
 })
 
@@ -751,16 +749,16 @@ test('拒绝单次 ACP 操作时优先回复 reject_once，让程序继续本轮
 
 test.each(['completed', 'failed'])('ACP 仅本轮未结束的调用可以补全确认去向 %s', status => {
   const onPermission = vi.fn(async () => true)
-  const title = 'MCP Tool send_to_project'
-  const fallback = '向项目分派任务（send_to_project）'
+  const title = 'MCP Tool send_message'
+  const fallback = '发送消息（send_message）'
   const destination = fallback + '→ 项目 · 负责人'
   const rawInput = { projectId: crypto.randomUUID() }
-  const coordination = {
-    roster: '', ask: vi.fn(), delegate: vi.fn(), read: vi.fn(),
+  const tools = {
+    definitions,call:vi.fn(),
     describeCall: (name: string, input: unknown) =>
-      name === 'send_to_project' && input === rawInput ? destination : undefined,
+      name === 'send_message' && input === rawInput ? destination : undefined,
   }
-  const { receive,sent } = open(acp, { onPermission, coordination })
+  const { receive,sent } = open(acp, { onPermission, tools })
   const sessionId = 'current', toolCallId = 'one'
   let requestId=80
   receive({ id: 2, result: { sessionId } })
@@ -1246,10 +1244,7 @@ test('没有摘要通道时，ACP 将成员主动写给用户的说明流式展�
 
 test.each([false, true])('AGY 群聊工具分隔公开说明与正文，读取包装的收件人和回执，JSON 参数 %s', encoded => {
   const onStep = vi.fn()
-  const { receive, onText } = open(acp, { onStep, publicActivity:true, group: {
-    roster:'dev', memberIds:['dev'], mention:vi.fn(),
-    describeCall: (_, input) => (input as Frame)?.memberId === 'dev' ? '邀请成员重新构思 → 开发' : undefined,
-  } })
+  const { receive, onText } = open(acp, { onStep, publicActivity:true,tools:{definitions,call:vi.fn()} })
   receive({id:2, result:{sessionId:'s'}})
   const push = (update: Frame) => receive({ method:'session/update', params:{sessionId:'s', update} })
   const note = { sessionUpdate:'agent_thought_chunk', messageId:'whole', summary:'公开摘要' }
@@ -1258,12 +1253,12 @@ test.each([false, true])('AGY 群聊工具分隔公开说明与正文，读取�
   const message = { sessionUpdate:'agent_message_chunk', content:{type:'text', text:'【工作说明】请开发补充'} }
   push(message)
   const args = { memberId:'dev' }
-  const rawInput = { ServerName:'wim', ToolName:'explore_alternative', Arguments:encoded ? JSON.stringify(args) : args }
-  push({sessionUpdate:'tool_call', title:'MCP Tool explore_alternative', toolCallId:'t', rawInput})
+  const rawInput = { ServerName:'wim', ToolName:'send_message', Arguments:encoded ? JSON.stringify(args) : args }
+  push({sessionUpdate:'tool_call', title:'MCP Tool send_message', toolCallId:'t', rawInput})
   expect.soft(onStep.mock.calls.at(-2)?.[0]).toMatchObject({state:'done',kind:'update',detail:'请开发补充'})
-  expect.soft(onStep.mock.calls.at(-1)?.[0].parameters).toContain('开发')
+  expect.soft(onStep.mock.calls.at(-1)?.[0].parameters).toBeUndefined()
   push({sessionUpdate:'tool_call_update',toolCallId:'t',status:'completed',rawOutput:'已安排。请结束本轮，收到答复后再总结。'})
-  expect.soft(onStep.mock.calls.at(-1)?.[0].output).toContain('已安排')
+  expect.soft(onStep.mock.calls.at(-1)?.[0].output).toBeUndefined()
   push({...note,summary:'补充公开摘要'})
   expect.soft(onStep.mock.calls.at(-1)?.[0].id).not.toBe(first)
   push({...message, content:{type:'text',text:'已邀请。'}})

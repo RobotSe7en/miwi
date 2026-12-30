@@ -250,3 +250,5 @@ main .expanded .composer[data-context] textarea { height:min(35dvh, 490px); }
   padding: 12px 18px 22px;
   text-align: center;
 }
+.delivery-mode {padding:4px 9px; font-size:12px; white-space:nowrap; border-radius:8px; background:color-mix(in srgb,currentColor 7%,transparent)}
+.delivery-mode[aria-pressed=true] {color:#b45309;background:#f59e0b1c}

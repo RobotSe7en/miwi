@@ -22,6 +22,8 @@ Ask Antigravity to plan a change, hand it to Codex with an `@` mention, and revi
 
 ## Quickstart
 
+> **Database format change.** This version opens only v9 databases. There is no automatic migration. Quit wim and back up the full user data directory, including `rooms.sqlite` and its WAL and SHM files. Use a separate empty profile to try this version. To roll back, quit the new app and open the original profile with the old version.
+
 You'll need Git, Node.js 24.15 or later in the 24.x line, and pnpm 11.25.0. Install and sign in to at least one [supported agent](#supported-agents) on your computer.
 
 ```sh
@@ -39,10 +41,10 @@ One agent is enough to get started. To bring in a second opinion, type `@` and *
 
 ## Working with a team
 
-- **Hand off a specific question.** Select a passage, quote it, and choose the next agent. The project lead hosts every group in that project. Change the lead for the entire project in **Project settings**. The lead passes along your words and the context needed to answer. The reply appears in the same thread.
-- **Compare independent answers.** Ask several agents to [discuss a trade-off](docs/images/wim-discussion.png). Agents draft their first answers independently. The lead can ask several agents to address the same open question on the shared board. Each decision links back to its source message.
-- **Turn a decision into a change.** Review the published plan, then start implementation when you're ready. Follow the tasks, expand [tool calls](docs/images/wim-tool-details.png), and inspect the [working tree diff](docs/images/wim-changes.png). Agents can share interface decisions and ask each other questions within a batch. Independent tasks can run in parallel once their Git workspaces are isolated. Writes to a shared workspace run in sequence.
-- **Pick up an earlier decision.** Ask your project lead to [find the original conversation](docs/images/wim-history.png). A cross-project assistant can also pass work to leads in projects you select.
+- **Choose the recipients.** A group message goes to the project lead. Selecting one or more members in the `@` picker sends your message directly to them. Ask the lead for a summary when you need one.
+- **Compare independent answers.** Multiple recipients start in separate read-only sessions by default. A failed review keeps the batch sealed until you retry or skip it. Choose **允许修改** on desktop to let the recipients edit the project. Writes to a shared workspace run in sequence.
+- **Pin the constraints.** Open **置顶笔记** in the sidebar. Only the desktop user can edit the protected section. The lead and authorized assistants can maintain the body. On the phone the note is read-only.
+- **Follow up.** A lead can request replies from several members. Once those answers arrive, the lead resumes automatically. Reply to a question in its card to continue the waiting conversation. Stopping a waiting request also stops its dependent work.
 
 Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat creates no history entry. Drafts stay in memory until you close the window. wim saves a new chat with its first message or when you explicitly create a group.
 
@@ -59,7 +61,7 @@ Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat cre
 
 wim scans for the listed executables at startup. [Roles](docs/images/wim-role.png) let you use the same installation for different jobs, each with its own instructions and conversation history. For example, create a developer and a reviewer from one Codex installation.
 
-During group discussions, up to four members can review a project in parallel. The chat shows each member’s activity, step count, and elapsed time. Codex uses its read-only sandbox. Claude Code, GitHub Copilot, and Pi use restricted tools. ACP agents use sandbox-exec on macOS or Bubblewrap on Linux. When that protection is unavailable, only one unprotected reviewer can use the same directory at a time.
+During group discussions, up to four members can review a project in parallel. The chat shows each member’s activity, step count, and elapsed time. Codex uses its read-only sandbox. Claude Code, GitHub Copilot, and Pi use restricted tools. ACP agents use sandbox-exec on macOS or Bubblewrap on Linux. When that protection is unavailable, ACP retains its original file permissions. wim asks it to avoid writes and gives it exclusive use of the directory. This fallback cannot enforce read-only access.
 
 Session resumption, approval controls, and delegation depend on the provider and version. Pi supports direct messages. The Ollama integration offers conversation tools for compatible models and has no repository access tools.
 

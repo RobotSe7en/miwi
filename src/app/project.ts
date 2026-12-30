@@ -39,7 +39,7 @@ export function observeProject(state: Snapshot, project: ProjectInfo, starting?:
   return {
     ...state,
     rooms: updateRooms
-      ? state.rooms.map((r) => (stale(r.project) ? { ...r, project } : r))
+      ? state.rooms.map((r) => (stale(r.project) ? { ...r, project:{...project,displayName:r.project?.displayName} } : r))
       : state.rooms,
     entries: run ? state.entries.map((e) => (e === run ? { ...e, project } : e)) : state.entries,
   }

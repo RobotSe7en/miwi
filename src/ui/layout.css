@@ -215,8 +215,6 @@ button:not(.project-settings,.chat-actions):has(+ .project-menu:popover-open) { 
 .settings-trigger { border-radius:var(--button-radius); }
 .back-master { padding:0 5px; gap:4px; max-width:45%; }
 .headline > small.truncate { display:block; }
-.hidden-alerts { display:flex; flex:none; overflow-x:auto; background:var(--gold-soft); }
-.hidden-alerts .waiting { flex:1 0 auto; background:transparent; }
 .scope-list { background:var(--surface); min-width:0; }
 
 .entry-heading .message-kind { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }

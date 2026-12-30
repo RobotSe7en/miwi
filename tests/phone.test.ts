@@ -5,65 +5,33 @@ import { once } from 'node:events'
 import { test, expect } from 'vitest'
 import { address, phoneCommand, phoneLive, redact } from '../src/desktop/phone.ts'
 
-test('配对默认只共享当前聊天，快照和增量都不夹带成员单聊、澄清与私下委托', () => {
-  const base = testRoom()
-  const chat = { type: 'chat' as const, memberId: 'planner', roomId: 'home', text: '群内' }
-  const direct = { ...chat, contact: true as const, text: '周五私下确认' }
-  const state = apply(apply(base, chat, 'main', 1), direct, 'private', 2)
-  state.rooms[0]!.contactTitles = {planner:'单聊别名'}
-  expect(JSON.stringify(redact(state,'home'))).not.toContain('单聊别名')
-  expect(redact(state,'home',true).rooms[0]?.contactTitles).toEqual({planner:'单聊别名'})
-  const first = state.entries[1]!
-  state.entries.push(
-    {
-      ...first,
-      id: 'ask',
-      post: { id: 'ask', contact: true },
-      question: true,
-      originId: 'private',
-    },
-    {
-      ...first,
-      id: 'work',
-      post: undefined,
-      memberId: 'coder',
-      originId: 'private',
-      cooperation: {
-        rootId: 'private',
-        workId: 'work',
-        contact: true,
-        workerId: 'coder',
-        leadId: 'planner',
-        phase: 'work',
-        teamEpoch: 0,
-      },
-    },
-  )
-  for (const update of [
-    state,
-    { delta: true as const, rooms: [], entries: state.entries, revision: 2 },
-  ]) {
-    expect.soft(redact(update, 'home').entries.map((e) => e.id)).toEqual(['main'])
-    expect.soft(redact(update, 'home', true).entries).toHaveLength(4)
-  }
-  const ids = new Set(['main'])
-  expect.soft(phoneCommand(direct, 'home')).toBe(false)
-  expect(phoneCommand({...chat,newChatId:crypto.randomUUID()},'home',true,ids)).toBe(false)
-  expect.soft(phoneCommand(direct, 'home', true, ids)).toBe(true)
-  expect(phoneCommand({type:'deleteProject',roomId:'home',revision:0},'home',true,ids)).toBe(false)
-  expect(phoneCommand({type:'deleteChat',roomId:'home',version:0},'home',true,ids)).toBe(false)
-  const stop = { type: 'stop', roomId: 'home', entryId: 'private', version: 1 } as const
-  expect.soft(phoneCommand(stop, 'home', false, ids)).toBe(false)
-  expect.soft(phoneCommand({ ...stop, entryId: 'main' }, 'home', false, ids)).toBe(true)
-  const quote = { entryId: 'private', version: 1, text: '周五', part: 'text' as const }
-  expect.soft(phoneCommand({ ...chat, quote }, 'home', false, ids)).toBe(false)
+test('配对仅共享本房间及可选的同项目单聊，不能越权写笔记或改变配对范围',()=>{
+  const base=testRoom()
+  base.rooms[0]!.projectKey='project'
+  base.rooms.push({...base.rooms[0]!,id:'dm',kind:'dm',dmMemberId:'planner',title:'单聊别名'},
+    {...base.rooms[0]!,id:'else',kind:'dm',projectKey:'other',dmMemberId:'planner'})
+  const chat={type:'chat' as const,memberId:'planner',roomId:'home',text:'群内'}
+  const state=apply(apply(base,chat,'main',1),{...chat,roomId:'dm',text:'private'},'private',2)
+  expect(JSON.stringify(redact(state,'home'))).not.toMatch(/private|单聊别名/)
+  expect(redact(state,'home',true).rooms.map(r=>r.id)).toEqual(['home','dm'])
+  expect(redact(state,'home',true).entries.map(e=>e.id)).toEqual(['main','private'])
+  const ids=new Set(['main'])
+  expect(phoneCommand({...chat,newChatId:crypto.randomUUID()},'home',ids)).toBe(false)
+  expect(phoneCommand({...chat,paired:'all'},'home',ids)).toBe(false)
+  expect(phoneCommand({type:'updateNote',roomId:'home',baseVersion:0,body:'x'},'home',ids)).toBe(false)
+  expect(phoneCommand({type:'deleteProject',roomId:'home',revision:0},'home',ids)).toBe(false)
+  const stop={type:'stop',roomId:'home',entryId:'private',version:1} as const
+  expect(phoneCommand(stop,'home',ids)).toBe(false)
+  expect(phoneCommand({...stop,entryId:'main'},'home',ids)).toBe(true)
+  const quote={entryId:'private',version:1,text:'周五',part:'text' as const}
+  expect(phoneCommand({...chat,quote},'home',ids)).toBe(false)
 })
 
 test('手机收到的实时和重连步骤不含其他聊天的消息编号，桌面保留跳转', () => {
   const step = {
     index: 0,
     kind: 'tool' as const,
-    detail: 'read_project_chat',
+    detail: 'read_chat',
     at: 1,
     state: 'done' as const,
     matches: 6,
@@ -74,7 +42,7 @@ test('手机收到的实时和重连步骤不含其他聊天的消息编号，�
     phoneLive({ type: 'resume', entryId: 'one', text: '', steps: [step] }),
   ]) {
     expect(JSON.stringify(event)).not.toMatch(/other|sources|matches/)
-    expect(JSON.stringify(event)).toContain('read_project_chat')
+    expect(JSON.stringify(event)).toContain('read_chat')
   }
   expect(step.sources).toHaveLength(1)
 })
@@ -91,13 +59,10 @@ test('手机配对视图同样隐藏引用里的本机路径', () => {
     'cite',
     2,
   )
-  next.entries[0]!.task = {
-    workId:'x',batchId:'b',phase:'work',ownerId:'planner',key:'x',title:'任务',instruction:'做',multi:true,
-    waitingPeer:{title:text,messageId:'P1',toTaskKey:'a'},replyFor:{title:text,messageId:'P1',fromTaskKey:'a'},
-    peerAnswer:{text,messageId:'P1',fromTaskKey:'user'}
-  }
+  next.rooms[0]!.note={version:1,body:text,locked:text,updatedBy:'user',updatedAt:3}
+  expect(redact(next,'home').rooms[0]?.note?.locked).toBe('notes.md')
   expect(JSON.stringify(redact(next, 'home'))).not.toContain('/private/workspace')
-  expect(next.entries[1]!.post!.quote!.text).toBe(text)
+  expect(next.entries[1]!.quote!.text).toBe(text)
 })
 
 test('公网直连仅允许 HTTPS，IPv6 和 IPv4 可分别指定', () => {
@@ -187,7 +152,7 @@ test('启动共享尚未完成时停止，旧操作不能再次打开监听', as
 
 test('手机可回复当前已配对会话明确提出的求助，不能答复其他会话', () => {
   const reply = {
-    type: 'answerHelp',
+    type: 'answerQuestion',
     roomId: 'home',
     entryId: 'help',
     version: 2,

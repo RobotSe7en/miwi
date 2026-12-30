@@ -114,7 +114,7 @@ test('只记工作区内的文件、有限命令摘要和实际结果，工具�
     kind: 'edit',
     files: ['/private/name', '../../secret', '/project/.env', './src/b.ts'],
   })
-  step({ id: 'e', state: 'done', kind: 'tool', name: 'send_to_agent', input: { text: 'SECRET' } })
+  step({ id: 'e', state: 'done', kind: 'tool', name: 'send_message', input: { text: 'SECRET' } })
   step({ id: 'f', state: 'running', name: 'Bash', input: { command: 'npm test --token=SECRET' } })
   step({
     id: 'g',
@@ -140,9 +140,9 @@ test('执行明细单独增量保存，快照只含条数。重启可读，删�
     store.transact('setup', (state) => ({
       ...state,
       revision: state.revision + 1,
-      rooms: [...state.rooms, { id:'home',name:'独立会话',leadId:'',createdAt:0 }],
+      rooms: [...state.rooms, {kind:'chat' as const,chatVersion:0,authoritySeq:0, id:'home',name:'独立会话',leadId:'',createdAt:0 }],
       entries: [
-        {
+        {sessionKey:'test',depth:0,authoritySeq:0,readOnly:false,
           id: 'run',
           roomId: 'home',
           memberId: 'coder',
@@ -164,7 +164,7 @@ test('执行明细单独增量保存，快照只含条数。重启可读，删�
     const previous = new DatabaseSync(path, { readOnly: true })
     try {
       const row = previous.prepare('SELECT data FROM execution_steps WHERE entryId=? AND position=?').get('run', 1)
-      expect(JSON.parse(String(row?.data))).toMatchObject({ kind: 'update', detail: '核对实现' })
+      expect(JSON.parse(String(row?.data))).toMatchObject({ kind: 'thinking', detail: '核对实现' })
     } finally {
       previous.close()
     }
@@ -421,7 +421,7 @@ test('可展开命令保留参数，清洗终端和敏感内容，限长在脱�
 test('跨分片凭据、私钥、协作结果、读取正文、差异与隐藏块不能进入实时事件', () => {
   const onStep = vi.fn()
   const send = stepsFor({ cwd:'/repo', onStep })
-  for (const name of ['Read','Edit','send_to_agent','mcp__wim__read_delivery']) {
+  for (const name of ['Read','Edit','send_message','mcp__wim__read_chat']) {
     send({ id:name, name, state:'running', input:{ command:'HIDDEN' } })
     send({ id:name, state:'running', outputDelta:'HIDDEN', message:'HIDDEN' })
     send({ id:name, state:'failed', output:'HIDDEN' })
@@ -546,8 +546,8 @@ test('群聊可读项目内的公开内容，参数、输出和进度先过滤�
     headers:{Authorization:'PRIVATE'}, nested:{access_token:'PRIVATE',text:'ok'}, _meta:'PRIVATE'},
     output:[{type:'thinking',text:'PRIVATE'},{type:'text',text:'{"sessionToken":"PRIVATE","count":4}'}]})
   send({id:'cmd',state:'done',name:'bash',input:{command:'python -c "print(\'PRIVATE\')"',env:{FOO:'PRIVATE'}}})
-  send({id:'member',state:'done',name:'mention_member',input:{memberId:'dev',text:'PRIVATE'},output:'PRIVATE'})
-  send({id:'body',state:'done',name:'read_project_chat',input:{chatId:'PRIVATE'},output:'PRIVATE'})
+  send({id:'member',state:'done',name:'send_message',input:{memberId:'dev',text:'PRIVATE'},output:'PRIVATE'})
+  send({id:'body',state:'done',name:'read_chat',input:{chatId:'PRIVATE'},output:'PRIVATE'})
   expect(JSON.stringify(onStep.mock.calls)).not.toMatch(/PRIVATE|\/repo|\.env|\.ssh|Users/)
 })
 
@@ -572,16 +572,15 @@ test('长工具输出在实时界面和回放使用同一个上限，最新快�
   expect(live.steps?.[0]?.truncated).toBeFalsy()
 })
 
-test('成员工具只展示经校验的公开参数和回执，不显示交接正文',()=>{
-  const log=new Execution(()=>{})
-  const send=stepsFor({publicActivity:true,onStep:s=>log.update(s),group:{
-    roster:'dev',memberIds:['dev'],describeCall:()=> '邀请群成员回复 → 开发',mention:vi.fn(),
-  }})
-  send({id:'handoff',state:'running',name:'mention_member',input:{memberId:'dev',text:'PRIVATE'}})
-  send({id:'handoff',state:'done',output:'已发送给开发，对方会直接在群里回答。请结束本轮。'})
-  expect(log.steps[0]?.parameters).toContain('开发')
-  expect(log.steps[0]?.output).toContain('已发送给开发')
-  expect(JSON.stringify(log.steps)).not.toContain('PRIVATE')
+test('盲审派发和跨聊天查阅不向步骤面板泄漏正文与参数',()=>{
+ const log=new Execution(()=>{})
+ const send=stepsFor({publicActivity:true,onStep:s=>log.update(s)})
+ for(const name of ['send_message','read_chat']){
+   send({id:name,state:'running',name,input:{chatId:'PRIVATE',text:'PRIVATE',blind:true}})
+   send({id:name,state:'done',output:'PRIVATE'})
+ }
+ expect(log.steps).toHaveLength(2)
+ expect(JSON.stringify(log.steps)).not.toContain('PRIVATE')
 })
 
 test('已确认的参数不会被空结束帧覆盖，结构化数据可以独立查阅',()=>{

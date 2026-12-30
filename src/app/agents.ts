@@ -1,7 +1,7 @@
 import type { AgentPreset, Snapshot } from './public.ts'
 import { normalizeMemberName } from '../core/routing.ts'
 import { canDelegate } from '../core/team.ts'
-import { isCoordinator } from '../core/relay.ts'
+import { isCoordinator } from '../core/rooms.ts'
 import { apply } from './commands.ts'
 
 // A scan adds missing installations only. In particular, never repoint an existing

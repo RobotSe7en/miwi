@@ -2,7 +2,7 @@ import { defaultLead, type recentTeam } from './workspace-view'
 import { useRef, useState } from 'react'
 import { FolderOpen, GitBranch, MessagesSquare, PencilLine, ShieldCheck, Trash2 } from './icons'
 import {
-  affectedHandoffs,
+  affectedWaits,
   projectName as displayName,
   projectLeadId,
   teamFor,
@@ -16,7 +16,6 @@ import {
 import { MemberLibrary, TeamEditor, removeUnavailable, type TeamDraft } from './TeamEditor'
 import {
   SettingsPane,
-  Select,
   useSettingsChanges,
   ReloadNotice,
   type Dispatch,
@@ -150,7 +149,6 @@ export function ProjectSettings({
   projectName,
   linkedAssistants,
   readers,
-  title,
   members,
   dispatch,
   onClose,
@@ -186,16 +184,6 @@ export function ProjectSettings({
   const selectNew = (id: string) =>
     browse((current) => current && { ...current, selected: [...current.selected, id] })
   const [creating, create] = useState<Member>()
-  const [scope, setScope] = useState<'thread' | 'project'>(() => {
-    const occupied = entries.some(
-      (e) =>
-        e.roomId !== room.id &&
-        related.some((r) => r.id === e.roomId) &&
-        ['running', 'queued', 'stopping', 'unknown'].includes(e.status),
-    )
-    return related.every(r => sameTeam(room, r) && projectLeadId(r) === room.leadId) && !occupied
-      ? 'project' : 'thread'
-  })
   const team = draft.team.map((row) => ({ ...row, duty: row.duty?.trim() || undefined }))
   const available = new Set(members.map((m) => m.id))
   const selected = library?.selected.filter((id) => available.has(id)) ?? []
@@ -207,15 +195,12 @@ export function ProjectSettings({
     if (editing && !available.has(editing)) edit(undefined)
   }
   const proposed = { leadId: draft.leadId, team }
-  const wholeProject = scope === 'project'
-  const original = wholeProject ? source.related : [source.room]
+  const original=source.related
   const renamed = name.trim() !== displayName(source.room)
-  const separate = related.length > 1 || projectLeadId(room) !== room.leadId
-  const teamChanged = original.some(r => !sameTeam(r, proposed) ||
-    (wholeProject && projectLeadId(r) !== proposed.leadId))
+  const teamChanged=original.some(r=>!sameTeam(r,proposed))
   const dirty = renamed || teamChanged
   useSettingsChanges(dirty && !!(connecting || creating || deleting !== undefined || library))
-  const latest = wholeProject ? related : [room]
+  const latest=related
   const current = new Map(latest.map((r) => [r.id, r]))
   const stale =
     displayName(source.room) !== displayName(room) ||
@@ -229,8 +214,6 @@ export function ProjectSettings({
     setName(displayName(room))
     setDraft({ leadId: room.leadId, team: teamFor(room) })
     if (editing && !teamFor(room).some((t) => t.memberId === editing)) edit(undefined)
-    setScope(related.every(r => sameTeam(room,r) && projectLeadId(r) === room.leadId)
-      ? 'project' : 'thread')
   }
   if (stale && !dirty && !pending && !library && !creating) reload()
   const canSave =
@@ -240,7 +223,7 @@ export function ProjectSettings({
     dirty &&
     !!name.trim() &&
     (!renamed || name.trim().length <= 56)
-  const affected = affectedHandoffs(entries, latest, proposed)
+  const affected = affectedWaits(entries,latest)
   const add = (ids: string[]) => {
     setDraft((current) => ({
       ...current,
@@ -286,7 +269,7 @@ export function ProjectSettings({
       />
     )
   const lastChat = related.length === 1
-  const removal = lastChat ? '移除项目' : room.chat?.participants ? '删除群聊' : '删除聊天'
+  const removal = lastChat ? '移除项目' : room.participants ? '删除群聊' : '删除聊天'
   if (deleting !== undefined)
     return (
       <SettingsPane title="移除项目" onClose={() => setDeleting(undefined)}>
@@ -338,7 +321,7 @@ export function ProjectSettings({
               roomId: room.id,
               leadId: draft.leadId,
               team,
-              scope,
+              scope:'project',
               ...(renamed ? { rename: { from: displayName(source.room), to: name.trim() } } : {}),
             })
             onClose()
@@ -391,27 +374,13 @@ export function ProjectSettings({
         </div>
         <TeamEditor
           draft={draft}
-          threadOnly={scope === 'thread'}
-          fixedOwnerId={scope === 'thread' && room.chat?.participants ? projectLeadId(room) : undefined}
           members={members}
           update={setDraft}
           add={() => browse({ selected: [] })}
           editing={editing}
           edit={edit}
         />
-        {separate && (
-          <label className="team-scope">
-            分工范围
-            <Select
-              aria-label="分工范围"
-              value={scope}
-              onChange={(e) => setScope(e.target.value === 'thread' ? 'thread' : 'project')}
-            >
-              <option value="thread">仅此聊天 · {title}</option>
-              <option value="project">整个项目 · {related.length} 个聊天</option>
-            </Select>
-          </label>
-        )}
+        {related.length>1&&<p className="hint">分工适用于整个项目的 {related.length} 个聊天。</p>}
         <details>
           <summary>
             <ShieldCheck size={16} />

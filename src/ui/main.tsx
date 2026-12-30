@@ -13,7 +13,6 @@ import './panels.css'
 import './team.css'
 import './settings.css'
 import './mobile.css'
-import './group.css'
 import './inspector.css'
 import './reply.css'
 

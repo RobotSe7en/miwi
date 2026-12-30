@@ -231,7 +231,7 @@ class Connection {
         },
         finish: (text, session) => {
           if (settled) return
-          if (!text?.trim() && !job?.group?.followup) return wire.fail('没有收到可显示的回复')
+          if (!text?.trim() && !job?.tools?.waiting) return wire.fail('没有收到可显示的回复')
           settled = true
           result = text
           clearTimeout(deadline)

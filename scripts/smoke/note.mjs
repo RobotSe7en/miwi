@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict'
+import { redact, phoneCommand } from '../../src/desktop/phone.ts'
+export async function checkNote({ page, roomId, project, dispatch, snapshot, capture }) {
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('拾光').click()
+  await button('打开右侧栏').click()
+  await button('打开置顶笔记').click()
+  const locked = page.getByLabel('用户红线', { exact: true })
+  const body = page.getByLabel('目标与共识', { exact: true })
+  await locked.fill('不得删除 ' + project + '/roles.ts')
+  await body.fill('检查项目 ' + project)
+  await button('保存笔记').click()
+  await page.locator('.room-note').getByText('v1').waitFor()
+  await body.fill('尚未提交的调整')
+  const change = { type: 'updateNote', roomId, body: '更新后的目标', baseVersion: 1 }
+  await dispatch(change)
+  await page.getByRole('alert').filter({ hasText: '笔记已更新' }).waitFor()
+  assert.ok(await button('保存笔记').isDisabled())
+  await assert.rejects(dispatch(change), /更新|版本/)
+  await button('载入最新版').click()
+  assert.equal(await body.inputValue(), change.body)
+  assert.match(await locked.inputValue(), /roles.ts/)
+  const state = await snapshot()
+  assert.equal(state.rooms.find((r) => r.id === roomId).note.version, 2)
+  const phone = redact(state, roomId)
+  assert.ok(!JSON.stringify(phone).includes(project))
+  assert.equal(phone.rooms[0].note.version, 2)
+  assert.equal(phoneCommand(change, roomId), false)
+  await capture('note')
+}

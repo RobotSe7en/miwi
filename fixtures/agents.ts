@@ -3,7 +3,7 @@ import type { Snapshot } from '../src/app/public.ts'
 
 // Only for domain and view tests. No launchable program, prompt or sample conversation.
 export function standalone(): Snapshot {
-  return { ...initialSnapshot(), rooms: [{id:'home',name:'我的工作区',leadId:'',createdAt:0}] }
+  return { ...initialSnapshot(), rooms: [{id:'home',kind:'chat',chatVersion:0,authoritySeq:0,name:'我的工作区',leadId:'',createdAt:0}] }
 }
 
 export function testRoom(): Snapshot {

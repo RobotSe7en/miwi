@@ -1,3 +1,4 @@
+import {definitions} from '../src/app/tools.ts'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, test, expect, vi } from 'vitest'
@@ -6,20 +7,20 @@ import type { Job } from '../src/app/ports.ts'
 
 const harness = new OllamaHarness('local')
 const signal = new AbortController().signal
+import {ToolInputError} from '../src/app/ports.ts'
+const actual=vi.fn(async(name:string,_:unknown)=>name==='send_message'?'work-1':name==='ask_user'?'q-1':'执行中')
 const job: Job = {
   text: '计划',
   id: '1',
   memberId: '2',
   roomId: '3',
-  coordination: {
-    roster: '设计',
-    delegate: vi.fn(async () => 'work-1'),
-    ask: vi.fn(async () => 'q-1'),
-    read: vi.fn(() => '执行中'),
-  },
+  tools:{definitions,async call(name,input){
+    if(!definitions.find(d=>d.name===name)!.input.safeParse(input).success)throw new ToolInputError('参数错误')
+    return actual(name,input)
+  }}
 }
 const call = (name: string, args: object) => ({ function: { name, arguments: args } })
-const fake = 'send_to_agent({"text":"伪造"})'
+const fake = 'send_message({"text":"伪造"})'
 
 async function mockOllama(capabilities: string[], reply: (round: number) => object) {
   const chats: { tools?: { function: { name: string } }[]; messages: { content: string }[] }[] = []
@@ -59,12 +60,12 @@ test('本机 Ollama 只使用原生工具，按顺序委托、询问、查询并
     round === 1
       ? {
           tool_calls: [
-            call('send_to_agent', { text: '设计', memberId: 'A' }),
+            call('send_message', { text: '设计', to:['A'] }),
             call('ask_user', { question: '继续吗' }),
           ],
         }
       : round === 2
-        ? { tool_calls: [call('read_delivery', { taskId: 'work-1' })] }
+        ? { tool_calls: [call('read_chat', { entryId: 'work-1' })] }
         : { content: fake },
   )
   try {
@@ -82,15 +83,11 @@ test('本机 Ollama 只使用原生工具，按顺序委托、询问、查询并
       'done',
     ])
     expect(JSON.stringify(onStep.mock.calls)).not.toContain('继续吗')
-    expect(chats[0]?.tools?.map((t) => t.function.name)).toEqual([
-      'send_to_agent',
-      'ask_user',
-      'read_delivery',
-    ])
+    expect(chats[0]?.tools?.map(t=>t.function.name)).toEqual(definitions.map(d=>d.name))
     expect(chats[1]?.messages.slice(-2).map((m) => m.content)).toEqual(['work-1', 'q-1'])
     expect(chats[2]?.messages.at(-1)?.content).toBe('执行中')
-    expect(job.coordination?.delegate).toHaveBeenCalledTimes(1)
-    expect(job.coordination?.read).toHaveBeenCalledWith('work-1')
+    expect(actual).toHaveBeenCalledTimes(3)
+    expect(actual).toHaveBeenCalledWith('read_chat',{entryId:'work-1'})
   } finally {
     close()
   }
@@ -100,25 +97,25 @@ test('无工具能力或不参与协作时维持普通推理，忽略工具调�
   const capabilities = ['completion']
   const { chats, close } = await mockOllama(capabilities, () => ({
     content: fake,
-    tool_calls: [call('send_to_agent', { text: '伪造' })],
+    tool_calls: [call('send_message', { text: '伪造' })],
   }))
   try {
     expect(await harness.probe()).not.toContain('支持工具')
     expect(await harness.run(job, signal)).toBe(fake)
     capabilities.push('tools')
-    expect(await harness.run({ ...job, coordination: undefined }, signal)).toBe(fake)
+    expect(await harness.run({ ...job, tools:undefined }, signal)).toBe(fake)
     expect(chats.every((c) => !c.tools)).toBe(true)
-    expect(job.coordination?.delegate).not.toHaveBeenCalled()
+    expect(actual).not.toHaveBeenCalled()
   } finally {
     close()
   }
 })
 
 test('本机模型无限重复调用时停止本轮', async () => {
-  const { close } = await mockOllama(['tools'], () => ({ tool_calls: [call('read_delivery', {})] }))
+  const { close } = await mockOllama(['tools'], () => ({ tool_calls: [call('read_chat', {})] }))
   try {
     await expect(harness.run(job, signal)).rejects.toThrow('上限')
-    expect(job.coordination?.read).toHaveBeenCalledTimes(8)
+    expect(actual).toHaveBeenCalledTimes(8)
   } finally {
     close()
   }
@@ -127,38 +124,13 @@ test('本机模型无限重复调用时停止本轮', async () => {
 test('模型多填编号时不发信，以工具回执说明错误供项目负责人修正', async () => {
   const { chats, close } = await mockOllama(['tools'], (round) =>
     round === 1
-      ? { tool_calls: [call('send_to_agent', { text: '无效', taskId: 'pretend' })] }
+      ? { tool_calls: [call('send_message', { text: '无效', entryId: 'pretend' })] }
       : { content: '请手动确认' },
   )
   try {
     expect(await harness.run(job, signal)).toBe('请手动确认')
     expect(chats[1]?.messages.at(-1)?.content).toContain('参数')
-    expect(job.coordination?.delegate).not.toHaveBeenCalled()
-  } finally {
-    close()
-  }
-})
-
-test('支持工具的本地协作者只收到本轮能力，可发布进度并明确求助', async () => {
-  const { chats, close } = await mockOllama(['tools'], (round) =>
-    round === 1
-      ? { tool_calls: [call('publish_progress', { summary: '正在整理' })] }
-      : { content: '完成' },
-  )
-  const publish = vi.fn(async () => '已发布')
-  try {
-    await harness.run(
-      {
-        ...job,
-        coordination: undefined,
-        participation: { read: () => '', publish, requestHelp: async () => '' },
-      },
-      signal,
-    )
-    expect(publish).toHaveBeenCalledWith('正在整理')
-    expect(
-      chats[0]?.tools?.map((tool: { function: { name: string } }) => tool.function.name),
-    ).toEqual(['read_delivery', 'publish_progress', 'request_help'])
+    expect(actual).not.toHaveBeenCalled()
   } finally {
     close()
   }
@@ -170,7 +142,7 @@ test('模型别名指向云端时不发送消息', async () => {
     if (String(url).endsWith('/show')) return Response.json({ remote_host: 'https://example.test' })
     return Response.json({ done: true, message: { content: 'unexpected' } })
   })
-  await expect(harness.run({ ...job, coordination: undefined }, signal)).rejects.toThrow('离线模型')
+  await expect(harness.run({ ...job, tools:undefined }, signal)).rejects.toThrow('离线模型')
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false)
 })
 
@@ -213,14 +185,14 @@ test('Ollama 每次探测只供紧随其后的一轮复用，独立运行重新�
 test('Ollama 传递当轮不透明项目编号且保留最终回复中的合法标识', async () => {
   const projectId = 'p-' + crypto.randomUUID()
   const sendProject = vi.fn(async () => 'receipt')
-  const coordination = { ...job.coordination!, projectIds: [projectId], roster: projectId + ' | 项目', sendProject }
-  const answer = '日志 installed-codex send_to_project ' + projectId
+  const tools={definitions,call:sendProject}
+  const answer = '日志 installed-codex send_message ' + projectId
   const { chats, close } = await mockOllama(['tools'], round => round === 1 ?
-    { tool_calls: [call('send_to_project', { projectId, text: '工作' })] } : { content: answer })
+    { tool_calls: [call('send_message', {chatId:projectId,to:['A'],text: '工作' })] } : { content: answer })
   try {
-    expect(await harness.run({ ...job, coordination }, signal)).toBe(answer)
-    expect(JSON.stringify(chats[0]?.tools)).toContain(projectId)
-    expect(sendProject).toHaveBeenCalledWith({ projectId, text: '工作' })
+    expect(await harness.run({...job,tools}, signal)).toBe(answer)
+    expect(JSON.stringify(chats[0]?.tools)).not.toContain(projectId)
+    expect(sendProject).toHaveBeenCalledWith('send_message',{chatId:projectId,to:['A'],text: '工作' })
   } finally { close() }
 })
 

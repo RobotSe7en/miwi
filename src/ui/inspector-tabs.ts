@@ -3,9 +3,7 @@ import type { Room } from '../app/public'
 import { draftKey } from './drafts'
 
 export const paneNames = {
-  board: '消息板',
-  plan: '方案',
-  tasks: '任务',
+  note:'置顶笔记',
   changes: '工作区改动',
   files: '文件',
 }
@@ -27,17 +25,17 @@ type Tabs = {
 
 // Keep tab choices local to each conversation and independent of message streaming.
 export function useInspector(room: Room | undefined, focus?: string, roomId = room?.id) {
-  const group = !!room?.chat?.participants && !focus
+  const saved=!!room && !focus && room.id===roomId
   const project = !window.room.mobile && room?.project
   const git = !!project && project.kind !== 'folder'
   const root = project ? project.root : undefined
   const panes = useMemo(() => {
     const list: Pane[] = []
-    if (group) list.push('board', 'plan', 'tasks')
+    if(saved)list.push('note')
     if (git) list.push('changes')
     if (root) list.push('files')
     return list
-  }, [group, git, root])
+  }, [saved,git,root])
   const key = draftKey(room?.id ?? '', focus ?? '') + ':' + panes.join(',')
   const [sessions, setSessions] = useState<Record<string, Tabs>>({})
   const tabs = sessions[key]
