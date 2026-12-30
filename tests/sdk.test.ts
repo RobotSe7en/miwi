@@ -93,6 +93,30 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+test.each([undefined, 'old'])('只读讨论限制 Claude 和 Copilot 原生工具，保留 wim 协作工具，续接 %s', async sessionId => {
+  const coordination = { roster: '实施 B', delegate, ask: vi.fn(), read: vi.fn() }
+  const onPermission = vi.fn(async () => true)
+  const review = { ...job, sessionId, readOnly: true, coordination, onPermission }
+  const signal = new AbortController().signal
+  await harness('claude').run(review, signal)
+  const { options } = stub.query.mock.calls[0]![0]
+  expect(options.tools).toEqual(['Read', 'Grep', 'Glob'])
+  expect(options.strictMcpConfig).toBe(true)
+  expect(Object.keys(options.mcpServers)).toEqual(['wim'])
+  expect(await options.canUseTool('Write', {})).toMatchObject({ behavior: 'deny' })
+  await harness('copilot').run(review, signal)
+  const config = sessionId ? stub.resume.mock.calls[0]![1] : stub.create.mock.calls[0]![0]
+  expect(config.tools.availableTools).toEqual([
+    'builtin:view', 'builtin:grep', 'builtin:glob',
+    ...config.tools.definitions.map((t: { name: string }) => 'custom:' + t.name),
+  ])
+  expect(config.tools.definitions.length).toBeGreaterThan(0)
+  expect(await config.permissions.onRequest({kind:'write',fileName:'source'}, {})).toMatchObject({
+    kind: 'denied-no-approval-rule-and-could-not-request-from-user',
+  })
+  expect(onPermission).not.toHaveBeenCalled()
+})
+
 test('Claude 沿用原生权限与工具，使用指定程序和会话，仅在需要时加载协作工具', async () => {
   const driver = harness('claude')
   const coordination = { roster: '实施 B', delegate, ask: vi.fn(), read: vi.fn() }

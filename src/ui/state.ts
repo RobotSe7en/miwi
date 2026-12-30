@@ -21,6 +21,7 @@ export function receive(current: Snapshot | undefined, event: RoomUpdate): Snaps
     ? current.entries.filter(e => !removed?.includes(e.roomId) && !deleted?.has(e.id))
     : current.entries
   return {
+    readOnlyDrivers: current.readOnlyDrivers,
     members: 'members' in event ? event.members : current.members,
     revision: event.revision,
     rooms: upsert(rooms, event.rooms),

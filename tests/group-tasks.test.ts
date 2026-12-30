@@ -1,3 +1,4 @@
+import { stepsFor } from '../src/harnesses/shared/steps.ts'
 import { expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -5,13 +6,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { testRoom } from '../fixtures/agents.ts'
 import { apply } from '../src/app/commands.ts'
 import { chairUpdates } from '../src/app/chair-updates.ts'
+import { taskPrompt } from '../src/app/task-tools.ts'
 import { RoomEngine } from '../src/app/engine.ts'
 import { Runtime } from '../src/host/coordination.ts'
 import { leadActions } from '../src/harnesses/shared/lead-tools.ts'
 import { SQLiteStore } from '../src/storage/sqlite.ts'
 import { nextReady } from '../src/core/scheduling.ts'
 import { taskStatus } from '../src/core/task-state.ts'
-import { dispatchTasks } from '../src/core/group-tasks.ts'
+import { advanceTask, dispatchTasks } from '../src/core/group-tasks.ts'
 import type { Entry, Snapshot } from '../src/app/public.ts'
 
 function fixture() {
@@ -104,6 +106,24 @@ test('同一目录默认互斥，Git 成员明确报告已隔离才放行，未�
     expect(taskStatus(entries[3]!, entries)).toBe('waiting')
   }
 })
+test('即使分项交付未复述用户的集成验收要求，集成者也能看到本批原话', () => {
+  const text = '开始实施，最终集成时新增串联测试并执行 node --test'
+  const s = apply(fixture(), { ...chat, text }, 'batch', 2)
+  const root = s.entries[0]!
+  root.status = 'running'
+  const split = dispatchTasks(s, root, [a, b], 3)
+  root.status = 'done'
+  for (const e of split.entries.slice(1)) {
+    e.status = 'done'
+    e.task!.delivery = { commit: e.task!.key, summary: '完成', cleanup: 'pending' }
+  }
+  const all = advanceTask(split, split.entries.at(-1)!, 4)
+  const integrate = all.entries.at(-1)!
+  expect(integrate.task?.phase).toBe('integrate')
+  expect(taskPrompt(integrate, all)).toContain(text)
+  expect(taskPrompt(split.entries[1]!, split)).not.toContain(text)
+})
+
 test('职责任务按依赖接力，原生代理汇报交付后自动集成一次，恢复只读进度不会重放', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wim-tasks-')),
     file = join(dir, 'db')
@@ -139,6 +159,13 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
         }
         const { phase, key } = row.task
         expect(job.text).toContain('topic')
+        stepsFor(job)({
+          id: 'tests',
+          name: 'Bash',
+          state: 'done',
+          command: 'node --test',
+          output: '# pass 7\n# fail 0',
+        })
         if (phase === 'integrate') {
           expect(job.text).toContain('commit-c')
           await call('report_delivery', {
@@ -169,11 +196,13 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
     engine.dispatch({ requestId: 'start', command: chat })
     await vi.waitFor(() => expect(db.load().entries.at(-1)?.result).toBe('集成完毕'))
     expect(calls.map((e) => e.task?.key)).toEqual([undefined, 'a', 'b', 'c', 'integrate'])
-    expect(hosts).toEqual([undefined, 'session-start', 'session-start'])
+    expect(hosts).toEqual([undefined, undefined, undefined])
     engine.dispatch({ requestId: 'after', command: { ...chat, text: '其他成员交付了什么？' } })
     await vi.waitFor(() => expect(db.load().entries.at(-1)?.result).toBe('状态已确认'))
-    expect(hosts.at(-1)).toBe('session-start')
-    expect(after).not.toContain('commit-c')
+    expect(hosts.at(-1)).toBeUndefined()
+    expect(db.load().rooms.find((r) => r.id === 'home')?.chat?.phaseEpoch).toBe(1)
+    expect(after).toContain('commit-c')
+    expect(after).toContain('final')
     expect(after).not.toContain('实现a')
     const state = db.load()
     expect(taskStatus(state.entries.at(-2)!, state.entries)).toBe('integrated')
@@ -183,6 +212,7 @@ test('职责任务按依赖接力，原生代理汇报交付后自动集成一�
     const run = vi.fn()
     const recovered = new RoomEngine(db, vi.fn(), { run }).start()
     expect(recovered.entries.at(-2)?.task?.delivery?.commit).toBe('final')
+    expect(recovered.entries[1]?.task?.checks).toEqual([{ passed: 7, failed: 0 }])
     expect(run).not.toHaveBeenCalled()
   } finally {
     db.close()
@@ -222,6 +252,7 @@ test('接到协助答复仍沿用同一任务，重复答复不会重复排队�
   s.entries[0]!.status = 'done'
   const worker = s.entries[1]!
   worker.status = 'done'
+  worker.task!.checks = [{ passed: 1, failed: 1 }]
   worker.task!.help = '选择哪一个格式？'
   const chatState = apply(s, { ...chat, text: '在群里继续说话' }, 'new', 4)
   expect(nextReady(chatState.entries, chatState.members)?.id).toBe('new')
@@ -237,6 +268,7 @@ test('接到协助答复仍沿用同一任务，重复答复不会重复排队�
     workId: worker.task!.workId,
     answer: answer.text,
   })
+  expect(next.entries.at(-1)?.task?.checks).toBeUndefined()
   expect(() => apply(next, answer, 'again', 5)).toThrow()
   expect(nextReady(next.entries, next.members)?.id).toBe('response')
 })
@@ -302,6 +334,7 @@ test('重启核对只确认进程已结束，缺少交付的任务可重试且�
   const s = dispatchTasks(initial, initial.entries[0]!, [a, task('b', 'planner', ['a'])], 3)
   s.entries[0]!.status = 'done'
   const worker = s.entries[1]!
+  worker.task!.checks = [{ passed: 1, failed: 1 }]
   worker.status = 'unknown'
   const ref = { roomId: 'home', entryId: worker.id, version: worker.version }
   const state = apply(s, { type: 'reconcile', ...ref }, 'rec', 9, undefined, {
@@ -311,6 +344,7 @@ test('重启核对只确认进程已结束，缺少交付的任务可重试且�
   expect(nextReady(state.entries, state.members)).toBeUndefined()
   expect(state.entries[1]?.status).toBe('failed')
   const retry = apply(state, { type: 'retry', ...ref, version: worker.version + 1 }, 'retry', 11)
+  expect(retry.entries.at(-1)?.task?.checks).toBeUndefined()
   expect(nextReady(retry.entries, retry.members)?.id).toBe('retry')
   expect(retry.entries.at(-1)?.task?.workId).toBe(worker.id)
 })
@@ -332,8 +366,7 @@ test('同一批中已经有成员开始工作时，批次停止会撤销等待�
   expect(nextReady(stopped.entries, stopped.members)).toBeUndefined()
 })
 
-test('从群里直接发起实施能接上之前的结论，实施基线采用负责人启动时的分支', async () => {
-  const { taskPrompt } = await import('../src/app/task-tools.ts')
+test('从群里直接发起实施能接上之前的结论，实施基线采用负责人启动时的分支', () => {
   const s = apply(fixture(), { ...chat, text: '请先确定方案' }, 'discussion', 1)
   Object.assign(s.entries[0]!, { status: 'done', result: '按日期分组' })
   const start = apply(s, chat, 'start', 2)
@@ -347,4 +380,110 @@ test('从群里直接发起实施能接上之前的结论，实施基线采用�
     dirty: false,
   }
   expect(dispatchTasks(start, owner, [a], 3).entries.at(-1)?.task?.baseBranch).toBe('topic')
+})
+
+test('负责人求助回合保留主持上下文与消息板编辑权限，不占工作目录', async () => {
+  const { actorSession } = await import('../src/core/group-memory.ts')
+  const { groupResources } = await import('../src/app/group-resources.ts')
+  const s = started()
+  let state = dispatchTasks(s, s.entries[0]!, [a], 3)
+  const root = state.entries[0]!,
+    worker = state.entries[1]!
+  root.status = worker.status = 'done'
+  worker.task!.help = '怎么决定'
+  worker.task!.checks = [{ passed: 0, failed: 1 }]
+  state = advanceTask(state, worker, 4)
+  const help = state.entries.at(-1)!
+  expect(help.project).toBeUndefined()
+  help.status = 'running'
+  expect(actorSession(help, state.rooms[0]!, state.members[0]!, state.entries)?.previous).toBe(root)
+  const db = new SQLiteStore(':memory:')
+  try {
+    const tools = groupResources(
+      help,
+      () => state,
+      (fn) => {
+        state = fn(state)
+      },
+      db,
+    )!.handlers
+    tools.update_board!({ baseVersion: 0, goal: '已决定' })
+    expect(state.rooms[0]?.board?.goal).toBe('已决定')
+    help.status = 'done'
+    help.result = '解决了'
+    expect(advanceTask(state, help, 5).entries.at(-1)?.task?.checks).toBeUndefined()
+  } finally {
+    db.close()
+  }
+})
+
+test.each(['folder', 'git'])(
+  '单人 %s 仅在最终交付后换代，邀请新成员不复活旧会话，首次仅补发最新批次',
+  async (kind) => {
+    const { actorSession } = await import('../src/core/group-memory.ts')
+    const initial = fixture()
+    if (kind === 'folder') initial.rooms[0]!.project = { kind: 'folder', root: '/folder' }
+    let s = initial
+    for (let i = 1; i <= 2; i++) {
+      s = apply(s, chat, 'batch' + i, 2)
+      const root = s.entries.at(-1)!
+      root.status = 'running'
+      s = dispatchTasks(s, root, [a], 3)
+      root.status = 'done'
+      const row = s.entries.at(-1)!
+      row.task!.delivery = { summary: '交付' + i, integrated: kind === 'git', cleanup: 'none' }
+      for (const status of ['failed', 'unknown', 'stopped'] as const)
+        expect(advanceTask(s, { ...row, status }, 5).rooms[0]!.chat?.phaseEpoch ?? 0).toBe(i - 1)
+      row.status = 'done'
+      s = advanceTask(s, row, 5)
+      expect(s.rooms[0]!.chat?.phaseEpoch).toBe(i)
+    }
+    s = apply(
+      s,
+      {
+        type: 'setChat',
+        roomId: 'home',
+        memberId: 'planner',
+        participants: ['planner', 'coder', 'outside'],
+        version: 1,
+      },
+      'add',
+      6,
+    )
+    const room = s.rooms[0]!
+    expect(room.chat?.phaseEpoch).toBe(2)
+    const next = apply(s, { ...chat, text: '看看最新交付' }, 'after', 9).entries.at(-1)!
+    expect(next.post?.phaseEpoch).toBe(2)
+    const first = actorSession(next, room, s.members[0]!, s.entries)!
+    expect(first.append).toBe(false)
+    expect(first.key).toContain('e2')
+    const member = { ...next, role: 'opinion' as const, memberId: 'coder' }
+    const past = {
+      ...member,
+      id: 'prior',
+      status: 'done' as const,
+      post: { ...next.post!, phaseEpoch: 1 },
+    }
+    expect(actorSession(member, room, s.members[1]!, [past])?.append).toBe(false)
+    const text = chairUpdates(next, s, undefined, { board: vi.fn() }).text
+    expect(text).toContain('交付2')
+    expect(text).not.toContain('交付1')
+  },
+)
+
+test('单个成员分到多项任务，整批最后一项成功才切换会话代次', async () => {
+  const s = started()
+  let state = dispatchTasks(s, s.entries[0]!, [a, task('next', 'coder', ['a'])], 3)
+  state.entries[0]!.status = 'done'
+  for (const [index, row] of state.entries.slice(1).entries()) {
+    row.status = 'done'
+    row.task!.delivery = {
+      summary: '已集成',
+      integrated: true,
+      commit: 'v' + index,
+      cleanup: 'none',
+    }
+    state = advanceTask(state, row, 5 + index)
+    expect(state.rooms[0]!.chat?.phaseEpoch ?? 0).toBe(index)
+  }
 })

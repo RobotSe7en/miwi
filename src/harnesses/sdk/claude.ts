@@ -38,6 +38,7 @@ export async function claude(
   )
     throw Error('Claude 不支持该思考强度')
   const actions = leadActions(tools, job.projectChats,job.resources)
+  const readTools = ['Read', 'Grep', 'Glob']
   const servers = actions.length
     ? {
         wim: createSdkMcpServer({
@@ -65,6 +66,7 @@ export async function claude(
     options: {
       pathToClaudeCodeExecutable: path,
       cwd: job.cwd,
+      ...(job.readOnly && { tools: readTools, strictMcpConfig: true }),
       model,
       ...(effort && { effort }),
       ...(approval && { permissionMode: approval }),
@@ -85,6 +87,8 @@ export async function claude(
       settingSources: ['user', 'project', 'local'] as ('user' | 'project' | 'local')[],
       canUseTool: async (name, input) => {
         const wim = name.startsWith('mcp__wim__')
+        if (job.readOnly && !wim && !readTools.includes(name))
+          return { behavior: 'deny' as const, message: '本轮只读' }
         const detail = wim ? '' : [input.command, input.file_path, input.url, input.description]
           .filter((value) => typeof value === 'string')
           .join(' · ')

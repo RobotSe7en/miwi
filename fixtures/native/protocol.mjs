@@ -1,11 +1,32 @@
 // Deliberately tiny local peers. They fail if the client overrides the agent's policy,
 // replays resumed messages, or treats transport acks as model answers.
 import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
 import { call, firstRecipient, leadTurn, participantTurn } from './cooperation.mjs'
 
 const [driver, mode] = process.argv.slice(2)
+
+if (mode === 'review-project') {
+  assert.equal(readFileSync('source.txt', 'utf8'), 'project')
+  const denied = (err) => ['EPERM', 'EACCES', 'EROFS'].includes(err.code)
+  assert.throws(() => writeFileSync('source.txt', 'edited'), denied)
+  assert.throws(() => writeFileSync('new.txt', 'created'), denied)
+  assert.throws(() => execFileSync(process.execPath,
+    ['-e', "require('node:fs').unlinkSync('source.txt')"], {stdio:'ignore'}))
+}
+if (mode === 'review-pi') {
+  assert.equal(process.argv[process.argv.indexOf('--tools') + 1], 'read,grep,find,ls')
+  assert.ok(process.argv.includes('--no-extensions'))
+  assert.ok(process.argv.includes('--no-mcp'))
+}
+
+// Let the browser inspect both live rows before either test peer completes.
+async function holdReview() {
+  for (let i = 0; i < 400 && !existsSync('.finish-' + driver); i++) await sleep(25)
+}
 
 function coordinate(text) {
   const {指定成员:members, 用户原话:question}=JSON.parse(text.split('\n\n').at(-1))
@@ -206,6 +227,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             arguments:{query:'查看权限',token:'PRIVATE_BLOCK'}}
           item('started',lookup)
           notify('item/mcpToolCall/progress',{itemId:'lookup',message:'找到记录'})
+          if (p.input[0].text.includes('核对并行进度')) await holdReview()
           item('completed',{...lookup,result:{content:[{type:'text',text:'匹配一项'}]}})
         }
         item('started', {
@@ -396,6 +418,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           ]) out({ method: 'session/update', params: {
             sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: 'one', content },
           } })
+          if (text.includes('核对并行进度') && text.includes('这是讨论的第一轮')) await holdReview()
         }
         if (text.includes('先讨论 Markdown 预览')) {
           chunk(markdown)

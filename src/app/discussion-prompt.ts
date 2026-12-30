@@ -54,7 +54,7 @@ export function discussionPrompt(input: DiscussionContext, tools?: GroupTools) {
     ])
   if (role === 'respond')
     return join([
-      '仅围绕用户原问题回应具体质疑。说明有哪些事实支持或反驳它。改变立场时指出新证据，无新证据可以保留不同意见。不迎合提问者。默认一两句话。',
+      '仅围绕用户原问题和引用的分歧条目回应具体质疑。明确表态，给出证据、反例或折中条件。说明有哪些事实支持或反驳它。改变立场时指出新证据，无新证据可以保留不同意见。不迎合提问者。默认一两句话。',
       !input.project && limited,
       boundary,
       request,
@@ -70,6 +70,8 @@ export function discussionPrompt(input: DiscussionContext, tools?: GroupTools) {
     boundary,
     !!input.absent.length &&
       '缺席或未回应的成员有' + input.absent.join('、') + '。不能推断他们的意见。',
+    tools?.converge &&
+      '若存在影响结论的核心分歧，可用 converge_discussion 发起一轮并行收敛。用 boardRefs 锚定当前消息板的 D 或 Q 条目，memberIds 选至少两位受邀者，用 text 提出同一个具体问题。与单人追问、重新构思只能选一项，调用后结束本轮。',
     tools?.explore &&
       '开放问题的方案如果只是同一机制的小修小补，可调用一次 explore_alternative，选一位成员不带任何方案或暗示重新思考。这与引用追问二选一。',
     tools && !tools.memberIds.length && '追问名额已用完。直接给出结论，不能再转交。',

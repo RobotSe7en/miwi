@@ -1,5 +1,8 @@
+import { recordPeerReply } from '../app/peer-tools.ts'
 import { fallbackFormat, taskReply } from '../app/task-tools.ts'
 import { nativeReadOnly } from '../core/scheduling.ts'
+import { NativeHarness } from '../harnesses/native/index.ts'
+import { SdkHarness } from '../harnesses/sdk/index.ts'
 import { groupResources, resourceGuidance } from '../app/group-resources.ts'
 import { discussionWatch } from './discussion-watch.ts'
 import { addressedText, groupMessage, groupTools } from '../app/group.ts'
@@ -56,6 +59,10 @@ interface Records extends Store, SessionMemory, GroupRecords {
   bind(memberId: string, identity: string): void
 }
 
+function publicActivity(entry: Entry) {
+  return entry.role !== 'arrange' && entry.task?.phase !== 'peer_reply'
+}
+
 function localHistory(state: Snapshot, entry: Entry, origins: Map<string, Entry>) {
   const current = lane(entry, origins)
   return state.entries
@@ -76,6 +83,7 @@ function localHistory(state: Snapshot, entry: Entry, origins: Map<string, Entry>
 }
 
 export class Runtime implements Coordinator {
+  readonly readOnlyDrivers = [...NativeHarness.readOnlyDrivers, ...SdkHarness.readOnlyDrivers]
   readonly permissions: Permissions
   private readonly waiting = new LiveSessions()
   private readonly active = new Map<string, Progress>()
@@ -144,7 +152,7 @@ export class Runtime implements Coordinator {
     // A native thread may retain tool decisions as well as the conversation.
     const permissionKey = approval && approval !== roleApproval(agent) ? '_mode-' + approval : ''
     const chair = chairTurn(entry)
-    const readOnly = nativeReadOnly(entry, agent)
+    const readOnly = nativeReadOnly(entry, agent, this.readOnlyDrivers)
     const discussion = actorSession(entry, room, agent, state.entries)
     const keyFor = (slot: string) =>
       [roomId, memberId, slot].join('_') + (entry.actor ? '_v' + entry.actor.version : '')
@@ -262,7 +270,15 @@ export class Runtime implements Coordinator {
       const previous = parent ? discussion?.previous : undefined
       const updates = chair ? chairUpdates(entry, state, previous, this.store) : undefined
       const message = entry.post?.group
-        ? groupMessage(entry, state, group, !!parent, discussion?.previous, updates?.text)
+        ? groupMessage(
+            entry,
+            state,
+            group,
+            !!parent,
+            discussion?.previous,
+            updates?.text,
+            this.store,
+          )
         : addressedText(entry)
       const duty =
         entry.cooperation?.workerId === memberId
@@ -340,7 +356,7 @@ export class Runtime implements Coordinator {
         },
         ...events,
         readOnly,
-        publicActivity: entry.role !== 'arrange',
+        publicActivity: publicActivity(entry),
         id,
         memberId,
         roomId,
@@ -393,10 +409,25 @@ export class Runtime implements Coordinator {
       signal.throwIfAborted()
       if (connection) inference.continuation = 'live'
       if (groupHandle) this.store.remember(key, groupHandle)
+      const question = entry.task?.replyFor
+      if (
+        question &&
+        result.trim() &&
+        this.store.peerMessage(roomId, question.messageId)?.status === 'open'
+      ) {
+        recordPeerReply(
+          entry,
+          { inReplyTo: question.messageId, body: result },
+          this.store,
+          this.record,
+        )
+      }
       const answer =
-        (!available || agent.driver === 'local') && (entry.task || entry.post?.implementation)
-          ? taskReply(entry, result, this.record)
-          : result
+        question && result.trim()
+          ? '已答复 ' + question.messageId
+          : (!available || agent.driver === 'local') && (entry.task || entry.post?.implementation)
+            ? taskReply(entry, result, this.record)
+            : result
       return {
         result: answer,
         followup: group?.followup,
@@ -490,19 +521,18 @@ export class Runtime implements Coordinator {
           },
           onStep: (event) => {
             touch()
-            // A routing turn has no public speaker. Even unsolicited tool
-            // output could reveal the private handoff.
-            if (entry.role !== 'arrange' && accepting()) execution.update(event)
+            // Private handoffs and peer replies must not enter the public transcript.
+            if (publicActivity(entry) && accepting()) execution.update(event)
           },
           onActivity: (label) => {
             touch()
-            if (!accepting() || current.activity === label) return
+            if (!publicActivity(entry) || !accepting() || current.activity === label) return
             current.activity = label
             this.live({ entryId, type: 'activity', label })
           },
           onText: (delta, replace) => {
             touch()
-            if (!accepting() || entry.role === 'arrange') return
+            if (!publicActivity(entry) || !accepting()) return
             if (firstText && delta.trim()) {
               firstText = false
               const firstTextAt = Date.now()
@@ -536,7 +566,10 @@ export class Runtime implements Coordinator {
       if (permissionNote && result.error && !signal.aborted)
         result.error = permissionNote + result.error
       if (current.steps.length) result.stepCount = current.steps.length
-      if ((entry.cooperation || entry.relay?.phase === 'dispatch') && execution.checks.length)
+      if (
+        (entry.task || entry.cooperation || entry.relay?.phase === 'dispatch') &&
+        execution.checks.length
+      )
         result.checks = execution.checks
       if (current.model) result.model = current.model
       return result

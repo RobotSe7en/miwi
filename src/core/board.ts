@@ -127,7 +127,10 @@ export function changeBoard(
 export function publishPlan(
   state: Snapshot,
   room: Room,
-  input: Pick<PublishedPlan, 'title' | 'body' | 'boardVersion'> & { baseVersion: number },
+  input: Pick<PublishedPlan, 'title' | 'body' | 'boardVersion'> & {
+    baseVersion: number
+    allowUnresolved?: boolean
+  },
   author: string,
   at: number,
 ) {
@@ -137,7 +140,14 @@ export function publishPlan(
     (room.board?.version ?? 0) !== input.boardVersion
   )
     throw Error('方案或消息板版本已更新，请先读取最新版本')
-  const { baseVersion, ...content } = input
+  const { baseVersion, allowUnresolved, ...content } = input
+  const disputes = room.board?.items.filter((i) => i.section === 'dispute').map((i) => i.id)
+  if (disputes?.length && !allowUnresolved)
+    throw Error(
+      '消息板仍有未解决的分歧点（' +
+        disputes.join('、') +
+        '），请先收敛解决或传 allowUnresolved=true 显式确认',
+    )
   const publication: PublishedPlan = { ...content, version: baseVersion + 1, author, at }
   return { ...state, rooms: state.rooms.map((r) => (r === room ? { ...room, publication } : r)) }
 }

@@ -2,6 +2,8 @@ import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { NativeHarness } from '../src/harnesses/native/index.ts'
 import type { Job, LiveSession } from '../src/app/ports.ts'
@@ -29,6 +31,22 @@ function harness(driver: Member['driver'], mode = 'normal') {
 }
 const run = (adapter: NativeHarness, job: Partial<Job> = {}) =>
   adapter.run({ ...base, ...job }, new AbortController().signal)
+
+it('Pi 讨论仅启用读和检索工具', async () => {
+  expect(await run(harness('pi', 'review-pi'), { readOnly: true })).toContain('第二行')
+})
+
+it('ACP 在受保护的真实项目路径中可读，进程和子进程均不能写入', async ({ skip }) => {
+  if (process.platform === 'linux' && !NativeHarness.readOnlyDrivers.includes('acp')) skip()
+  const cwd = await mkdtemp(join(tmpdir(), 'wim review "项目" '))
+  try {
+    await writeFile(join(cwd, 'source.txt'), 'project')
+    expect(await run(harness('acp', 'review-project'), { readOnly: true, cwd })).toContain('第二行')
+    expect(await readFile(join(cwd, 'source.txt'), 'utf8')).toBe('project')
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
 
 it('空闲连接不妨碍宿主正常退出，活跃的追加仍要等到收到结果', async () => {
   const script = `

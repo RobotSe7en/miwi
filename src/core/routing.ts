@@ -1,4 +1,4 @@
-import { teamIds } from './team.ts'
+import { projectLeadId, teamIds } from './team.ts'
 import { approvalProvider, checkApproval } from './approval.ts'
 import type { Entry, Member, Snapshot } from './model.ts'
 
@@ -121,7 +121,7 @@ export function inUse(state: Snapshot, id: string) {
 export function assignmentRooms(rooms: Snapshot['rooms'], roleIds: string[]) {
   return rooms.filter(room => {
     const assigned = teamIds(room)
-    return roleIds.some(id => assigned.has(id))
+    return roleIds.some((id) => assigned.has(id) || projectLeadId(room) === id)
   })
 }
 

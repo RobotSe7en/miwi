@@ -41,7 +41,7 @@ const send = (s: Snapshot, c: Command, id = 'sent') => apply(s, commandSchema.pa
 const invite = {
   type: 'setChat',
   roomId: 'home',
-  memberId: 'coder',
+  memberId: 'planner',
   participants: ['planner', 'coder'],
   version: 0,
 } as const
@@ -83,7 +83,10 @@ test('在新聊天从成员入口首次私发，保留单聊标识，点名另�
   const privateChat = send(project(),first)
   expect(privateChat.entries[0]).toMatchObject({roomId:newChatId,memberId:'coder',post:{contact:true}})
   const group = send(project(),{...first,mentions:[coder,design]})
-  expect(group.rooms[1]?.chat).toMatchObject({memberId:'coder',participants:['coder','design']})
+  expect(group.rooms[1]?.chat).toMatchObject({
+    memberId: 'planner',
+    participants: ['planner', 'coder', 'design'],
+  })
   expect(group.entries[0]?.post?.group).toBe(true)
   expect(group.entries[0]?.post?.contact).toBeUndefined()
 })
@@ -363,7 +366,9 @@ test('项目讨论的追问沿用发言人原工作区并遵守调度，纯文�
     const room = next.rooms[0]!
     if (mode === 'same') {
       expect(answer.project?.root).toBe('/repo')
-      expect(nextReady([{ ...second!, status: 'running' }, answer], s.members)).toBe(answer)
+      const queue = [{ ...second!, status: 'running' as const }, answer]
+      expect(nextReady(queue, s.members)).toBeUndefined()
+      expect(nextReady(queue, s.members, ['codex'])).toBe(answer)
     } else expect(answer.project).toBeUndefined()
     const previous = actorSession(first!, room, s.members[1]!, next.entries)
     const session = actorSession(answer, room, s.members[1]!, next.entries)
@@ -398,24 +403,21 @@ test('整轮停止同时取消等待项目的后续发言，分别回答可以�
 test('群里只设一位负责人。未点名和点名本人直接由其回复，点名别人先交接，换负责人撤销旧安排', () => {
   const group = send(project(), {
     ...invite,
-    memberId: 'design',
+    memberId: 'planner',
     participants: ['planner', 'coder', 'design'],
   })
   expect(group.rooms[0]!.leadId).toBe('planner')
-  expect(send(group, chat).entries[0]?.memberId).toBe('design')
-  expect(send(group, { ...chat, mentions: [design] }).entries[0]?.role).toBeUndefined()
+  expect(send(group, chat).entries[0]?.memberId).toBe('planner')
+  expect(
+    send(group, { ...chat, mentions: [{ memberId: 'planner', version: 0 }] }).entries[0]?.role,
+  ).toBeUndefined()
   const before = send(group, { ...mention, mentions: [coder, coder], groupVersion: 1 })
   expect(before.entries[0]).toMatchObject({
-    memberId: 'design',
+    memberId: 'planner',
     role: 'arrange',
     post: { panel: { invited: [coder] } },
   })
-  const after = send(before, {
-    ...invite,
-    version: 1,
-    memberId: 'coder',
-    participants: ['planner', 'coder', 'design'],
-  })
+  const after = send(before, { type: 'setLead', roomId: 'home', memberId: 'coder' })
   expect(after.entries[0]?.status).toBe('stopped')
   expect(() => send(after, { ...mention, groupVersion: 1 })).toThrow(/群/)
   expect(() =>
@@ -435,9 +437,9 @@ test('新成员通过点名加入，不改变群负责人或现有成员的会�
     send(group, { ...invite, memberId: 'planner', participants: ['planner', 'coder'] }),
   ).toThrow(/更新/)
   const expanded = send(group, { ...chat, mentions: [design], text: '@设计 请来看' })
-  expect(expanded.entries[0]).toMatchObject({ memberId: 'coder', role: 'arrange' })
+  expect(expanded.entries[0]).toMatchObject({ memberId: 'planner', role: 'arrange' })
   expect(expanded.rooms[0]!.chat).toMatchObject({
-    memberId: 'coder',
+    memberId: 'planner',
     version: 2,
     joined: { planner: 1, coder: 1, design: 2 },
   })
@@ -460,9 +462,9 @@ test('从群聊点击项目联系人仍是私聊，不继承群工具、收件�
     memberId: 'design',
     mentions: [coder],
   })
-  expect(mentioned.rooms[0]!.chat?.memberId).toBe('coder')
+  expect(mentioned.rooms[0]!.chat?.memberId).toBe('planner')
   expect(mentioned.rooms[0]!.chat?.participants).toContain('design')
-  expect(mentioned.entries.map((e) => e.memberId)).toEqual(['coder'])
+  expect(mentioned.entries.map((e) => e.memberId)).toEqual(['planner'])
 })
 
 test('在联系人私聊里重复点名本人，不会把私信和引用转进已有的群或扩大成员范围', () => {
@@ -522,7 +524,7 @@ test('群里移除的第三人不能被只点名此人的旧草稿重新加入',
   expect(() => send(updated, one)).toThrow(/群/)
   expect(
     send(updated, { ...one, groupVersion: updated.rooms[0]!.chat!.version }).entries[0]!.memberId,
-  ).toBe('coder')
+  ).toBe('planner')
 })
 
 test('正文、复制片段或转义文字本身没有派发权，过时或未确认的收件人整条回滚', () => {

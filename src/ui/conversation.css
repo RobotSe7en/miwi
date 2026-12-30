@@ -5,6 +5,47 @@
   flex-direction: column;
   position: relative;
 }
+.discussion-progress {
+  flex: none;
+  width: min(calc(100% - 2 * var(--gutter)), var(--measure));
+  margin-inline: auto;
+  padding: 5px 0;
+  max-height: min(155px, 35%);
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+}
+.member-progress {
+  display: grid;
+  grid-template-columns: 18px 23% minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 35px;
+  padding: 5px 7px;
+  font-size: 13px;
+  text-align: left;
+}
+.member-progress:hover { background: var(--hover); }
+.member-progress .avatar { width: 18px; height: 18px; }
+.member-progress strong { font-weight: 550; }
+.member-activity, .member-stats { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.member-activity svg { flex: none; }
+.member-progress[data-state=running] .member-activity { color: var(--ink); }
+.member-progress[data-state=done] .member-activity { color: var(--green); }
+.member-progress:is([data-state=permission], [data-state=unknown]) .member-activity { color: var(--warning); }
+.member-progress[data-state=failed] .member-activity { color: var(--red); }
+.member-stats { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.member-stats .elapsed:first-child::before { content: none; }
+@container (max-width: 480px) {
+  .member-progress {
+    grid-template-columns: 17px minmax(0, 1fr) auto;
+    gap: 1px 7px;
+    padding-inline: 3px;
+    min-height: 44px;
+  }
+  .member-activity { grid-column: 2 / -1; font-size: 12px; }
+  .member-stats { grid-column: 3; grid-row: 1; }
+}
 .messages article:focus { outline: none; }
 .icon.jump {
   position: absolute;

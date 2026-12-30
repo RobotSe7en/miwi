@@ -44,7 +44,7 @@
 .board-task h3 { justify-content:space-between; }
 .board-task h3 button { font-weight:590; text-align:left; overflow-wrap:anywhere; }
 .board-task h3 small { flex:none; }
-.board-task [data-state=failed],.board-task [data-state=blocked],.board-task [data-state=unknown] { color:var(--warning); }
+.board-task [data-state=failed],.board-task [data-state=waiting_peer],.board-task [data-state=blocked],.board-task [data-state=unknown] { color:var(--warning); }
 .board-task details { padding:7px 0 2px; color:var(--muted); font-size:12px; }
 .board-task summary { cursor:pointer; }
 .mobile .group-panel button { min-height:44px; }

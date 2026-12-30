@@ -39,9 +39,9 @@ One agent is enough to get started. To bring in a second opinion, type `@` and *
 
 ## Working with a team
 
-- **Hand off a specific question.** Select a passage, quote it, and choose the next agent. The group lead passes along your words and the context needed to answer. The reply appears in the same thread.
-- **Compare independent answers.** Ask several agents to [discuss a trade-off](docs/images/wim-discussion.png). The lead can ask follow-up questions and collect decisions on a shared board. Each decision links back to its source message.
-- **Turn a decision into a change.** Review the published plan, then start implementation when you're ready. Follow the tasks, expand [tool calls](docs/images/wim-tool-details.png), and inspect the [working tree diff](docs/images/wim-changes.png). Writes to a shared workspace run in sequence.
+- **Hand off a specific question.** Select a passage, quote it, and choose the next agent. The project lead hosts every group in that project. Change the lead for the entire project in **Project settings**. The lead passes along your words and the context needed to answer. The reply appears in the same thread.
+- **Compare independent answers.** Ask several agents to [discuss a trade-off](docs/images/wim-discussion.png). Agents draft their first answers independently. The lead can ask several agents to address the same open question on the shared board. Each decision links back to its source message.
+- **Turn a decision into a change.** Review the published plan, then start implementation when you're ready. Follow the tasks, expand [tool calls](docs/images/wim-tool-details.png), and inspect the [working tree diff](docs/images/wim-changes.png). Agents can share interface decisions and ask each other questions within a batch. Independent tasks can run in parallel once their Git workspaces are isolated. Writes to a shared workspace run in sequence.
 - **Pick up an earlier decision.** Ask your project lead to [find the original conversation](docs/images/wim-history.png). A cross-project assistant can also pass work to leads in projects you select.
 
 Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat creates no history entry. Drafts stay in memory until you close the window. wim saves a new chat with its first message or when you explicitly create a group.
@@ -58,6 +58,8 @@ Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat cre
 | Ollama | Local model | Enter an installed model name in Providers |
 
 wim scans for the listed executables at startup. [Roles](docs/images/wim-role.png) let you use the same installation for different jobs, each with its own instructions and conversation history. For example, create a developer and a reviewer from one Codex installation.
+
+During group discussions, up to four members can review a project in parallel. The chat shows each member’s activity, step count, and elapsed time. Codex uses its read-only sandbox. Claude Code, GitHub Copilot, and Pi use restricted tools. ACP agents use sandbox-exec on macOS or Bubblewrap on Linux. When that protection is unavailable, only one unprotected reviewer can use the same directory at a time.
 
 Session resumption, approval controls, and delegation depend on the provider and version. Pi supports direct messages. The Ollama integration offers conversation tools for compatible models and has no repository access tools.
 

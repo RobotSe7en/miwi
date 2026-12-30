@@ -70,6 +70,12 @@ export async function copilot(
       ...(job.publicActivity && { reasoningSummary: 'detailed' as const }),
       workingDirectory: job.cwd,
       tools: {
+        ...(job.readOnly && {
+          availableTools: [
+            'builtin:view', 'builtin:grep', 'builtin:glob',
+            ...actions.map(action => 'custom:' + action.name),
+          ],
+        }),
         definitions: actions.map((action) => ({
           name: action.name,
           description: action.description,
@@ -156,6 +162,8 @@ export async function copilot(
       permissions: {
         ...(mode && {mode}),
         onRequest: async (request, invocation) => {
+          if (job.readOnly && (request.kind === 'write' || request.kind === 'shell'))
+            return { kind: 'denied-no-approval-rule-and-could-not-request-from-user' }
           if (mode === 'assisted' && invocation?.canAcceptAssistedApproval === true &&
               !invocation.requiresHumanApproval) return acceptAssistedApproval()
           const details = ['fullCommandText', 'fileName', 'path', 'url', 'toolName', 'intention']

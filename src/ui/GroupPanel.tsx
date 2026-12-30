@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   boardSections,
+  canAnswerPeer,
   cleanupStatus,
   latestTasks,
   taskLabels,
@@ -355,7 +356,17 @@ export function GroupPanel({ room, entries, members, tab, change, cite, open, di
                       {t.key} · {author(row.memberId)}
                       {t.dependsOn?.length ? ' · 依赖 ' + t.dependsOn.join('、') : ''}
                     </span>
-                    <p>{t.help || t.delivery?.summary || t.progress || t.instruction}</p>
+                    <p>
+                      {t.waitingPeer
+                        ? t.waitingPeer.toTaskKey + ' · ' + t.waitingPeer.title
+                        : t.help || t.delivery?.summary || t.progress || t.instruction}
+                    </p>
+                    {t.checks?.length && (
+                      <p>
+                        实测{' '}
+                        {t.checks.map((c) => c.passed + ' 通过，' + c.failed + ' 失败').join(' → ')}
+                      </p>
+                    )}
                     {(t.workspace || t.delivery) && (
                       <details>
                         <summary>
@@ -384,6 +395,11 @@ export function GroupPanel({ room, entries, members, tab, change, cite, open, di
                     )}
                     <div className="board-links">
                       <button onClick={() => open(row.id)}>查看执行 ↗</button>
+                      {canAnswerPeer(row, entries) && (
+                        <button onClick={() => setAnswer({ id: row.id, text: '' })}>
+                          回复解除阻塞
+                        </button>
+                      )}
                       {status === 'blocked' &&
                         !entries.some(
                           (e) =>

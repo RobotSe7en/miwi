@@ -392,6 +392,7 @@ export function ProjectSettings({
         <TeamEditor
           draft={draft}
           threadOnly={scope === 'thread'}
+          fixedOwnerId={scope === 'thread' && room.chat?.participants ? projectLeadId(room) : undefined}
           members={members}
           update={setDraft}
           add={() => browse({ selected: [] })}

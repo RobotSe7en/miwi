@@ -23,6 +23,7 @@ export type Followup =
       fresh?: boolean
     }
   | { kind: 'alternative'; memberId: string }
+  | { kind: 'converge'; memberIds: string[]; text: string; references: References }
 export const maxQuestions = 2
 
 // A follow-up replaces the chair’s narration in the transcript.
@@ -53,7 +54,11 @@ export function ownOpinion(entry: Entry, entries: Entry[]) {
 // Only the original addressed follow-up can append. An interrupted attempt
 // may already have written a partial answer into the provider's session.
 export function discussionParent(entry: Entry, entries: Entry[]) {
-  if (entry.role !== 'respond' || entry.id !== entry.post?.id) return
+  if (entry.role !== 'respond' || !entry.post) return
+  const first = entries.find(
+    (e) => e.role === 'respond' && e.post?.id === entry.post?.id && e.memberId === entry.memberId,
+  )
+  if (first && first.id !== entry.id) return
   const own = ownOpinion(entry, entries)
   if (
     own &&
@@ -74,6 +79,7 @@ export function discussionCandidates(entry: Entry, entries: Entry[]) {
     (entry.role !== 'moderate' && entry.role !== 'conclude')
   )
     return []
+  const questions = new Set<string>()
   const asked = new Set<string>()
   const absent = new Set<string>()
   for (const row of entries) {
@@ -87,12 +93,36 @@ export function discussionCandidates(entry: Entry, entries: Entry[]) {
     )
       continue
     if (row.post.sender?.entryId === entry.id) return []
+    questions.add(row.post.id)
     asked.add(row.memberId)
   }
-  if (asked.size >= maxQuestions) return []
+  if (questions.size >= maxQuestions) return []
   return panel.invited
     .map((m) => m.memberId)
     .filter((id) => id !== panel.ownerId && !asked.has(id) && !absent.has(id))
+}
+
+export function allowedFollowup(entry: Entry, entries: Entry[], followup: Followup) {
+  const candidates = discussionCandidates(entry, entries)
+  if (followup.kind === 'converge') {
+    const ids = followup.memberIds
+    return (
+      entry.role === 'moderate' &&
+      ids.length >= 2 &&
+      new Set(ids).size === ids.length &&
+      ids.every((id) => candidates.includes(id))
+    )
+  }
+  return (
+    (followup.kind !== 'alternative' || entry.role === 'moderate') &&
+    candidates.includes(followup.memberId)
+  )
+}
+
+export function citesDisagreement(room: Room, boardRefs?: string[]) {
+  return room.board?.items.some(
+    (i) => (i.section === 'dispute' || i.section === 'question') && boardRefs?.includes(i.id),
+  )
 }
 
 // The owner chooses how to collaborate. Only the sender chooses who takes part.
@@ -107,6 +137,8 @@ export function arrange(
   const owner = recipient(members, room.chat!.memberId)
   const panel = {
     rootId: post.id,
+    boardVersion: room.board?.version ?? 0,
+    planVersion: room.publication?.version ?? 0,
     ownerId: owner.id,
     ownerVersion: owner.persona?.version ?? 0,
     invited: invited.map((m) => ({ memberId: m.id, version: m.persona?.version ?? 0 })),
@@ -164,7 +196,7 @@ export function canRetryPanel(entry: Entry, room: Room, members: Member[], entri
     )
   )
     return false
-  if (entry.role === 'opinion' && entry.status === 'stopped')
+  if ((entry.role === 'opinion' || entry.role === 'respond') && entry.status === 'stopped')
     return interruptedOpinions(entries, entry).at(-1) === entry
   return (
     entries.findLast(
@@ -189,11 +221,15 @@ export function stopDiscussion(state: Snapshot, entry: Entry, at: number): Snaps
   return { ...state, entries }
 }
 
-function interruptedOpinions(entries: Entry[], entry: Entry) {
+function latestResponses(entries: Entry[], entry: Entry) {
   const latest = new Map<string, Entry>()
   for (const row of entries)
-    if (row.post?.id === entry.post?.id && row.role === 'opinion') latest.set(row.memberId, row)
-  const rows = [...latest.values()]
+    if (row.post?.id === entry.post?.id && row.role === entry.role) latest.set(row.memberId, row)
+  return [...latest.values()]
+}
+
+function interruptedOpinions(entries: Entry[], entry: Entry) {
+  const rows = latestResponses(entries, entry)
   if (rows.some((e) => ['stopping', 'unknown', 'running', 'queued'].includes(e.status))) return []
   return rows.filter((e) => e.status === 'stopped')
 }
@@ -207,10 +243,10 @@ export function resumeDiscussion(
 ) {
   const resumed = interruptedOpinions(state.entries, entry).map((row, i) => {
     const member = recipient(state.members, row.memberId)
-    const next = messageEntry(room, member, i ? crypto.randomUUID() : id, '', at, {
+    const next = messageEntry(room, member, i ? crypto.randomUUID() : id, row.text, at, {
       post: row.post,
     })
-    next.role = 'opinion'
+    next.role = row.role
     if (!row.project) next.project = undefined
     return next
   })
@@ -274,26 +310,26 @@ export function advanceDiscussion(
         ...panel.invited.map((m) => delivery(recipient(state.members, m.memberId), role)),
       )
     }
-    case 'opinion': {
-      const latest = new Map<string, Entry>()
-      for (const row of state.entries)
-        if (row.post?.id === post.id && row.role === 'opinion') latest.set(row.memberId, row)
-      const received = [...latest.values()]
+    case 'opinion':
+    case 'respond': {
+      const received = latestResponses(state.entries, entry)
+      const initial = entry.role === 'opinion'
+      const next = initial ? 'moderate' : 'conclude'
       if (
-        received.length === panel.invited.length &&
+        (!initial || received.length === panel.invited.length) &&
+        !state.entries.some((e) => e.post?.id === post.id && e.role === next) &&
         received.some((e) => e.status === 'done') &&
         received.every(
           (e) => e.status === 'done' || (e.inference?.absent && e.status !== 'stopping'),
         )
       )
-        return append(delivery(owner, 'moderate'))
+        return append(delivery(owner, next))
       return state
     }
     case 'moderate':
     case 'conclude': {
       if (entry.memberId !== owner.id || !followup) return state
-      if (!discussionCandidates(entry, state.entries).includes(followup.memberId)) return state
-      if (followup.kind === 'alternative' && entry.role !== 'moderate') return state
+      if (!allowedFollowup(entry, state.entries, followup)) return state
       const id = crypto.randomUUID()
       const sender = { entryId: entry.id, memberId: owner.id, name: authorName(owner, entry) }
       const question = {
@@ -303,11 +339,25 @@ export function advanceDiscussion(
         authority: post.authority,
         paired: post.paired,
         groupVersion: post.groupVersion,
+        phaseEpoch: post.phaseEpoch,
         panel,
         sender,
         context: followup.kind === 'question' && followup.fresh ? ('fresh' as const) : post.context,
-        ...(followup.kind === 'question' && followup.references),
+        ...(followup.kind !== 'alternative' && followup.references),
         quote: followup.kind === 'question' ? followup.quote : undefined,
+      }
+      if (followup.kind === 'converge') {
+        return append(
+          ...followup.memberIds.map((memberId, index) =>
+            delivery(
+              recipient(state.members, memberId),
+              'respond',
+              question,
+              followup.text,
+              index === 0 ? id : crypto.randomUUID(),
+            ),
+          ),
+        )
       }
       return append(
         delivery(
@@ -319,7 +369,6 @@ export function advanceDiscussion(
         ),
       )
     }
-    case 'respond':
     case 'alternative':
       return append(delivery(owner, 'conclude'))
     default:

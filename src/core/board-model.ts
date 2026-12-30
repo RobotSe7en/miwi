@@ -5,6 +5,7 @@ export const boardSections = {
   dispute: '分歧点',
   question: '待解决问题',
   decision: '决定',
+  ruled_out: '已排除路径',
 }
 export const prefixes = {
   requirement: 'R',
@@ -13,6 +14,7 @@ export const prefixes = {
   dispute: 'D',
   question: 'Q',
   decision: 'C',
+  ruled_out: 'X',
 }
 export type BoardSection = keyof typeof boardSections
 export interface BoardItem {

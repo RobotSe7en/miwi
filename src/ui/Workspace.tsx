@@ -283,13 +283,17 @@ export function Workspace({
   // always belong to the conversation that will receive this message.
   const toGroup = leavesContact(focus, draft.mentions)
   const group = !!room?.chat?.participants && (!focus || toGroup)
-  const owner = group ? team.find(m=>m.id===room!.chat!.memberId)
-    : mentioned.some(m=>m.id!==to?.id) ? to : undefined
+  const owner =
+    room && (group || mentioned.some((m) => m.id !== to?.id))
+      ? team.find((m) => m.id === projectLeadId(room))
+      : undefined
   const permissionKey = room && toGroup ? draftKey(room.id, '') : key
   const permissionMenu = useMemo(() => mobile ? [] : permissionRows(permissionKey,recipients,owner,permissions),
     [mobile,permissionKey,recipients,owner,permissions])
-  const problem = room && (target?.id || draft.mentions?.length) && (!master || lead)
-    ? draftProblem(draft, room, to, team, !!focus) : undefined
+  const problem =
+    room && (group || target?.id || draft.mentions?.length) && (!master || lead)
+      ? draftProblem(draft, room, to, team, !!focus)
+      : undefined
   const readingKey = room ? draftKey(room.id, focus ?? '') : ''
   const person = focus ? snapshot.members.find(m => m.id === focus) : undefined
   const visible = useMemo(() => room ? visibleEntries(entries, room, focus) : entries, [entries, room, focus])
@@ -360,9 +364,9 @@ export function Workspace({
   const waits = useMemo(
     () =>
       entries.some((e) => e.status === 'queued')
-        ? queuedBlockers(snapshot.entries, snapshot.members)
+        ? queuedBlockers(snapshot.entries, snapshot.members, snapshot.readOnlyDrivers)
         : undefined,
-    [entries, snapshot.entries, snapshot.members],
+    [entries, snapshot.entries, snapshot.members, snapshot.readOnlyDrivers],
   )
   const blocker = useMemo(() => room && to
     ? messageBlocker(snapshot.entries,members,room,to,mentioned,!!focus && !toGroup)

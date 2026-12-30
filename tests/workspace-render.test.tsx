@@ -88,11 +88,16 @@ test('群聊的收件人由负责人设置唯一确定，输入框不再提供�
   expect(html).not.toMatch(/群聊上下文|接着聊|另起话题|单次独立/)
 })
 
-test('群聊输入框显示群负责人和姓名，不混用项目负责人或私聊对象', () => {
-  const group: Room = { ...room, chat: { memberId: '验收', participants: members.map(m => m.id), version: 2 } }
+test('群聊输入框固定显示项目负责人，私聊仍可选择收件人', () => {
+  const group: Room = {
+    ...room,
+    chat: { memberId: '验收', participants: members.map((m) => m.id), version: 2 },
+  }
   const footer = (focus?: string) => render(focus, [], {}, [group]).html.split('<footer').at(-1)!
-  expect(footer()).toContain('class="group-lead">群负责人</span><span class="truncate">验收</span>')
-  expect(footer()).toMatch(/<button[^>]*aria-label="群负责人 验收"[^>]*aria-haspopup="listbox"[^>]*>/)
+  expect(footer()).toContain(
+    'class="group-lead">群负责人</span><span class="truncate">产品经理</span>',
+  )
+  expect(footer()).not.toMatch(/<button[^>]*aria-label="群负责人|选择群负责人/)
   expect(footer()).not.toContain('aria-label="收件人 ')
   expect(footer('实施')).not.toContain('class="group-lead"')
   expect(footer('实施')).toContain('aria-label="收件人 实施"')
@@ -649,6 +654,43 @@ test('负责人重试后，原问题和最终结论仍可双向跳转，问题�
   expect(html).toContain('aria-label="查看讨论原问题"')
 })
 
+test.each(['opinion', 'respond', 'individual'] as const)(
+  '多人 %s 在消息滚动区外同时展示各自的实时进度，重试替换旧状态，收齐后收起',
+  (role) => {
+    const group: Room = { ...room, chat: { memberId: '产品经理', participants: members.map(m => m.id), version: 1 } }
+    const panel = { rootId: 'p', ownerId: '产品经理', ownerVersion: 0, invited: members.slice(1).map(m => ({memberId:m.id,version:0})) }
+    const post = { id: 'p', group: true, panel }
+    const question = { ...post, id: 'q', sender: { entryId: 'lead', memberId: '产品经理', name: '产品经理' } }
+    const address = role === 'respond' ? question : post
+    const entries = [
+      turn('p', '产品经理', '讨论方案', { post, role: 'arrange', result: '', plan: discuss }),
+      ...(role === 'respond' ? [turn('lead', '产品经理', '', { post, role: 'moderate', result: '' })] : []),
+      turn('q', '实施', role === 'respond' ? '如何收敛？' : '', { post: address, role, status: 'running', result: '' }),
+      turn('old', '验收', '', { post: address, role, status: 'stopped', result: '' }),
+      turn('b', '验收', '', { post: address, role, status: 'running', result: '' }),
+    ]
+    const live: Record<string, Live> = {
+      q: { activity: '正在读取文件', text: '首稿'.repeat(500) },
+      b: { steps: [{ index: 0, at: 1, state: 'running', kind: 'tool', progress: '核对验收范围' }] },
+    }
+    const view = () => render(undefined, entries, live, [group]).html
+    const strip = () => view().split('class="conversation"')[0]!.split('aria-label="本轮成员进度"').at(1)
+    expect(strip()).toMatch(/实施.*正在读取文件.*验收.*核对验收范围.*1 步/s)
+    expect(strip()).not.toMatch(/已停止|等待 |首稿/)
+    expect(strip()!.match(/<button/g)).toHaveLength(2)
+    if (role === 'respond') {
+      expect(view()).toMatch(/@实施.*@验收/s)
+      expect(view().match(/如何收敛？/g)).toHaveLength(1)
+    }
+    entries.at(-1)!.status = 'done'
+    expect(strip()).toMatch(/实施.*正在读取文件.*验收.*已完成/s)
+    expect(strip()).not.toContain('核对验收范围')
+    expect(render('实施', entries, live, [group]).html).not.toContain('本轮成员进度')
+    entries.find(e => e.id === 'q')!.status = 'done'
+    expect(view()).not.toContain('本轮成员进度')
+  },
+)
+
 test('并行的两场讨论用原问题区分停止入口，进到个人对话后不再提供停止群聊的按钮',()=>{
   const group:Room={...room,chat:{memberId:'产品经理',participants:members.map(m=>m.id),version:1}}
   const entries=['如何结算？','谁来签收？'].flatMap((question,i)=>{
@@ -680,7 +722,7 @@ test('群里一次点名多人只显示一个气泡，显示各自独立回复�
   expect(html).toContain('实施方案A')
   expect(html).toContain('产品方案B')
   expect(html).toContain('aria-label="群聊成员"')
-  expect(html).toContain('群负责人 验收')
+  expect(html).toContain('群负责人 产品经理')
   expect(html).not.toContain('aria-label="收件人 ')
   expect(html).toContain('title="一起看">一起看</h1>')
   expect(html).not.toMatch(/选择复核人|仅本次|quote-action/)
@@ -791,4 +833,40 @@ test('项目外收件人的草稿和待处理状态只标在独立聊天上，�
   expect(direct).toContain('运行中')
   expect(rows.find(row=>row.includes('群内讨论'))).not.toMatch(/草稿|运行中/)
   expect(html).not.toMatch(/class="project-person"[^>]*@实施/)
+})
+
+test('待答任务显示目标与标题，仅失败后可手动答复，补派答复不重复显示实施指令', async () => {
+  const { GroupPanel } = await import('../src/ui/GroupPanel')
+  const group = {...room,chat:{memberId:'产品经理',participants:members.map(m=>m.id),version:1}}
+  const task = {workId:'a',batchId:'i',phase:'work' as const,ownerId:'产品经理',key:'a',title:'后端',instruction:'实施内容',multi:true}
+  const a = turn('a','实施','',{post:{id:'a',group:true},task:{...task,waitingPeer:{messageId:'P1',toTaskKey:'b',title:'接口格式'}}})
+  const b = turn('b','验收','',{post:{id:'b',group:true},status:'failed',task:{...task,workId:'b',key:'b'}})
+  const reply = turn('x','验收','',{post:{id:'x',group:true},task:{...b.task!,phase:'peer_reply',instruction:'冗长指令',replyFor:{messageId:'P1',fromTaskKey:'a',title:'接口格式'}}})
+  const {html} = render(undefined,[a,b],{},[group])
+  expect(html).toContain('回复解除阻塞')
+  expect(html).toContain('接口格式')
+  expect(render(undefined,[reply],{},[group]).html).not.toContain('冗长指令')
+  const panel = () => renderToStaticMarkup(<GroupPanel room={group} entries={[a,b]} members={members} tab="tasks" change={vi.fn()} cite={vi.fn()} open={vi.fn()} dispatch={vi.fn()}/>)
+  expect(panel()).toMatch(/等待同伴答复.*b.*接口格式.*回复解除阻塞/s)
+  b.status = 'running'
+  expect(panel()).not.toContain('回复解除阻塞')
+})
+
+test('旧群未设项目负责人时引导去项目设置，输入框没有单独选择负责人的入口', () => {
+  const old = { ...room, leadId: '', chat: { memberId: '', participants: members.map(m => m.id), version: 2 } }
+  const {html} = render(undefined, [], {}, [old])
+  expect(html).toContain('请先在项目设置中指定项目负责人')
+  expect(html).not.toContain('aria-label="收件人 未指定"')
+})
+
+test('仅修改当前群的分工时不提供设置聊天负责人操作', async () => {
+  const { ProjectSettings } = await import('../src/ui/ProjectDialog')
+  const group = { ...room, chat: { memberId: room.leadId, participants: members.map(m => m.id), version: 2 } }
+  const other = { ...room, id: 'other', team: room.team!.slice(0, 2) }
+  const html = renderToStaticMarkup(<ProjectSettings room={group} related={[group, other]} members={members}
+    catalog={[]} revision={1} entries={[]} linkedAssistants={[]} readers={[]} projectName="账本"
+    title="讨论" dispatch={vi.fn()} removeChat={vi.fn()} onClose={vi.fn()} onDeleted={vi.fn()} />)
+  expect(html).not.toContain('聊天负责人')
+  expect(html).toContain('群负责人由项目统一指定')
+  expect(html).toContain('整个项目')
 })

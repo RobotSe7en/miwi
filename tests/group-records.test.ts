@@ -219,3 +219,107 @@ test('群里普通追问可以查到已完成的本群任务，不提供分派�
     f.close()
   }
 })
+
+test('盲审与独立替代方案仅能查历史和原问题，冻结消息板与方案版本包括零版本', async () => {
+  const f = fixture()
+  try {
+    const publish = async (baseVersion: number) => {
+      await f.call('update_board', { baseVersion, goal: '目标' + baseVersion })
+      await f.call('publish_plan', {
+        baseVersion,
+        boardVersion: baseVersion + 1,
+        title: '方案',
+        body: '正文' + baseVersion,
+      })
+    }
+    for (const cap of [0, 1]) {
+      const rootId = 'root' + cap
+      f.save((s) =>
+        apply(
+          s,
+          {
+            type: 'chat',
+            roomId: 'home',
+            memberId: 'planner',
+            text: '盲审原题',
+            mentions: [{ memberId: 'coder', version: 0 }],
+          },
+          rootId,
+          2,
+        ),
+      )
+      const root = f.load().entries.at(-1)!
+      const row = (id: string) => ({
+        ...root,
+        id,
+        text: '',
+        memberId: 'coder',
+        status: 'running' as const,
+      })
+      f.save((s) => ({
+        ...s,
+        entries: [
+          ...s.entries,
+          { ...row('draft' + cap), role: 'opinion', status: 'done', result: '同期秘密' + cap },
+          { ...row('blind' + cap), role: 'opinion' },
+          {
+            ...row('alt' + cap),
+            role: 'alternative',
+            post: {
+              ...root.post!,
+              id: 'alt' + cap,
+              sender: { entryId: rootId, memberId: 'planner', name: '主持' },
+            },
+          },
+        ],
+      }))
+      await publish(cap)
+      const messageId = f.load().entries.at(-3)!.messageId
+      for (const id of ['blind' + cap, 'alt' + cap]) {
+        const call = (name: string, args: unknown) => f.call(name, args, id)
+        for (const name of ['read_message', 'read_execution'])
+          await expect(call(name, { messageId })).rejects.toThrow(/找不到/)
+        expect(await call('read_message', { messageId: root.questionId })).toContain('盲审原题')
+        expect(await call('search_discussion', { query: '同期秘密' + cap })).not.toContain(
+          '同期秘密',
+        )
+        expect(await call('search_discussion', { query: '结尾' })).toContain('结尾')
+        expect(await call('read_session', { memberId: 'coder', cursor: 11000 })).not.toContain(
+          '同期秘密' + cap,
+        )
+        for (const name of ['read_board', 'read_plan']) {
+          expect(JSON.parse(await call(name, {})).version).toBe(cap)
+          await expect(call(name, { version: cap + 1 })).rejects.toThrow(/版本/)
+        }
+      }
+    }
+  } finally {
+    f.close()
+  }
+})
+
+test('已排除路径有独立编号；未决分歧必须显式确认，待解决问题只提示', async () => {
+  const f = fixture()
+  try {
+    await f.call('update_board', {
+      baseVersion: 0,
+      items: [
+        { section: 'ruled_out', text: '不覆盖用户改动' },
+        { section: 'dispute', text: '兼容范围' },
+        { section: 'question', text: '迁移时间' },
+      ],
+    })
+    expect(await f.call('read_board', { section: 'ruled_out' })).toContain('X1')
+    expect(readFileSync(join(f.dir, 'groups', 'home', 'BOARD.md'), 'utf8')).toContain('已排除路径')
+    const plan = { baseVersion: 0, boardVersion: 1, title: '执行', body: '实施步骤' }
+    await expect(f.call('publish_plan', plan)).rejects.toThrow(/D1.*allowUnresolved/)
+    await f.call('publish_plan', { ...plan, allowUnresolved: true })
+    expect(f.load().rooms[0]!.publication?.version).toBe(1)
+    await f.call('update_board', { baseVersion: 1, remove: ['D1'] })
+    expect(await f.call('publish_plan', { ...plan, baseVersion: 1, boardVersion: 2 })).toMatch(
+      /已发布方案 v2.*Q1/,
+    )
+  } finally {
+    f.close()
+  }
+})

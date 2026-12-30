@@ -59,16 +59,17 @@ export class RoomEngine {
 
   private drain(state: Snapshot): Snapshot {
     this.coordinator.synchronize?.(state)
-    let next = nextReady(state.entries, state.members)
+    const { readOnlyDrivers } = this.coordinator
+    let next = nextReady(state.entries, state.members, readOnlyDrivers)
     while (next) {
       const entry = { ...update(next, Date.now(), 'running'), startedAt: Date.now() }
       state = this.commit('start:' + entry.id, (s) => replaceEntry(s, entry))
       const controller = new AbortController()
       this.active.set(entry.id, controller)
       void this.execute(entry, controller.signal)
-      next = nextReady(state.entries, state.members)
+      next = nextReady(state.entries, state.members, readOnlyDrivers)
     }
-    return state
+    return readOnlyDrivers ? { ...state, readOnlyDrivers } : state
   }
 
   private async execute(entry: Entry, signal: AbortSignal) {
@@ -85,7 +86,7 @@ export class RoomEngine {
       const at = Date.now()
       if (current.role === 'arrange' && current.status === 'running' && !output.error)
         output.plan = readPlan(current, state, output.result)
-      output.error ??= missingReport(current, state.entries)
+      output.error ??= missingReport(current, state.entries, output.result)
       const outcome = current.post?.panel
         ? discussionOutcome(current, output)
         : output.error
@@ -103,6 +104,8 @@ export class RoomEngine {
         next.error = ''
       }
       if (output.stepCount) next.stepCount = output.stepCount
+      if (next.task && output.checks && next.status === 'done')
+        next.task = { ...next.task, checks: output.checks }
       if (next.cooperation && output.checks && next.status === 'done')
         next.cooperation = { ...next.cooperation, checks: output.checks }
       if (next.relay && !next.cooperation && output.checks && next.status === 'done')

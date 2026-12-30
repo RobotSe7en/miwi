@@ -1,6 +1,12 @@
 export const discussionReminder='已 3 分钟没有新进展，10 分钟无进展将自动跳过'
 export type { GroupTask,TaskSpec,TaskWorkspace,Delivery } from '../core/task-model.ts'
-export { taskStatus,latestTasks,taskLabels,cleanupStatus } from '../core/task-state.ts'
+export {
+  canAnswerPeer,
+  taskStatus,
+  latestTasks,
+  taskLabels,
+  cleanupStatus,
+} from '../core/task-state.ts'
 export {boardSections,boardMarkdown,type GroupBoard,type BoardItem,type PublishedPlan,type BoardSection} from '../core/board.ts'
 export { providerConnections, providerRoles, sameConnection } from '../core/providers.ts'
 export { messageProject, messageBlocker, queuedBlockers } from '../core/scheduling.ts'
@@ -59,6 +65,8 @@ export function isChatRead(name?: string): name is keyof typeof chatReads {
   return !!name && Object.hasOwn(chatReads, name)
 }
 export const groupActions = {
+  converge_discussion:'邀请成员收敛分歧',
+  notify_peer:'通知同伴', ask_peer:'向同伴提问', read_peer_messages:'查阅同伴消息', reply_peer_message:'答复同伴',
   dispatch_tasks:'分派群任务',read_task:'查看群任务',report_workspace:'报告工作区',report_delivery:'报告交付',
   read_message:'查阅群消息',search_discussion:'搜索群聊',read_session:'查阅公开发言',
   read_execution:'查看执行记录',read_board:'读取消息板',read_plan:'查阅方案',

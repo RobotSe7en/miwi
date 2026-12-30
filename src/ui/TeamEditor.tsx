@@ -128,6 +128,7 @@ export function MemberLibrary({
 export function TeamEditor({
   draft,
   threadOnly,
+  fixedOwnerId,
   members,
   update,
   add,
@@ -136,6 +137,7 @@ export function TeamEditor({
 }: {
   draft: TeamDraft
   threadOnly: boolean
+  fixedOwnerId?: string
   members: Member[]
   update: (draft: TeamDraft) => void
   add: () => void
@@ -143,8 +145,9 @@ export function TeamEditor({
   edit: (memberId?: string) => void
 }) {
   const short = useMemberName()
-  const { leadId, team } = draft
-  const leadTitle = threadOnly ? '聊天负责人' : '项目负责人'
+  const { team } = draft
+  const leadId = fixedOwnerId ?? draft.leadId
+  const leadTitle = threadOnly && fixedOwnerId === undefined ? '聊天负责人' : '项目负责人'
   const byId = new Map(members.map((m) => [m.id, m]))
   function modify(id: string, patch: Partial<Assignment>) {
     update({
@@ -154,7 +157,7 @@ export function TeamEditor({
   }
   function remove(id: string) {
     update({
-      leadId: leadId === id ? '' : leadId,
+      leadId: draft.leadId === id ? '' : draft.leadId,
       team: team.filter((row) => row.memberId !== id),
     })
     edit()
@@ -168,6 +171,11 @@ export function TeamEditor({
           添加
         </button>
       </div>
+      {fixedOwnerId !== undefined && (
+        <p className="hint wrap">
+          群负责人由项目统一指定。要更换负责人，请在分工范围选择「整个项目」。
+        </p>
+      )}
       <ul aria-label="项目成员">
         {team
           .toSorted((a, b) => Number(b.memberId === leadId) - Number(a.memberId === leadId))
@@ -190,9 +198,7 @@ export function TeamEditor({
                   <Avatar member={member} />
                   <strong className="truncate">{short(member)}</strong>
                   {duty && <span className="roster-detail truncate">{duty}</span>}
-                  <span className="roster-route">
-                    {isLead && <span>{leadTitle}</span>}
-                  </span>
+                  <span className="roster-route">{isLead && <span>{leadTitle}</span>}</span>
                   <ChevronDown size={15} />
                 </button>
                 {expanded && (
@@ -210,15 +216,19 @@ export function TeamEditor({
                       </label>
                     </div>
                     <div className="roster-actions">
-                      <button
-                        type="button"
-                        onClick={() => update({ ...draft, leadId: isLead ? '' : id })}
-                      >
-                        {(isLead ? '取消' : '设为') + leadTitle}
-                      </button>
-                      <button type="button" onClick={() => remove(id)}>
-                        {threadOnly ? '从此聊天移除' : '从项目移除'}
-                      </button>
+                      {fixedOwnerId === undefined && (
+                        <button
+                          type="button"
+                          onClick={() => update({ ...draft, leadId: isLead ? '' : id })}
+                        >
+                          {(isLead ? '取消' : '设为') + leadTitle}
+                        </button>
+                      )}
+                      {fixedOwnerId !== id && (
+                        <button type="button" onClick={() => remove(id)}>
+                          {threadOnly ? '从此聊天移除' : '从项目移除'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

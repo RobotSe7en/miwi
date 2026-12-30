@@ -1,3 +1,5 @@
+export type CheckCounts = { passed: number; failed: number }
+
 export interface TaskSpec {
   key: string
   memberId: string
@@ -20,13 +22,24 @@ export interface Delivery {
 export interface GroupTask extends Omit<TaskSpec, 'memberId'> {
   workId: string
   batchId: string
-  phase: 'work' | 'help' | 'integrate'
+  phase: 'work' | 'help' | 'peer_reply' | 'integrate'
   ownerId: string
   planVersion?: number
+  boardVersion?: number
+  waitingPeer?: {
+    messageId: string
+    toTaskKey: string
+    title: string
+    replyId?: string
+    answeredBy?: string
+  }
+  replyFor?: { messageId: string; fromTaskKey: string; title: string; replyId?: string }
+  peerAnswer?: { messageId: string; replyId?: string; fromTaskKey: string; text?: string }
   baseBranch?: string
   baseHead?: string
   dirty?: boolean
   multi: boolean
+  checks?: CheckCounts[]
   progress?: string
   help?: string
   answer?: string

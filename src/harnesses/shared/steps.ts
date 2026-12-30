@@ -35,9 +35,23 @@ function category(name: string): StepUpdate['kind'] {
   if (/fetch|browse/.test(name)) return 'fetch'
 }
 
+// A common native call writes one file, then runs its tests in the same shell.
+// Resume parsing only after a matching delimiter on a line of its own.
+function omitHeredoc(script: string) {
+  const start = script.indexOf('<<')
+  if (start < 0) return script
+  const prefix = script.slice(0, start) + '<<…'
+  const write = /^cat[ \t]+>>?[ \t]*[\w./-]+[ \t]+<<[ \t]*(['"]?)(\w+)\1[ \t]*\r?\n/.exec(script)
+  if (!write) return prefix
+  const end = '\n' + write[2] + '\n'
+  const at = script.indexOf(end, write[0].length - 1)
+  return at < 0 ? prefix : prefix + '\n' + script.slice(at + end.length).replace(/<<[\s\S]*/, '<<…')
+}
+
 function commandInfo(value: string, cwd?: string) {
-  const body = value.trim().replace(/^(?:\S*\/)?(?:ba|z)?sh\s+-\w*c\s+(['"])(.*)\1$/s, '$2')
-    .replace(/<<[\s\S]*/, '<<…')
+  // Codex may concatenate differently quoted segments of a single -c argument.
+  const script = value.trim().replace(/^(?:\S*\/)?(?:ba|z)?sh\s+-\w*c\s+['"](.*)['"]$/s, '$1')
+  const body = omitHeredoc(script)
     .replace(/(\b(?:node|python[\d.]*|perl|ruby|deno|bun|(?:ba|z)?sh|pwsh|powershell)\s+(?:-e|-c|-p|--eval|--execute|--command|-command)(?:=|\s+))(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s]+)/gi, '$1…')
   const command = clip(clean(body, cwd).replace(/https?:\/\/[^\s'"]+/gi, '[网址]'), 2000)
   const runners = new Set<Runner>()
@@ -150,6 +164,10 @@ function collaboration(job: Context, state: CallState, call: Tool, event: StepUp
   const action = state.action!
   // History results and handoff bodies must never cross the room boundary.
   if (job.projectChats && isChatRead(action)) return
+  if (['notify_peer', 'ask_peer', 'read_peer_messages', 'reply_peer_message'].includes(action)) {
+    // These payloads are scoped to a batch. Public steps are readable by the whole group.
+    return job.onStep?.({ ...event, kind: 'tool', detail: action, tool: action, restricted: true })
+  }
   if(job.resources && (Object.hasOwn(groupActions,action) || Object.hasOwn(job.resources.handlers,action))){
     // Lookup results link back to the published message instead of copying
     // entire responses into every subsequent tool call.

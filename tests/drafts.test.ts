@@ -215,7 +215,7 @@ test('群负责人变更后，单人点名、多人点名和普通的群草稿�
       version: 1,
     },
   }
-  const other = { ...room, chat: { ...group.chat, memberId: dev.id, version: 2 } }
+  const other = { ...room, leadId: dev.id, chat: { ...group.chat, memberId: dev.id, version: 2 } }
   const draft = editDraft(group, lead, {
     text: '@' + lead.name + ' @' + dev.name + ' 核对',
     mentions: [
@@ -326,4 +326,13 @@ test('发送多人草稿时保留点名、正文和选段', () => {
       { memberId: dev.id, start: 13 },
     ],
   })
+})
+
+test('尚未设置项目负责人时仍可点名单个收件人，转为群聊需先指定负责人', () => {
+  const empty = { ...room, leadId: '' }
+  const mention = { memberId: dev.id, version: 2, start: 0, end: dev.name.length + 1 }
+  const draft = { text: '@' + dev.name + ' 请检查', mentions: [mention] }
+  expect(draftProblem(draft, empty, undefined, [dev])).toBeUndefined()
+  expect(chatSubmission(empty, undefined, true, draft)?.memberId).toBe(dev.id)
+  expect(draftProblem(draft, empty, lead, [dev, lead])).toContain('项目负责人')
 })

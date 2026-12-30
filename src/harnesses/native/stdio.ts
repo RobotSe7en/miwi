@@ -158,7 +158,7 @@ class Connection {
       if (pipe instanceof Socket) pipe[action]()
   }
 
-  private park(attached: Attached, { approval, effort, mcp }: Job): LiveSession {
+  private park(attached: Attached, { approval, effort, mcp, readOnly }: Job): LiveSession {
     this.reference(false)
     const channel = this
     const generation = this.generation
@@ -185,6 +185,7 @@ class Connection {
           job.memberId !== channel.member.id ||
           job.sessionId !== attached.sessionId ||
           job.cwd !== channel.cwd ||
+          !!readOnly !== !!job.readOnly ||
           approval !== job.approval ||
           effort !== job.effort ||
           job.mcp !== mcp

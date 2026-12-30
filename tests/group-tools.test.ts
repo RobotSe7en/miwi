@@ -598,6 +598,7 @@ test('Codex 交接和只读主持共用连接，回到可写聊天时重新核�
     return discuss
   })
   try {
+    send('assign', { type: 'setLead', roomId: 'home', memberId: 'coder' })
     send('set', {
       type: 'setChat',
       roomId: 'home',
@@ -1097,6 +1098,7 @@ test('当方案雷同时，主持人可安排一次重新构思。新会话只�
     expect(leadActions(jobs[5]!.group).map((t) => t.name)).toEqual([
       'mention_member',
       'explore_alternative',
+      'converge_discussion',
     ])
     expect(jobs[5]!.text).not.toContain('统一向量检索')
     expect(rows.at(-1)!.result).toBe('建议先用原文检索。')
@@ -1689,13 +1691,7 @@ test('已撤换负责人时，不显示旧负责人已发起讨论的假象，�
   })
   try {
     send('decision', architects)
-    send('switch', {
-      type: 'setChat',
-      roomId: 'home',
-      memberId: 'coder',
-      participants: ['planner', 'coder', 'outside'],
-      version: 1,
-    })
+    send('switch', { type: 'setLead', roomId: 'home', memberId: 'coder' })
     release()
     await vi.waitFor(() => expect(store.load().entries[0]).toMatchObject({ status: 'stopped' }))
     expect(store.load().entries).toHaveLength(1)
@@ -1773,6 +1769,7 @@ test('群负责人转交只传这次指定的片段，群聊、私聊、委托�
     send('private', { ...chat, contact: true })
     await done('private')
     const source = store.load().entries[0]!
+    send('assign', { type: 'setLead', roomId: 'home', memberId: 'coder' })
     send('group', {
       type: 'setChat',
       roomId: 'home',
@@ -1845,7 +1842,7 @@ test('群聊角色被移出后，即使又加回来，旧的工具也不能再�
     send('group', {
       type: 'setChat',
       roomId: 'home',
-      memberId: 'coder',
+      memberId: 'planner',
       participants: ['coder', 'planner'],
       version: 0,
     })
@@ -1875,10 +1872,10 @@ test('群聊角色被移出后，即使又加回来，旧的工具也不能再�
         version: stopped.version,
       }),
     ).toThrow()
-    await expect(action.run({ memberId: 'planner', text: '不要发' })).rejects.toThrow()
+    await expect(action.run({ memberId: 'coder', text: '不要发' })).rejects.toThrow()
     release()
     await done('request')
-    await expect(action.run({ memberId: 'planner', text: '不要发' })).rejects.toThrow()
+    await expect(action.run({ memberId: 'coder', text: '不要发' })).rejects.toThrow()
     expect(store.load().entries).toHaveLength(2)
   } finally {
     release()
@@ -2052,3 +2049,96 @@ test('主持人能在同一轮引用刚更新的条目和刚定稿的方案追�
     close()
   }
 })
+
+test.each(['complete', 'skip', 'retry'] as const)(
+  '引用分歧并行收敛，共用唯一提问，各自续接首稿，汇合后才总结 %s',
+  async (mode) => {
+    const responses: Job[] = []
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const text = '对照约束给出证据'
+    const { send, store, close } = setup(async (job, signal) => {
+      const row = store.load().entries.find((e) => e.id === job.id)!
+      job.onSession?.(job.sessionId ?? 'session-' + job.id)
+      if (row.role === 'arrange') return discuss
+      if (row.role === 'opinion') return job.memberId + ' 首稿'
+      if (row.role === 'moderate') {
+        job.resources!.handlers.update_board!({
+          baseVersion: 0,
+          items: [
+            { section: 'dispute', text: '是否建索引' },
+            { section: 'decision', text: '已决定' },
+          ],
+        })
+        const tool = leadActions(job.group).find((t) => t.name === 'converge_discussion')!
+        const args = { memberIds: ['coder', 'outside'], text, boardRefs: ['D1'] }
+        for (const bad of [
+          { boardRefs: [] },
+          { boardRefs: ['C1'] },
+          { memberIds: ['coder'] },
+          { memberIds: ['coder', 'coder'] },
+          { memberIds: ['coder', 'planner'] },
+        ])
+          await expect(tool.run({ ...args, ...bad })).rejects.toThrow()
+        await tool.run(args)
+        await expect(tool.run(args)).rejects.toThrow()
+        return '请回应'
+      }
+      if (row.role === 'respond') {
+        responses.push(job)
+        if (responses.length <= 2 && (mode === 'retry' || job.memberId === 'outside'))
+          await Promise.race([
+            hold,
+            new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            ),
+          ])
+        return job.memberId + ' 证据'
+      }
+      if (row.role === 'conclude') {
+        expect(job.group?.converge).toBeUndefined()
+        expect(job.text).toContain('coder 证据')
+        if (mode !== 'skip') expect(job.text).toContain('outside 证据')
+        return '已收敛'
+      }
+      throw Error('阶段异常')
+    })
+    const rows = () => store.load().entries
+    try {
+      send('root', architects)
+      await vi.waitFor(() => expect(responses).toHaveLength(2))
+      expect(rows().filter((e) => e.role === 'conclude')).toHaveLength(0)
+      const replies = rows().filter((e) => e.role === 'respond')
+      expect(replies.map((e) => e.text)).toEqual([text, text])
+      expect(new Set(replies.map((e) => e.post!.id)).size).toBe(1)
+      expect(replies.filter((e) => e.questionId)).toHaveLength(1)
+      expect(replies.filter((e) => e.post!.id === e.id)).toHaveLength(1)
+      for (const job of responses) {
+        expect(job.text).toContain('是否建索引')
+        expect(job.sessionId).toBe(
+          'session-' + rows().find((e) => e.memberId === job.memberId && e.role === 'opinion')!.id,
+        )
+      }
+      const waiting = replies.find((e) => e.memberId === 'outside')!
+      const ref = { roomId: 'home', entryId: waiting.id, version: waiting.version }
+      if (mode === 'skip') send('skip', { type: 'skipOpinion', ...ref })
+      if (mode === 'retry') {
+        send('stop', { type: 'stop', ...ref })
+        await vi.waitFor(() => expect(rows().filter((e) => e.status === 'stopped')).toHaveLength(2))
+        const last = rows().at(-1)!
+        send('again', { type: 'retry', roomId: 'home', entryId: last.id, version: last.version })
+      }
+      release()
+      await vi.waitFor(() => expect(rows().at(-1)?.result).toBe('已收敛'))
+      expect(rows().filter((e) => e.role === 'conclude')).toHaveLength(1)
+      expect(rows().filter((e) => e.role === 'respond' && e.questionId)).toHaveLength(1)
+      expect(responses).toHaveLength(mode === 'retry' ? 4 : 2)
+    } finally {
+      release()
+      await vi.waitFor(() => expect(rows().some((e) => e.status === 'running')).toBe(false))
+      close()
+    }
+  },
+)

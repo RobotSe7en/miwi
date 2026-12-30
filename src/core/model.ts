@@ -1,4 +1,4 @@
-import type {GroupTask} from './task-model.ts'
+import type { GroupTask, CheckCounts } from './task-model.ts'
 import type {GroupBoard,PublishedPlan} from './board-model.ts'
 export const DEFAULT_COORDINATOR_ID = 'coordinator'
 export type Driver = 'acp' | 'codex' | 'pi' | 'claude' | 'copilot' | 'local'
@@ -62,13 +62,14 @@ export interface Room {
   createdAt: number
 }
 
-// Chat membership is separate from project duties and leadership.
+// Group membership is independent of duties. All groups share the project's lead.
 export interface Chat {
+  phaseEpoch?: number
   /** Stable membership when the project has no directory. */
   projectId?: string
   /** Only the directoryless project association remains after clearing this chat. */
   projectOnly?: true
-  /** Sole contact in a chat, or its coordinator when participants exist. */
+  /** Sole contact in a chat, or the project lead when participants exist. */
   memberId: string
   version: number
   participants?: string[]
@@ -92,29 +93,32 @@ export interface References {
   section?:string
 }
 export interface Post extends References {
-  implementation?:{assignees?:string[]}
-  context?:'fresh'|'independent'
+  phaseEpoch?: number
+  implementation?: { assignees?: string[] }
+  context?: 'fresh' | 'independent'
   id: string
   /** Explicit choices frozen when the sender posted the question. */
   approvals?: { memberId: string; version: number; approval: string }[]
   contact?: true
   panel?: {
+    boardVersion?: number
+    planVersion?: number
     rootId: string
     ownerId: string
     ownerVersion: number
-    invited: {memberId: string; version: number}[]
+    invited: { memberId: string; version: number }[]
   }
   authority?: number
   paired?: true
   group?: boolean
   groupVersion?: number
-  mentions?: { start:number; end:number }[]
+  mentions?: { start: number; end: number }[]
   quote?: Quotation
   sender?: { entryId: string; memberId: string; name: string }
 }
 export type Status = 'queued' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed' | 'unknown'
 
-export type CheckCounts = { passed: number; failed: number }
+export type { CheckCounts } from './task-model.ts'
 
 // Links to the original request, never a copy of a participant's conversation.
 export interface Cooperation {
@@ -210,6 +214,8 @@ export interface Entry {
   stepCount?: number
 }
 export interface Snapshot {
+  // Host capabilities for queue previews. Never persisted or set by a role.
+  readOnlyDrivers?: readonly Driver[]
   revision: number
   rooms: Room[]
   members: Member[]

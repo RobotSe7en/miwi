@@ -144,7 +144,13 @@ export const acp: Protocol = (wire, member, job) => {
     wire.ready()
     streaming = true
     job?.onNative?.({ sessionId, state: 'inProgress' })
-    request(4, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: reply.prompt }] })
+    // AGY's sandboxed terminal cannot start a second macOS sandbox. Keep
+    // the selected approval mode and use its in-process file tools instead.
+    const text = antigravity && job?.readOnly && job.publicActivity &&
+      process.platform === 'darwin' && job.approval !== 'turbo'
+      ? '本轮只读。如需查看项目，请用 read_file、目录浏览和内置搜索工具。终端沙箱不可嵌套，请勿调用 run_command。\n\n' + reply.prompt
+      : reply.prompt
+    request(4, 'session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
   }
   function configured(result: Frame, step: number) {
     modelConfig = modelOption(result) ?? modelConfig

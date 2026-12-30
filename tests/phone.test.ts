@@ -91,6 +91,11 @@ test('手机配对视图同样隐藏引用里的本机路径', () => {
     'cite',
     2,
   )
+  next.entries[0]!.task = {
+    workId:'x',batchId:'b',phase:'work',ownerId:'planner',key:'x',title:'任务',instruction:'做',multi:true,
+    waitingPeer:{title:text,messageId:'P1',toTaskKey:'a'},replyFor:{title:text,messageId:'P1',fromTaskKey:'a'},
+    peerAnswer:{text,messageId:'P1',fromTaskKey:'user'}
+  }
   expect(JSON.stringify(redact(next, 'home'))).not.toContain('/private/workspace')
   expect(next.entries[1]!.post!.quote!.text).toBe(text)
 })

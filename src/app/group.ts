@@ -1,13 +1,19 @@
 import { taskPrompt } from './task-tools.ts'
 import { references } from '../core/board.ts'
 import { arrangementPrompt, coordinatorNotes } from './handoff.ts'
-import { discussionCandidates, panelCurrent, type Followup } from '../core/discussion.ts'
+import {
+  allowedFollowup,
+  citesDisagreement,
+  discussionCandidates,
+  panelCurrent,
+  type Followup,
+} from '../core/discussion.ts'
 import { discussionContext, discussionReplies } from '../core/discussion-context.ts'
 import { discussionPrompt } from './discussion-prompt.ts'
 import { messageEntry } from '../core/chat.ts'
 import { sanitizeRosterText, withoutPaths } from '../core/labels.ts'
 import { authorName, recipient } from '../core/routing.ts'
-import { ToolInputError, UnknownRecipient, type GroupTools } from './ports.ts'
+import { ToolInputError, UnknownRecipient, type GroupTools, type GroupRecords } from './ports.ts'
 import type { Entry, Quotation, Room, Snapshot } from './public.ts'
 
 // This tool has no parameter for room, author, history or arbitrary source IDs.
@@ -85,7 +91,7 @@ export function groupTools(
       followup ||
       !target ||
       !panelCurrent(parent, target, current.members) ||
-      !discussionCandidates(parent, current.entries).includes(next.memberId) ||
+      !allowedFollowup(parent, current.entries, next) ||
       current.entries.find((e) => e.id === parent.id)?.status !== 'running'
     )
       throw Error('已经安排发言或本轮已结束')
@@ -109,6 +115,24 @@ export function groupTools(
   }
   return {
     explore,
+    converge:
+      parent.role === 'moderate' && choices.length >= 2
+        ? async (input) => {
+            const current = load()
+            const target = current.rooms.find((r) => r.id === room.id)
+            if (!target || !citesDisagreement(target, input.boardRefs))
+              throw new ToolInputError('请引用当前消息板的分歧点 D 或待解决问题 Q')
+            const next: Followup = {
+              kind: 'converge',
+              memberIds: input.memberIds,
+              text: input.text,
+              references: references(input, current, target),
+            }
+            if (!allowedFollowup(parent, current.entries, next))
+              throw new ToolInputError('请至少选择两位不同的受邀成员')
+            return schedule(next)
+          }
+        : undefined,
     get followup() {
       return followup
     },
@@ -180,6 +204,7 @@ export function groupTools(
             id,
             group: true,
             groupVersion: chat.version,
+            phaseEpoch: post.phaseEpoch,
             authority: post.authority,
             paired: post.paired,
             sender,
@@ -215,10 +240,12 @@ export function groupMessage(
   continued = false,
   previous?: Entry,
   updates?: string,
+  records?: GroupRecords,
 ) {
   const panel = entry.post?.panel
   const last = continued ? previous : undefined
-  if (entry.task || entry.post?.implementation) return taskPrompt(entry, state, last)
+  if (entry.task || entry.post?.implementation)
+    return taskPrompt(entry, state, entry.task ? previous : last, records)
   if (entry.role === 'arrange') return arrangementPrompt(entry, state, last, updates)
   if (!panel) {
     const returning = last && (last.role || last.task || last.post?.implementation)

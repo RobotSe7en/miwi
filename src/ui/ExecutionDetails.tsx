@@ -88,7 +88,7 @@ function preview(step: ExecutionStep) {
   return step.command.replace(/\r?\n/g, ' ↵ ')
 }
 
-function Elapsed({ start }: { start: number }) {
+export function Elapsed({ start }: { start: number }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
@@ -549,6 +549,19 @@ function handoffStatus(activity?: string, model?: string) {
     : activity === '正在思考' ? '正在思考如何交接'
     : activity || (model ? '正在判断协作方式' : '正在准备交接')
   return model ? stage + ' · ' + model : stage
+}
+
+// The always-visible overview uses activity and public progress only. Detailed
+// commands, tool output and thought text stay in their original execution rows.
+export function currentActivity(live?: Live) {
+  if (live?.permission) return '等待授权'
+  const step = live?.steps?.findLast(s => s.state === 'running')
+  if (step) {
+    if (step.kind === 'summary' || step.kind === 'thinking') return '正在思考'
+    if (!step.restricted && step.progress) return step.progress
+    return '正在' + (toolLabel(step.tool) || kinds[step.kind][0])
+  }
+  return live?.activity || (live?.text ? '正在回复' : '正在处理')
 }
 
 export function ExecutionDetails({

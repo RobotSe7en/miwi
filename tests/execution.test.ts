@@ -35,6 +35,33 @@ test('只从当前测试工具的结果取数字。并行读取、普通命令�
   expect(JSON.stringify(onStep.mock.calls)).not.toContain('SECRET')
 })
 
+test('写文件后紧接的真实测试保留计数，文档中的命令、正文和未结束的文档不带出', () => {
+  const onStep = vi.fn()
+  const step = stepsFor({ cwd: '/repo', onStep, publicActivity: true })
+  const write = "cat > stats.mjs <<'EOF'\n// FILE_BODY\nnode --test\nEOF"
+  for (const command of [
+    '/bin/zsh -lc "' + write + '\nnode --test stats.test.mjs\ngit status --short"',
+    // Codex switches to single quotes before a JavaScript template literal.
+    "/bin/zsh -lc \"cat > report.mjs <<'EOF'\nconst text = \"'`FILE_BODY`;\nEOF\nnode --test report.test.mjs'",
+    write,
+    write.slice(0, -3) + 'node --test stats.test.mjs',
+  ])
+    step({
+      id: 't',
+      kind: 'command',
+      name: 'commandExecution',
+      state: 'done',
+      command,
+      input: { command },
+      output: 'ℹ pass 6\nℹ fail 0',
+    })
+  const rows = onStep.mock.calls.map(([s]) => s)
+  for (const row of rows.slice(0, 2))
+    expect(row).toMatchObject({ kind: 'command', counts: [{ passed: 6, failed: 0 }] })
+  expect(rows.slice(2).every((s) => !s.counts)).toBe(true)
+  expect(JSON.stringify(rows)).not.toContain('FILE_BODY')
+})
+
 test('同一工具重复通知只更新一行，并行工具按开始顺序展示。晚到通知不改终态', () => {
   const save = vi.fn()
   const log = new Execution(save)

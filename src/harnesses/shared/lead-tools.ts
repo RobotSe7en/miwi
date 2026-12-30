@@ -54,6 +54,13 @@ function action<T extends z.ZodObject>(
 
 // Only the host chooses a room, sender and authority. All transports share this allowlist.
 const resourceHelp: Record<keyof ResourceHandlers, string> = {
+  notify_peer:
+    '通知同批任务接口约定 contract 或发现 finding，可用 toTaskKeys 定向发送，supersedes 替代旧约定，artifacts 标明分支、提交与文件。',
+  ask_peer:
+    '向另一成员的任务 toTaskKey 提出阻塞问题，发送后结束本轮等待自动续接。每任务最多三次，需要裁决时用 request_help。',
+  read_peer_messages:
+    '列出同批相关消息信封，按 sinceSeq 增量读取。指定 P 编号 id 读取正文，用 nextOffset 分页，includeAll 包含历史。',
+  reply_peer_message: '用 inReplyTo 指定收到的 P 编号，直接回答一次。答复会自动交给提问方。',
   dispatch_tasks:
     '按本轮授权一次性分派实施任务。每项包含唯一 key、成员 memberId、title、instruction、可选 dependsOn 任务 key 数组。成员按依赖自动接力。',
   read_task: '查看本批任务分工、进度、工作区、求助与交付。可填任务 key。',
@@ -107,6 +114,17 @@ function chairActions(tools?: GroupTools) {
       '仅首次主持讨论时可请一名受邀者重新构思，和追问二选一。',
       z.strictObject({ memberId: id }),
       ({ memberId }) => tools?.explore?.(memberId) ?? unavailable(),
+    ),
+    action(
+      'converge_discussion',
+      '仅首次主持可用一次。针对消息板分歧或待解决问题，邀请至少两位不同的受邀成员同时回应。boardRefs 必须引用 D 或 Q 条目。',
+      z.strictObject({
+        memberIds: z.array(id).min(2).max(64),
+        text,
+        boardRefs: referenceFields.boardRefs.unwrap(),
+        refs: referenceFields.refs,
+      }),
+      (args) => tools?.converge?.(args) ?? unavailable(),
     ),
   ]
 }

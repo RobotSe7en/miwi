@@ -8,7 +8,12 @@ import {
   type Room,
   type Snapshot,
 } from '../app/public.ts'
-import { modified } from '../app/ports.ts'
+import { modified, type NewPeerMessage, type PeerMessage, type PeerHeader } from '../app/ports.ts'
+
+function decodeMessage(data: unknown): PeerMessage {
+  const { bodyLength, ...message } = JSON.parse(String(data))
+  return message
+}
 
 // The database owns every version. Markdown files are derived views for
 // editors and native agents, never inputs to a transaction.
@@ -20,7 +25,10 @@ export class GroupArchive {
   ) {
     if (file !== ':memory:') this.root = join(dirname(file), 'groups')
     db.exec(
-      'CREATE TABLE IF NOT EXISTS group_board_versions(roomId TEXT,version INTEGER,data TEXT NOT NULL,PRIMARY KEY(roomId,version));' +
+      'CREATE TABLE IF NOT EXISTS group_peer_messages(roomId TEXT,seq INTEGER,id TEXT,batchId TEXT,data TEXT NOT NULL,PRIMARY KEY(roomId,seq));' +
+        // This covering index keeps full message bodies off the tool reminder path.
+        "CREATE INDEX IF NOT EXISTS group_peer_headers ON group_peer_messages(roomId,batchId,seq,json_remove(data,'$.body'));" +
+        'CREATE TABLE IF NOT EXISTS group_board_versions(roomId TEXT,version INTEGER,data TEXT NOT NULL,PRIMARY KEY(roomId,version));' +
         'CREATE TABLE IF NOT EXISTS group_publications(roomId TEXT,version INTEGER,data TEXT NOT NULL,PRIMARY KEY(roomId,version));' +
         'CREATE TABLE IF NOT EXISTS group_message_refs(entryId TEXT PRIMARY KEY,roomId TEXT,seq INTEGER,questionId TEXT,messageId TEXT,UNIQUE(roomId,seq));',
     )
@@ -64,7 +72,46 @@ export class GroupArchive {
           !!e.text && e.id === e.post.id && (!e.post.sender || e.role === 'respond'),
           e.role !== 'arrange',
         )
-        next.entries[i] = { ...e, ...ids }
+        const answer = e.task?.peerAnswer
+        if (e.task && answer?.text && !answer.replyId) {
+          const question = this.peerMessage(e.roomId, answer.messageId)
+          if (
+            !question ||
+            question.batchId !== e.task.batchId ||
+            question.fromTaskKey !== e.task.key
+          )
+            throw Error('找不到本任务的同伴提问')
+          const reply = this.savePeerMessage(
+            {
+              roomId: e.roomId,
+              batchId: e.task.batchId,
+              fromMemberId: 'user',
+              fromTaskKey: 'user',
+              toTaskKeys: [e.task.key],
+              title: question.title,
+              kind: 'answer',
+              status: 'answered',
+              body: answer.text,
+              createdAt: e.createdAt,
+              inReplyTo: question.id,
+            },
+            { answerId: question.id },
+          )
+          const index = next.entries.findLastIndex(
+            (row) =>
+              row.task?.workId === e.task!.workId &&
+              row.task?.waitingPeer?.messageId === question.id,
+          )
+          const source = next.entries[index]
+          if (!source?.task?.waitingPeer) throw Error('提问任务已不存在')
+          const waitingPeer = { ...source.task.waitingPeer, replyId: reply.id, answeredBy: 'user' }
+          next.entries[index] = { ...source, task: { ...source.task, waitingPeer } }
+          next.entries[i] = {
+            ...e,
+            ...ids,
+            task: { ...e.task, peerAnswer: { ...answer, replyId: reply.id } },
+          }
+        } else next.entries[i] = { ...e, ...ids }
       }
     }
     for (const room of modified(previous.rooms, next.rooms)) {
@@ -81,8 +128,44 @@ export class GroupArchive {
   }
 
   remove(id: string) {
-    for (const table of ['group_message_refs', 'group_board_versions', 'group_publications'])
+    for (const table of [
+      'group_message_refs',
+      'group_board_versions',
+      'group_publications',
+      'group_peer_messages',
+    ])
       this.db.prepare('DELETE FROM ' + table + ' WHERE roomId=?').run(id)
+  }
+  peerHeaders(roomId: string, batchId: string, sinceSeq = 0): PeerHeader[] {
+    return this.db.prepare(`SELECT json_remove(data,'$.body') AS header FROM group_peer_messages
+      WHERE roomId=? AND batchId=? AND seq>? ORDER BY seq`)
+      .all(roomId, batchId, sinceSeq).map(row => JSON.parse(String(row.header)))
+  }
+  peerMessages(roomId: string, batchId: string): PeerMessage[] {
+    return this.db.prepare('SELECT data FROM group_peer_messages WHERE roomId=? AND batchId=? ORDER BY seq')
+      .all(roomId, batchId).map(row => decodeMessage(row.data))
+  }
+  peerMessage(roomId: string, id: string): PeerMessage | undefined {
+    const row = this.db.prepare('SELECT data FROM group_peer_messages WHERE roomId=? AND seq=? AND id=?')
+      .get(roomId, Number(id.slice(1)), id)
+    if (row) return decodeMessage(row.data)
+  }
+  savePeerMessage(message: NewPeerMessage, options: { answerId?: string; supersedeId?: string } = {}): PeerMessage {
+    const { roomId, batchId } = message
+    const previous = options.answerId ?? options.supersedeId
+    if (previous) {
+      const answer = !!options.answerId
+      const changed = this.db.prepare(`UPDATE group_peer_messages SET data=json_set(data,'$.status',?)
+        WHERE roomId=? AND batchId=? AND seq=? AND id=? AND json_extract(data,'$.status')='open'
+        AND json_extract(data,'$.kind') IN (${answer ? "'question'" : "'contract','finding'"})`)
+        .run(answer ? 'answered' : 'superseded', roomId, batchId, Number(previous.slice(1)), previous)
+      if (!changed.changes) throw Error('同伴消息已更新或不存在')
+    }
+    const seq = Number(this.db.prepare('SELECT max(seq) AS n FROM group_peer_messages WHERE roomId=?').get(roomId)?.n ?? 0) + 1
+    const row = { ...message, seq, id: 'P' + seq }
+    this.db.prepare('INSERT INTO group_peer_messages VALUES (?,?,?,?,?)')
+      .run(roomId, seq, row.id, batchId, JSON.stringify({ ...row, bodyLength: row.body.length }))
+    return row
   }
   board(id: string, version: number): GroupBoard | undefined {
     const row = this.db

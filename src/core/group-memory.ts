@@ -1,4 +1,4 @@
-import { nativeReadOnly } from './scheduling.ts'
+import { readOnlyTurn } from './scheduling.ts'
 import type { Entry, GroupPlan, Member, Room, Snapshot } from './model.ts'
 import { messageApproval } from './approval.ts'
 import { visibleReply } from './message-text.ts'
@@ -17,7 +17,7 @@ export interface GroupMaterial {
 // A chair's authority comes from the delivery, not the native session.
 export function chairTurn(row: Entry) {
   if (!row.post?.group || row.post.contact) return false
-  if (row.task) return row.memberId === row.task.ownerId
+  if (row.task) return row.task.phase === 'help' && row.memberId === row.task.ownerId
   return (
     row.role === 'arrange' ||
     row.role === 'moderate' ||
@@ -29,11 +29,13 @@ export function chairTurn(row: Entry) {
 function activity(row: Entry) {
   if (!row.post?.group) return
   if (chairTurn(row)) return 'host'
+  if (row.task?.phase === 'peer_reply') return
   if (row.task) return 'task-' + row.task.workId + '-' + row.task.phase
   switch (row.role) {
     case 'opinion':
-    case 'individual':
     case 'respond':
+      return 'panel'
+    case 'individual':
     case undefined:
       return 'member'
   }
@@ -56,8 +58,12 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
   const since = room.chat.joined?.[entry.memberId] ?? room.chat.version
   // This actor has one handle for an uninterrupted series of compatible
   // deliveries. Never reuse a directory belonging to a failed attempt.
+  const epoch = entry.post?.phaseEpoch ?? 0
   const eligible = (e: Entry) =>
-    e.memberId === entry.memberId && activity(e) === kind && sameGroupScope(e, entry, room)
+    (e.post?.phaseEpoch ?? 0) === epoch &&
+    e.memberId === entry.memberId &&
+    activity(e) === kind &&
+    sameGroupScope(e, entry, room)
   const approval = messageApproval(entry, member, entries)
   let generation = entry.id
   let previous: Entry | undefined
@@ -82,7 +88,7 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
       row.post?.context !== 'fresh'
     )
       break
-    if (kind !== 'host' && nativeReadOnly(row, member) !== nativeReadOnly(entry, member)) break
+    if (kind !== 'host' && readOnlyTurn(row) !== readOnlyTurn(entry)) break
     if (
       row.status !== 'done' ||
       row.actor?.version !== entry.actor?.version ||
@@ -105,7 +111,7 @@ export function actorSession(entry: Entry, room: Room, member: Member, entries: 
     }
     if (row.post?.context === 'fresh') break
   }
-  const key = ['group', since, kind, generation].join('-')
+  const key = ['group', since, ...(epoch ? ['e' + epoch] : []), kind, generation].join('-')
   return { key, append, previous, introduced, guided }
 }
 

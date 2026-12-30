@@ -2,7 +2,7 @@ import type { Chat, Entry, Member, Post, Quotation, Room, Snapshot } from './mod
 import { approvalProvider, checkApproval } from './approval.ts'
 import { visibleReply } from './message-text.ts'
 import { actor, recipient } from './routing.ts'
-import { messageGrant } from './team.ts'
+import { messageGrant, projectLeadId } from './team.ts'
 import { messageProject } from './scheduling.ts'
 import { stop } from './turns.ts'
 
@@ -41,13 +41,16 @@ export function hasConfiguredChat(room: Room): room is Room & { chat: Chat } {
 function chatConfig(previous: Chat | undefined, memberId: string, participants?: string[]): Chat {
   const version = (previous?.version ?? 0) + 1
   const chat: Chat = { memberId, version }
+  if (previous?.phaseEpoch) chat.phaseEpoch = previous.phaseEpoch
   if (previous?.projectId) chat.projectId = previous.projectId
   if (participants && participants.length >= 2) {
     chat.participants = participants
     chat.joined = Object.fromEntries(
       participants.map((id) => [
         id,
-        previous?.memberId === memberId ? (previous.joined?.[id] ?? version) : version,
+        previous?.memberId === memberId && previous.participants?.includes(id)
+          ? (previous.joined?.[id] ?? previous.version)
+          : version,
       ]),
     )
   }
@@ -65,13 +68,15 @@ function setParticipants(
     throw Error('请在项目聊天中添加群成员，跨项目助理只由一个角色担任')
   const previous = room.chat
   if (participants) {
+    if (!projectLeadId(room)) throw Error('请先在项目设置中指定项目负责人再建群')
+    if (memberId !== projectLeadId(room) || !participants.includes(memberId))
+      throw Error('群负责人必须是项目负责人，不能单独更换或移出群聊')
     if (
       participants.length < 2 ||
       participants.length > 64 ||
-      !participants.includes(memberId) ||
       new Set(participants).size !== participants.length
     )
-      throw Error('请至少选择两位群成员，并从中指定群负责人')
+      throw Error('请选择 2 至 64 位不同的群成员')
     for (const id of participants) recipient(state.members, id)
   } else recipient(state.members, memberId)
   if (
@@ -105,6 +110,30 @@ function changedAudience(entry: Entry, chat: Chat, at: number) {
   return entry
 }
 
+// A group stores the project lead as its recipient for compatibility with
+// existing transcripts. Changing the project lead retires the old audience.
+export function alignGroupOwners(state: Snapshot, at: number, upgrading = false): Snapshot {
+  const changed = new Set<string>()
+  const rooms = state.rooms.map(room => {
+    const chat = room.chat
+    if (!chat?.participants) return room
+    const owner = projectLeadId(room)
+    if (chat.memberId === owner && (!owner || chat.participants.includes(owner))) return room
+    if (!owner && !upgrading) throw Error('项目仍有群聊，请指定项目负责人')
+    const participants = !owner || chat.participants.includes(owner)
+      ? chat.participants : [owner, ...chat.participants]
+    if (!upgrading && participants.length > 64) throw Error('群聊已满，请先为项目负责人腾出一个名额')
+    changed.add(room.id)
+    return { ...room, chat: chatConfig(chat, owner, participants) }
+  })
+  if (!changed.size) return state
+  const entries = state.entries.map(e =>
+    changed.has(e.roomId) && e.post?.group &&
+    (e.status === 'queued' || (e.role === 'arrange' && e.status === 'running'))
+      ? stop(e, at) : e)
+  return { ...state, rooms, entries }
+}
+
 // Every group message passes through its owner, including a single mention.
 export function refreshOwner(state: Snapshot, id: string): Snapshot {
   if (!state.rooms.some((room) => room.chat?.participants && room.chat.memberId === id))
@@ -130,7 +159,12 @@ export function forgetRecipient(state: Snapshot, id: string, at: number): Snapsh
     const current = room.chat
     if (!current || (current.memberId !== id && !current.participants?.includes(id))) return room
     const remaining = current.participants?.filter((member) => member !== id)
-    const memberId = current.memberId !== id ? current.memberId : (remaining?.[0] ?? room.leadId)
+    const memberId =
+      remaining && remaining.length > 1
+        ? projectLeadId(room)
+        : current.memberId !== id
+          ? current.memberId
+          : (remaining?.[0] ?? room.leadId)
     const chat = chatConfig(current, memberId, remaining)
     changed.set(room.id, chat)
     return { ...room, chat }
@@ -156,7 +190,8 @@ export function configureChat(
     edit.memberId === edit.participants[0]
   )
     return setParticipants(state, room, at, edit.memberId)
-  if (room.chat?.participants && !edit.participants) throw Error('请在群聊成员中设置群负责人')
+  if (room.chat?.participants && !edit.participants)
+    throw Error('群负责人由项目负责人担任，请在群聊成员中调整成员')
   return setParticipants(state, room, at, edit.memberId, edit.participants)
 }
 
@@ -253,7 +288,7 @@ export function audience(state: Snapshot, room: Room, address: Address, at: numb
     const group = !!existing && !address.contact
     return {
       state,
-      targets: [group ? recipient(state.members, room.chat!.memberId) : selected],
+      targets: [group ? recipient(state.members, projectLeadId(room)) : selected],
       group,
     }
   }
@@ -267,13 +302,10 @@ export function audience(state: Snapshot, room: Room, address: Address, at: numb
   )
     throw Error('群负责人或成员已变更，请确认后再发送')
   const participants = [...new Set([...(existing ?? []), selected.id, ...targets.map((m) => m.id)])]
-  const preferred = existing ? room.chat!.memberId : memberId
-  return {
-    state:
-      participants.length > 1 ? setParticipants(state, room, at, preferred, participants) : state,
-    targets,
-    group: participants.length > 1,
-  }
+  if (participants.length === 1) return { state, targets, group: false }
+  const owner = projectLeadId(room)
+  if (!participants.includes(owner)) participants.unshift(owner)
+  return { state: setParticipants(state, room, at, owner, participants), targets, group: true }
 }
 
 // Choosing a preset cannot add a recipient or change a different identity.

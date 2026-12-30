@@ -38,6 +38,12 @@ const reviewer = {
   instructions: '评审职责，核对边界',
 } as const
 const seed = apply(standalone(), source, 'installed-codex', 0)
+const groupSeed = apply(
+  seed,
+  { type: 'setLead', roomId: 'home', memberId: developer.memberId },
+  'lead',
+  1,
+)
 const chat = {
   type: 'chat',
   roomId: 'home',
@@ -98,7 +104,7 @@ test('身份名称不能冒用已有成员，职责编辑不能改变排队中�
   for (const name of ['', '  ', 'a\nb', '@Codex']) {
     expect(commandSchema.safeParse({ ...developer, name }).success).toBe(false)
   }
-  const team = apply(seed, reviewer, 'check', 1)
+  const team = apply(groupSeed, reviewer, 'check', 1)
   expect(() => apply(team, { ...reviewer, name: 'codex' }, 'repeat', 2)).toThrow(/同名/)
   const waiting = apply(team, { ...chat, mentions:[{memberId:chat.memberId,version:0},{memberId:'check',version:1}] }, 'work', 2)
   expect(() => apply(waiting, developer, 'rename', 3)).toThrow(/执行|消息/)
@@ -261,7 +267,7 @@ test('公开名称规则与命令一致，排除自己和归档角色', async ()
 })
 
 test('发送前角色版本变更时拒绝旧版收件人和点名对象', () => {
-  const team = apply(apply(seed, developer, 'dev', 1), { ...reviewer, version: 1 }, 'check', 2)
+  const team = apply(apply(groupSeed, developer, 'dev', 1), { ...reviewer, version: 1 }, 'check', 2)
   const confirmed = {...chat, recipientVersion:1, mentions:[{memberId:'check',version:1}]}
   for (const old of [{...confirmed,recipientVersion:0},{...confirmed,mentions:[{memberId:'check',version:0}]}]) {
     expect.soft(() => apply(team,old,'message',3)).toThrow(/角色已更新/)
@@ -272,7 +278,12 @@ test('发送前角色版本变更时拒绝旧版收件人和点名对象', () =>
 test('投递事务核对双方确认的版本，失败不记回执，重新确认后可投递', () => {
   const db = new SQLiteStore(':memory:')
   try {
-    const team = apply(apply(seed,developer,'dev',1),{...reviewer,version:1},'check',2)
+    const team = apply(
+      apply(groupSeed, developer, 'dev', 1),
+      { ...reviewer, version: 1 },
+      'check',
+      2,
+    )
     db.transact('seed',s=>({...team,revision:s.revision+1}))
     const confirmed = {...chat, recipientVersion:1, mentions:[{memberId:'check',version:1}]}
     for (const key of ['recipient','mention']) {
@@ -335,7 +346,12 @@ test('仅变更审批也保护执行中消息，冻结待转交和跨项目待�
 })
 
 test('输入框权限只发给实际收件人，重复、越界、过时和手机越权设置不能被接受',()=>{
-  const group = apply(apply(seed,developer,'edit',1),{...reviewer,version:1},'check',2)
+  const group = apply(
+    apply(groupSeed, developer, 'edit', 1),
+    { ...reviewer, version: 1 },
+    'check',
+    2,
+  )
   const choice={memberId:'check',version:1,approval:'auto_review'}
   const command = {...chat,mentions:[{memberId:'check',version:1}],approvals:[choice]}
   const parsed=commandSchema.parse(command)

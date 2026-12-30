@@ -1,5 +1,11 @@
 import type { Command, Member, Post, Quotation, References, Room } from '../app/public'
-import { groupVersion, isCoordinator, leavesContact, teamIds } from '../app/public.ts'
+import {
+  projectLeadId,
+  groupVersion,
+  isCoordinator,
+  leavesContact,
+  teamIds,
+} from '../app/public.ts'
 import type { Mention } from './mentions'
 
 export type Draft = References & {
@@ -90,7 +96,7 @@ export function destination(room: Room, address: Address = {}) {
   const id =
     address.focus ??
     (room.chat?.participants
-      ? room.chat.memberId
+      ? projectLeadId(room)
       : (address.selected ?? room.chat?.memberId ?? room.leadId))
   const direct = id !== room.leadId
   return { id, key: draftKey(room.id, address.focus ?? ''), direct }
@@ -273,6 +279,12 @@ export function draftBlocker(
   members?: Member[],
   contact = false,
 ) {
+  const selected = member?.id ?? draft.mentions?.[0]?.memberId
+  if (
+    !projectLeadId(room) &&
+    ((!contact && room.chat?.participants) || draft.mentions?.some((m) => m.memberId !== selected))
+  )
+    return '请先在项目设置中指定项目负责人再发起群聊'
   if ((!member || member.archived) && !draft.mentions?.length) return '收件人已不可用'
   if (draft.assigned && member && !teamIds(room).has(member.id))
     return '分工已更改，收件人已移出项目'

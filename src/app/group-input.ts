@@ -45,7 +45,33 @@ const task = z.strictObject({
   instruction: z.string().trim().min(1).max(12000),
   dependsOn: z.array(id).optional(),
 })
+const peerId = z.string().regex(/^P[1-9]\d*$/)
+const body = z.string().min(1).max(64000).regex(/\S/)
+const title = z.string().trim().min(1).max(120)
+const artifacts = z
+  .strictObject({
+    branch: summary.optional(),
+    commit: summary.optional(),
+    files: z.array(summary).max(256).optional(),
+  })
+  .optional()
 export const resourceInputs = {
+  notify_peer: z.strictObject({
+    kind: z.enum(['contract', 'finding']),
+    title,
+    body,
+    artifacts,
+    toTaskKeys: z.array(id).min(1).max(32).optional(),
+    supersedes: peerId.optional(),
+  }),
+  ask_peer: z.strictObject({ toTaskKey: id, title, body, artifacts }),
+  read_peer_messages: z.strictObject({
+    id: peerId.optional(),
+    sinceSeq: version,
+    includeAll: z.boolean().optional(),
+    ...page,
+  }),
+  reply_peer_message: z.strictObject({ inReplyTo: peerId, body, artifacts }),
   dispatch_tasks: z.strictObject({
     planVersion: z.int().positive().optional(),
     tasks: z.array(task).min(1).max(64),
@@ -78,6 +104,7 @@ export const resourceInputs = {
   read_plan: z.strictObject({ version, section: id.optional(), ...page }),
   update_board: z.strictObject(patch),
   publish_plan: z.strictObject({
+    allowUnresolved: z.boolean().optional(),
     baseVersion: nonnegative,
     boardVersion: nonnegative,
     title: z.string().trim().min(1).max(120),

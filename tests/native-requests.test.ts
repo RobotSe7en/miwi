@@ -1013,6 +1013,22 @@ test('Antigravity 独立进程传递沙箱和 Turbo，不能把 Turbo 当作一�
   }
 })
 
+test.runIf(process.platform === 'darwin')('macOS 只读 AGY 引导使用内置文件工具，避免重复启动沙箱', () => {
+  const agy = { id: 'design', name: '设计', description: '', driver: 'acp' as const,
+    canWrite: true, executable: '/local/agy', args: ['acp'] }
+  for (const [readOnly, publicActivity] of [[true, true], [false, true], [true, false]] as const) {
+    const sent: Frame[] = []
+    acp({
+      cwd: tmpdir(), send: m => sent.push(m), ready() {}, finish() {}, fail: message => { throw Error(message) },
+      attached: { sessionId: 's' },
+    }, agy, { id: 'p', memberId: 'design', roomId: 'r', text: '继续', approval: 'auto', sessionId: 's', readOnly, publicActivity })
+    const prompt = sent.at(-1)?.params.prompt[0].text
+    if (readOnly && publicActivity) expect(prompt).toMatch(/read_file.*run_command[\s\S]*\n+继续$/)
+    else expect(prompt).not.toContain('run_command')
+    if (!publicActivity) expect(prompt).toBe('继续')
+  }
+})
+
 test('Antigravity 的 Auto 已生效时直接发送，活跃会话无需读取或重设模式', () => {
   const agy = { id: 'design', name: '设计', description: '', driver: 'acp' as const,
     canWrite: true, executable: '/local/agy', args: ['acp'] }

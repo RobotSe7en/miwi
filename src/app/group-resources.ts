@@ -1,3 +1,4 @@
+import { page } from './page.ts'
 import { taskTools } from './task-tools.ts'
 import { chairTurn } from '../core/group-memory.ts'
 import { changeBoard, groupMessages, publishPlan } from '../core/board.ts'
@@ -8,19 +9,6 @@ import {
   type GroupResources,
   type ResourceHandlers,
 } from './ports.ts'
-
-type Page = { offset?: number; limit?: number }
-function page(text: string, { offset = 0, limit = 8000 }: Page) {
-  let end = Math.min(text.length, offset + limit)
-  if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1)) && end < text.length)
-    end += end === offset + 1 ? 1 : -1
-  return {
-    text: text.slice(offset, end),
-    offset,
-    length: text.length,
-    nextOffset: end < text.length ? end : undefined,
-  }
-}
 
 function sectionText(text: string, section?: string) {
   if (!section) return text
@@ -59,10 +47,19 @@ export function groupResources(
   const initial = load()
   const room = roomOf(initial)
   const current = () => roomOf(load())
+  const blind =
+    entry.role === 'opinion' || entry.role === 'alternative' ? entry.post.panel : undefined
   const messages = () => {
     const state = load()
     roomOf(state)
-    return groupMessages(state.entries, roomId)
+    const all = groupMessages(state.entries, roomId)
+    if (!blind) return all
+    const hidden = new Set(
+      state.entries.filter((e) => e.post?.panel?.rootId === blind.rootId).map((e) => e.id),
+    )
+    return all.filter(
+      (m) => !hidden.has(m.entryId) || (m.entryId === blind.rootId && m.part === 'text'),
+    )
   }
   const find = (id: string) => {
     const m = messages().find((row) => row.messageId === id)
@@ -83,7 +80,7 @@ export function groupResources(
       throw new ToolInputError(error instanceof Error ? error.message : '群资料更新失败')
     }
   }
-  const handlers: ResourceHandlers = {
+  const groupReads: ResourceHandlers = {
     read_message(input) {
       const m = find(input.messageId)
       const chunk = page(m.text, input)
@@ -174,8 +171,13 @@ export function groupResources(
     },
     read_board(input) {
       const latest = current().board
-      const board = input.version === undefined ? latest : records.board(roomId, input.version)
-      if (input.version && !board) throw new ToolInputError('不存在这个消息板版本')
+      const cap = blind?.boardVersion
+      const target = input.version ?? cap
+      if (cap !== undefined && input.version !== undefined && input.version > cap)
+        throw new ToolInputError('不存在这个消息板版本')
+      const board =
+        target === undefined ? latest : target ? records.board(roomId, target) : undefined
+      if (target && !board) throw new ToolInputError('不存在这个消息板版本')
       const items = (board?.items ?? []).filter(
         (i) => !input.section || i.section === input.section,
       )
@@ -190,9 +192,13 @@ export function groupResources(
     },
     read_plan(input) {
       const latest = current().publication
-      const plan = input.version === undefined ? latest : records.plan(roomId, input.version)
+      const cap = blind?.planVersion
+      const target = input.version ?? cap
+      if (cap !== undefined && input.version !== undefined && input.version > cap)
+        throw new ToolInputError('不存在这个方案版本')
+      const plan = target === undefined ? latest : target ? records.plan(roomId, target) : undefined
       if (!plan) {
-        if (input.version) throw new ToolInputError('不存在这个方案版本')
+        if (target) throw new ToolInputError('不存在这个方案版本')
         return JSON.stringify({ version: 0 })
       }
       return JSON.stringify({
@@ -203,11 +209,13 @@ export function groupResources(
       })
     },
   }
+  const handlers: ResourceHandlers = entry.task?.phase === 'peer_reply' ? {} : groupReads
   taskTools(
     entry,
     () => {
-      current()
-      return load()
+      const state = load()
+      roomOf(state)
+      return state
     },
     (change) =>
       update((state) => {
@@ -215,7 +223,14 @@ export function groupResources(
         return change(state)
       }),
     handlers,
+    records,
   )
+  if (room.chat?.memberId === memberId && chairTurn(entry) && !entry.post.implementation) {
+    handlers.update_board = (input) => {
+      update((state) => changeBoard(state, roomOf(state), input, memberId, Date.now()))
+      return '已更新消息板 v' + (input.baseVersion + 1)
+    }
+  }
   if (entry.task || entry.post.implementation) {
     if (chairTurn(entry)) return { ...chairResources, handlers }
     return { scope: roomId + '-' + (entry.task?.phase ?? 'dispatch'), handlers }
@@ -224,13 +239,17 @@ export function groupResources(
     room.chat?.memberId === memberId &&
     (entry.role === 'moderate' || entry.role === 'conclude' || (!entry.role && !entry.post.sender))
   if (chair) {
-    handlers.update_board = (input) => {
-      update((state) => changeBoard(state, roomOf(state), input, memberId, Date.now()))
-      return '已更新消息板 v' + (input.baseVersion + 1)
-    }
     handlers.publish_plan = (input) => {
       update((state) => publishPlan(state, roomOf(state), input, memberId, Date.now()))
-      return '已发布方案 v' + (input.baseVersion + 1) + '，由用户发起实施。'
+      const questions = current()
+        .board?.items.filter((i) => i.section === 'question')
+        .map((i) => i.id)
+      return (
+        '已发布方案 v' +
+        (input.baseVersion + 1) +
+        '，由用户发起实施。' +
+        (questions?.length ? '仍有待解决问题 ' + questions.join('、') + '。' : '')
+      )
     }
   }
   return chair ? { ...chairResources, handlers } : { scope: roomId + '-member', handlers }
@@ -243,7 +262,8 @@ export function resourceGuidance(
   records: GroupRecords,
   continued: boolean,
 ) {
-  if (!entry.post?.group || entry.role === 'arrange') return ''
+  if (!entry.post?.group || entry.role === 'arrange' || entry.task?.phase === 'peer_reply')
+    return ''
   const room = state.rooms.find((r) => r.id === entry.roomId)!
   const chair = tools?.handlers.update_board
   const root = entry.post.panel && state.entries.find((e) => e.id === entry.post?.panel?.rootId)
@@ -302,8 +322,8 @@ export function resourceGuidance(
     (entry.role === 'opinion' || entry.role === 'alternative') &&
       '先独立形成判断，避免主动阅读其他人的候选答案。',
     !continued &&
-      chair &&
-      '你维护本群消息板和方案。出现目标、成员提案、共识、分歧、待解决问题或决定时，用 update_board 增量更新简短条目，附原文 M 编号，不抄全文。已有条目先 read_board，保留用户确认内容。方案定稿时用 publish_plan 发布可独立实施的 Markdown。普通闲聊不必更新。发布不会启动实施。',
+      tools?.handlers.publish_plan &&
+      '你维护本群消息板和方案。出现目标、成员提案、共识、分歧、待解决问题或决定时，用 update_board 增量更新简短条目，附原文 M 编号，不抄全文。已有条目先 read_board，保留用户确认内容。把已排除路径和原因记为 ruled_out，发布前先解决 dispute。方案定稿时用 publish_plan 发布可独立实施的 Markdown。普通闲聊不必更新。发布不会启动实施。',
     chair &&
       (!continued || entry.role === 'conclude' || room.board || room.publication) &&
       '当前消息板 v' +

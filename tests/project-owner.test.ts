@@ -207,3 +207,140 @@ test('聊天目录和侧栏共用同一首句规则，跳过真实点名而保�
   ).entries[0]!
   expect(threadTopic(entry)).toBe('核对 a@b.cn')
 })
+
+test('同项目的每个群强制使用项目负责人，线程单独分工不改群主，项目改派同步所有群', () => {
+  let s = another()
+  s.members.push({ ...s.members[1]!, id: 'design', name: '设计' })
+  const group = {
+    type: 'setChat' as const,
+    roomId: 'home',
+    memberId: 'planner',
+    participants: ['planner', 'coder'],
+    version: 0,
+  }
+  expect(() => apply(s, { ...group, memberId: 'coder' }, 'bad', 1)).toThrow(/项目负责人/)
+  expect(() => apply(s, { ...group, participants: ['coder', 'design'] }, 'bad', 1)).toThrow(
+    /项目负责人/,
+  )
+  s = apply(s, group, 'first', 2)
+  s = apply(
+    s,
+    {
+      type: 'setTeam',
+      roomId: 'second',
+      scope: 'thread',
+      leadId: 'coder',
+      team: [{ memberId: 'coder' }],
+    },
+    'local',
+    3,
+  )
+  s = apply(
+    s,
+    {
+      type: 'chat',
+      roomId: 'second',
+      memberId: 'coder',
+      text: '请设计看一下',
+      mentions: [{ memberId: 'design', version: 0 }],
+    },
+    'question',
+    4,
+  )
+  expect(s.entries.at(-1)?.memberId).toBe('planner')
+  expect(s.entries.at(-1)?.post?.panel?.invited.map((m) => m.memberId)).toEqual(['design'])
+  expect(s.rooms[1]?.chat?.participants).toContain('planner')
+  s = apply(s, { ...group, roomId: 'second', newChatId: 'third', version: 1 }, 'new', 5)
+  expect(s.rooms.map((r) => r.chat?.memberId)).toEqual(['planner', 'planner', 'planner'])
+  const update = {
+    type: 'setTeam' as const,
+    roomId: 'home',
+    scope: 'project' as const,
+    team: s.members.map((m) => ({ memberId: m.id })),
+    leadId: 'design',
+  }
+  expect(() => apply(s, { ...update, leadId: '' }, 'missing', 5)).toThrow(/项目负责人/)
+  const changed = apply(s, update, 'change', 6)
+  for (const room of changed.rooms) {
+    expect(room.chat?.memberId).toBe(projectLeadId(room))
+    expect(room.chat?.memberId).toBe('design')
+    expect(room.chat?.participants).toContain('design')
+    expect(room.chat?.version).toBe(s.rooms.find((r) => r.id === room.id)!.chat!.version + 1)
+    const next = apply(
+      changed,
+      { type: 'chat', roomId: room.id, memberId: 'coder', text: '进度' },
+      'check',
+      7,
+    )
+    expect(next.entries.at(-1)?.memberId).toBe('design')
+  }
+  expect(changed.entries[0]?.status).toBe('stopped')
+  expect(() => apply(changed, { ...group, version: 2 }, 'bad', 8)).toThrow(/项目负责人/)
+})
+
+test('未指定负责人仍可单聊，建群和点名转群须先指定项目负责人', () => {
+  const s = testRoom()
+  s.rooms[0]!.leadId = ''
+  const chat = { type: 'chat' as const, roomId: 'home', memberId: 'coder', text: '请看' }
+  expect(apply(s, chat, 'one', 1).entries[0]?.memberId).toBe('coder')
+  expect(() =>
+    apply(s, { ...chat, mentions: [{ memberId: 'planner', version: 0 }] }, 'two', 2),
+  ).toThrow(/项目负责人/)
+  expect(() =>
+    apply(
+      s,
+      {
+        type: 'setChat',
+        roomId: 'home',
+        memberId: 'planner',
+        participants: ['planner', 'coder'],
+        version: 0,
+      },
+      'three',
+      3,
+    ),
+  ).toThrow(/项目负责人/)
+})
+
+test('旧版自定义群负责人在重新打开数据库时统一到项目负责人，保留记录和单聊，重复启动不再改变版本', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wim-owner-')),
+    file = join(dir, 'db')
+  let db = new SQLiteStore(file)
+  try {
+    let s = another()
+    s.members.push({ ...s.members[1]!, id: 'design' })
+    s.rooms[0]!.chat = { memberId: 'coder', version: 4, participants: ['coder', 'design'] }
+    s.rooms[1]!.chat!.memberId = 'coder'
+    s.entries = [
+      {
+        id: 'old',
+        memberId: 'coder',
+        roomId: 'home',
+        version: 1,
+        createdAt: 1,
+        updatedAt: 2,
+        status: 'done',
+        text: '旧提问',
+        result: '旧记录',
+        error: '',
+        post: { id: 'old', group: true, groupVersion: 4 },
+      },
+    ]
+    db.transact('old', () => ({ ...s, revision: 1 }))
+    for (let i = 0; i < 2; i++) {
+      db.close()
+      db = new SQLiteStore(file)
+      const loaded = db.load()
+      expect(loaded.rooms.find((r) => r.id === 'home')?.chat).toMatchObject({
+        memberId: 'planner',
+        version: 5,
+        joined: { planner: 5, coder: 5, design: 5 },
+      })
+      expect(loaded.rooms.find((r) => r.id === 'second')?.chat?.memberId).toBe('coder')
+      expect(loaded.entries[0]?.result).toBe('旧记录')
+    }
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

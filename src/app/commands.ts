@@ -1,5 +1,5 @@
 import {missingReport} from '../core/task-state.ts'
-import {advanceTask,answerTask,requestsImplementation,implementers,stopBatch} from '../core/group-tasks.ts'
+import {advanceTask,answerTask,retryTask,requestsImplementation,implementers,stopBatch} from '../core/group-tasks.ts'
 import {changeBoard,references} from '../core/board.ts'
 import { audience, configureChat, forgetRecipient, messageEntry, refreshOwner, renameChat, validateApprovals, validateQuote } from '../core/chat.ts'
 import { arrange, discussionId, resumeDiscussion, stopDiscussion } from '../core/discussion.ts'
@@ -229,6 +229,7 @@ export function apply(
     if(implement && !implementers(next,targetRoom,assignees).length) throw Error('请指定可以写入项目的群成员')
     const post = {
       id, group, contact, mentions, quote, approvals,
+      ...(group && targetRoom.chat?.phaseEpoch && { phaseEpoch: targetRoom.chat.phaseEpoch }),
       ...(group && {context:command.context,...references(command,next,targetRoom)}),
       ...(implement && {implementation:{assignees},planVersion:command.planVersion??targetRoom.publication?.version}),
       ...(!contact && !isCoordinator(targetRoom) && {
@@ -288,31 +289,35 @@ export function apply(
       if (mode === 'edit') throw Error('角色或转交范围需重新确认，请编辑后发送')
       if (!command.confirmAccess && retryAccess(entry, state.members, state.entries).length)
         throw Error('请在电脑上确认原消息的执行权限后重试')
-      if (entry.role==='opinion' && entry.status==='stopped') return resumeDiscussion(state,room,entry,id,at)
+      if ((entry.role === 'opinion' || entry.role === 'respond') && entry.status === 'stopped')
+        return resumeDiscussion(state, room, entry, id, at)
       const c = entry.cooperation
       const member = recipient(state.members, entry.memberId)
       return create(entry.memberId, entry.text, {
-        task: entry.task && {...entry.task,help:entry.task.phase==='help'?entry.task.help:undefined,delivery:undefined},
+        task: entry.task && retryTask(entry.task, room),
         actor: entry.actor,
-        post: entry.post?.implementation?{...entry.post,id}:entry.post,
+        post: entry.post?.implementation ? { ...entry.post, id } : entry.post,
         grant: entry.grant,
         direct: entry.direct,
         originId: entry.originId,
-        project: entry.post?.panel && !entry.project ? undefined : messageProject(member, room),
+        project:
+          entry.task?.phase === 'help' || (entry.post?.panel && !entry.project)
+            ? undefined
+            : messageProject(member, room),
         relay: entry.relay,
         role: entry.role,
         reportIds: entry.reportIds,
         cooperation: c
           ? {
-            contact: c.contact,
-            teamEpoch: c.teamEpoch,
-            rootId: c.rootId,
-            workId: c.workId,
-            leadId: c.leadId,
-            workerId: c.workerId,
-            duty: c.duty,
-            phase: c.phase,
-          }
+              contact: c.contact,
+              teamEpoch: c.teamEpoch,
+              rootId: c.rootId,
+              workId: c.workId,
+              leadId: c.leadId,
+              workerId: c.workerId,
+              duty: c.duty,
+              phase: c.phase,
+            }
           : undefined,
       })
     }

@@ -24,13 +24,15 @@ import {
   MessageCircleQuestion,
   CornerDownRight,
   Radio,
+  LoaderCircle,
+  Check,
 } from './icons'
-import { ExecutionDetails } from './ExecutionDetails'
+import { currentActivity, Elapsed, ExecutionDetails } from './ExecutionDetails'
 import { HelpReply } from './HelpReply'
 import { Reply } from './Reply'
 import type { Live } from './live'
 import type { Entry, Member, Status, Room, Quotation } from '../app/public'
-import { type Snapshot, type relaySummary, type relaySummaries, discussionReminder, authorName, needsHelpReply, retryAccess, retryMode } from '../app/public'
+import { canAnswerPeer, type Snapshot, type relaySummary, type relaySummaries, discussionReminder, authorName, needsHelpReply, retryAccess, retryMode } from '../app/public'
 import { Avatar, CopyAction, Dialog, NameLabel, type Dispatch, useAction } from './controls'
 import { MarkedText } from './MarkedText'
 import {
@@ -50,6 +52,48 @@ const labels: Record<Status, string> = {
   done: '已完成',
   failed: '失败',
   unknown: '待核对',
+}
+
+function queueLabel(owner: Entry, member: Member) {
+  const name = authorName(member, owner)
+  return owner.status === 'unknown' ? '等待核对 ' + name + ' 的结果' : '等待 ' + name
+}
+
+function MemberProgress({ entry, live, member, waiting, show }: {
+  entry: Entry
+  live?: Live
+  member: Member
+  waiting?: string
+  show: (id: string, details: boolean) => void
+}) {
+  const { status, startedAt } = entry
+  const name = authorName(member, entry)
+  const running = status === 'running'
+  const action = running ? currentActivity(live)
+    : status === 'queued' && waiting ? waiting
+    : status === 'stopped' && entry.inference?.absent ? (entry.inference.absent === 'timeout' ? '超时缺席' : '已跳过')
+    : labels[status]
+  const count = live?.steps?.length || entry.stepCount
+  const steps = count ? count + ' 步' : ''
+  const label = [name, action, steps].filter(Boolean).join(' · ')
+  return (
+    <button type="button" className="member-progress" data-state={running && live?.permission ? 'permission' : status}
+      aria-label={'查看 ' + name + ' 的执行进度'} aria-description={label} title={label}
+      onClick={() => show(entry.id, true)}>
+      <Avatar member={member} />
+      <strong className="truncate">{name}</strong>
+      <span className="member-activity truncate">
+        {running && !live?.permission && <LoaderCircle size={13} className="spin" />}
+        {status === 'done' && <Check size={14} />}
+        {status === 'queued' && <Clock3 size={13} />}
+        <span className="truncate">{action}</span>
+      </span>
+      <span className="member-stats">
+        {steps && <span>{steps}</span>}
+        {running && startedAt !== undefined && <Elapsed start={startedAt} />}
+      </span>
+    </button>
+  )
 }
 
 const historyPage = 60
@@ -340,6 +384,17 @@ export function Conversation({
   )
   return (
     <div className="feed">
+      {discussions.progress.size > 1 && (
+        <section className="discussion-progress" aria-label="本轮成员进度">
+          {[...discussions.progress.values()].map(entry => {
+            const owner = waits?.get(entry.id)
+            const blocker = owner && members.find(m => m.id === owner.memberId)
+            return <MemberProgress key={entry.id} entry={entry} live={live[entry.id]}
+              member={members.find(m => m.id === entry.memberId)!}
+              waiting={owner && blocker && queueLabel(owner, blocker)} show={showSource} />
+          })}
+        </section>
+      )}
       {waiting && (
         <button className="waiting" onClick={() => locate(room.id, waiting.id)}>
           {members.find(m => m.id === waiting.memberId)?.name} 请求授权
@@ -401,10 +456,11 @@ export function Conversation({
                   ? entry.post.id : undefined}
                 discussionLink={discussions.links.get(entry.id)}
                 asked={discussions.asked.has(entry.id)}
+                recipients={entry.role === 'respond' && entry.post ? discussions.responders.get(entry.post.id) : undefined}
                 outgoing={(entry.role === 'moderate' || entry.role === 'conclude') &&
                   visible[index+1]?.entry.role === 'respond' &&
                   visible[index+1]?.entry.post?.sender?.entryId === entry.id
-                  ? visible[index+1]?.entry : undefined}
+                  ? discussions.responders.get(visible[index+1]!.entry.post!.id) : undefined}
                 attached={entry.role === 'respond' && visible[index-1]?.entry.id === entry.post?.sender?.entryId}
                 source={entry.relay?.phase === 'dispatch'
                   ? byId.get(entry.relay.rootId)
@@ -416,6 +472,7 @@ export function Conversation({
                 onEdit={
                   entry.status === 'stopped' || entry.status === 'failed' ? onEdit : undefined
                 }
+                unblockPeer={canAnswerPeer(entry, snapshot.entries)}
                 retry={retryMode(entry, room, members, snapshot.entries)}
                 access={entry.status === 'stopped' || entry.status === 'failed'
                   ? retryAccess(entry, members, snapshot.entries) : undefined}
@@ -508,12 +565,14 @@ const EntryView = memo(function EntryView({
   deliveries,
   entry,
   retrySource,
+  unblockPeer,
   discussionLink,
   part,
   at,
   asked,
   onCite,
   outgoing,
+  recipients,
   attached,
   trail,
   member,
@@ -542,11 +601,13 @@ const EntryView = memo(function EntryView({
   projectSource?: Entry
   deliveries?: React.ReactNode
   retrySource?: string
+  unblockPeer: boolean
   discussionLink?: {target:string}
   part: 'post' | 'reply' | 'both'
   at: number
   asked: boolean
-  outgoing?: Entry
+  outgoing?: Map<string, Entry>
+  recipients?: Map<string, Entry>
   attached?: boolean
   trail?: Entry[]
   source?: Entry
@@ -580,6 +641,9 @@ const EntryView = memo(function EntryView({
   const ownerMember = owner && members.find((m) => m.id === owner.memberId)
   const delegated = entry.reportTo
   const post = entry.post
+  const addressed = outgoing ?? recipients
+  const tags = addressed && [...addressed.values()].map(e =>
+    '@' + authorName(members.find(m => m.id === e.memberId)!, e)).join(' ')
   const senderMember = post?.sender && members.find(m => m.id === post.sender!.memberId)
   const excerpt = post?.quote && (canOpenQuote ?
     <button className="cited" aria-label="查看引用原文" title={post.quote.text}
@@ -709,7 +773,7 @@ const EntryView = memo(function EntryView({
             {!attached && <div className="entry-heading">
               {senderMember && <Avatar member={senderMember} />}
               <strong>{post.sender.name}</strong>
-              <span className="mention-tag">@{authorName(member,entry)}</span>
+              <span className="mention-tag">{tags ?? '@' + authorName(member,entry)}</span>
             </div>}
             {excerpt}
             <div className="body-text" data-quote-part="text">{text}</div>
@@ -742,7 +806,7 @@ const EntryView = memo(function EntryView({
             {authorName(member, entry)}
           </strong>
           {outgoing ? (
-            <span className="mention-tag">@{authorName(members.find(m=>m.id===outgoing.memberId)!,outgoing)}</span>
+            <span className="mention-tag">{tags}</span>
           ) : discussionLink && entry.role!=='arrange' ? (
             <>
               <span className="message-kind">结论</span>
@@ -772,7 +836,19 @@ const EntryView = memo(function EntryView({
             <span className={'status ' + status}>{label}</span>
           )}
         </div>
-        {entry.task && <div className="task-label"><strong>{entry.task.title}</strong> · {entry.task.help|| (entry.status==='done' && entry.task.delivery?'已交付':entry.task.progress||entry.task.instruction)}</div>}
+        {entry.task && <div className="task-label">
+          <strong>{entry.task.title}</strong> · {entry.task.replyFor
+            ? '答复 ' + entry.task.replyFor.fromTaskKey + ' · ' + entry.task.replyFor.title
+            : entry.task.waitingPeer
+              ? (entry.task.waitingPeer.replyId ? '已收到答复' : '等待同伴答复') +
+                ' · ' + entry.task.waitingPeer.toTaskKey + ' · ' + entry.task.waitingPeer.title
+              : entry.task.help || (entry.status === 'done' && entry.task.delivery ? '已交付' :
+                entry.task.progress || entry.task.instruction)}
+        </div>}
+        {unblockPeer && entry.task?.waitingPeer && (
+          <HelpReply entry={entry} sender={entry.task.waitingPeer.toTaskKey}
+            question={entry.task.waitingPeer.title} dispatch={dispatch} />
+        )}
         {(entry.relay?.held || event?.held) && (
           <div className="shared-update" data-help>
             <ShieldAlert size={15} />
@@ -807,9 +883,7 @@ const EntryView = memo(function EntryView({
                 onClick={() => locate(owner.roomId, owner.id)}
               >
                 <span className="truncate">
-                  {owner.status === 'unknown'
-                    ? '等待核对 ' + ownerMember.name + ' 的结果'
-                    : '等待 ' + ownerMember.name}
+                  {queueLabel(owner, ownerMember)}
                 </span>
                 <ArrowUpRight size={14} />
               </button>

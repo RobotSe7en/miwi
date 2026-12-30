@@ -1,3 +1,4 @@
+import { alignGroupOwners } from './chat.ts'
 import { projectKey } from './labels.ts'
 import { canRetryPanel } from './discussion.ts'
 import type { Cooperation, Entry, Room, Snapshot } from './model.ts'
@@ -85,6 +86,7 @@ export function retryMode(
   const changed = target.persona?.version !== entry.actor?.version
   if (entry.post?.group && (!room.chat?.participants?.includes(entry.memberId) ||
     entry.post.groupVersion !== room.chat.version)) return
+  if (entry.task?.replyFor?.replyId) return
   if (entry.task && entries.find(e=>e.id===entry.task!.batchId)?.status!=='done') return
   if (entry.post?.panel) return canRetryPanel(entry,room,members,entries) ? 'message' : undefined
   if (entry.relay) {
@@ -167,7 +169,7 @@ export function changeTeam(
     const item = e.status === 'queued' ? stop(e, at) : e
     return { ...item, cooperation: { ...e.cooperation!, held: 'assignment' } }
   })
-  return { ...state, rooms, entries }
+  return alignGroupOwners({ ...state, rooms, entries }, at)
 }
 
 export const delegationGuidance =

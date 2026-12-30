@@ -58,9 +58,9 @@ test('项目单聊定案后点名 A，再加 B 仍保留原话、答复及群内
 
 test('换负责人再换回，即使期间无人发言也不恢复原单聊', () => {
   const first = mention(decide(project()), 'A')
-  const change = { type: 'setChat' as const, roomId: 'room', participants: ['owner', 'A'] }
-  const other = apply(first, { ...change, memberId: 'A', version: 1 }, 'swap', 5)
-  const back = apply(other, { ...change, memberId: 'owner', version: 2 }, 'back', 6)
+  const change = { type: 'setLead' as const, roomId: 'room' }
+  const other = apply(first, { ...change, memberId: 'A' }, 'swap', 5)
+  const back = apply(other, { ...change, memberId: 'owner' }, 'back', 6)
   expect(materials(mention(back, 'A'))).toEqual([])
 })
 
@@ -122,4 +122,51 @@ test('已有聊天版本及权限时只承接绑定本次升群的单聊，继�
   expect(materials(first)).toEqual(['按青瓷方案', '已定案'])
   expect(materials(mention(first, 'B'))).toEqual(['按青瓷方案', '已定案'])
   expect(materials(mention(refreshOwner(first, 'owner'), 'A'))).toEqual([])
+})
+
+test('讨论续接首稿，不复用单发或普通转交会话', async () => {
+  const { actorSession } = await import('../src/core/group-memory.ts')
+  const s = mention(project(), 'A')
+  const room = s.rooms[0]!,
+    member = s.members[1]!
+  const first = {
+    ...s.entries[0]!,
+    id: 'one',
+    memberId: member.id,
+    role: 'opinion' as const,
+    status: 'done' as const,
+  }
+  const separate = { ...first, id: 'two', role: 'individual' as const }
+  const next = { ...first, id: 'three' }
+  expect(actorSession(separate, room, member, [first])?.append).toBe(false)
+  expect(
+    actorSession(
+      {
+        ...separate,
+        role: undefined,
+        post: { ...first.post!, sender: { entryId: 'one', memberId: 'owner', name: '主持' } },
+      },
+      room,
+      member,
+      [first],
+    )?.append,
+  ).toBe(false)
+  for (const role of ['opinion', 'respond'] as const)
+    expect(actorSession({ ...next, role }, room, member, [first, separate])?.previous).toBe(first)
+})
+
+test('首轮交接明确列出 sources 可选的数字，消息板 R1 和群消息 M1 不能当成资料编号', async () => {
+  const { arrangementPrompt, readPlan } = await import('../src/app/handoff.ts')
+  const state = mention(project(), 'A')
+  const row = state.entries.at(-1)!
+  const prompt = arrangementPrompt(row, state, undefined, '消息板 v1\nR1 用户要求 库存范围')
+  expect(prompt).toContain('本轮没有可引用的历史资料，sources 必须填 []')
+  const raw = { mode: 'forward', workspace: false, sources: ['R1'] }
+  expect(readPlan(row, state, JSON.stringify(raw))).toBeUndefined()
+  const prior = apply(decide(project()), {
+    ...chat, text: '一起讨论', mentions: ['A', 'B'].map(memberId => ({memberId, version: 0})),
+  }, 'multi', 4)
+  const multi = prior.entries.at(-1)!
+  expect(arrangementPrompt(multi, prior)).toContain('sources 只能从这些数字中选择 [1]')
+  expect(readPlan(multi, prior, JSON.stringify({ ...raw, mode: 'discuss', sources: [2] }))).toBeUndefined()
 })

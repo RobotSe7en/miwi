@@ -53,6 +53,9 @@ async function response(line: string, actions?: ReturnType<typeof leadActions>) 
         inputSchema: input.toJSONSchema(),
         ...((isChatRead(name) ||
           [
+            'read_peer_messages',
+            'read_task',
+            'read_delivery',
             'read_message',
             'read_board',
             'read_plan',

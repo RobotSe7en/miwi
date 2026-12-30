@@ -33,11 +33,22 @@ export function ordinaryChat(entry: Entry) {
 export function awaitingReply(source: string, state: Snapshot) {
   const entry = state.entries.findLast((e) => e.id === source)
   if (!entry || (entry.status !== 'done' && entry.status !== 'running')) return false
+  const { task } = entry
+  if (
+    task &&
+    (task.delivery ||
+      task.phase === 'peer_reply' ||
+      state.entries.some(
+        (e) => e.task?.batchId === task.batchId && e.task.delivery?.integrated && e.status === 'done',
+      ))
+  )
+    return false
   const room = state.rooms.find((r) => r.id === entry.roomId)
   const member = state.members.find((m) => m.id === entry.memberId && !m.archived)
   if (!room || !member || member.persona?.version !== entry.actor?.version) return false
   if (entry.grant && !stillGranted(room, entry.grant)) return false
   if (!entry.post?.group) return ordinaryChat(entry)
+  if ((entry.post.phaseEpoch ?? 0) !== (room.chat?.phaseEpoch ?? 0)) return false
   if ((entry.post.authority ?? 0) !== (room.authority?.seq ?? 0)) return false
   if (!entry.post.panel)
     return (

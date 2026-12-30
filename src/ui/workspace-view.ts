@@ -299,11 +299,25 @@ export function discussionView(entries: Entry[]) {
   const links = new Map<string, { target: string }>()
   const starts = new Map<string, number>()
   const decisions = new Map<string, string>()
+  const responders = new Map<string, Map<string, Entry>>()
+  const progress = new Map<string, Entry>()
+  const current = entries.find(e => e.post?.panel &&
+    (e.role === 'opinion' || e.role === 'individual' || e.role === 'respond') &&
+    (e.status === 'running' || e.status === 'queued' || e.status === 'stopping'))
   const events: ChatLine[] = []
   let group = false
   for (const entry of entries) {
     const post = entry.post
     const root = post?.panel?.rootId
+    // Group by the actual delivery, not by who has begun streaming text.
+    // A retry replaces the same person's status without changing row order.
+    if (current && post?.id === current.post!.id && entry.role === current.role)
+      progress.set(entry.memberId, entry)
+    if (post?.sender && entry.role === 'respond') {
+      const recipients = responders.get(post.id) ?? new Map<string, Entry>()
+      recipients.set(entry.memberId, entry)
+      responders.set(post.id, recipients)
+    }
     const separate = post?.group && entry.role !== 'arrange'
     const utterance = separate && post.id === entry.id && entry.text && (!post.sender || post.panel)
     if (utterance) events.push({entry,part:'post',at:entry.createdAt})
@@ -318,7 +332,7 @@ export function discussionView(entries: Entry[]) {
       links.set(entry.id, { target: root })
     }
   }
-  if (!group) return {lines:events,links,starts,asked}
+  if (!group) return {lines:events,links,starts,asked,progress,responders}
   // Stable ties preserve the committed order of simultaneous events.
   events.sort((a,b)=>a.at-b.at)
   const lines:ChatLine[]=[]
@@ -332,7 +346,7 @@ export function discussionView(entries: Entry[]) {
     if (line.entry.id === line.entry.post?.panel?.rootId) starts.set(line.entry.id,lines.length)
     lines.push(line)
   }
-  return {lines,links,starts,asked}
+  return {lines,links,starts,asked,progress,responders}
 }
 
 export function modelDetails(entry: Entry, model: string) {

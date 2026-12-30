@@ -1,6 +1,6 @@
 import {GroupArchive} from './groups.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { initialSnapshot, modified, removedEntries, type Store, type NativeFact } from '../app/ports.ts'
+import { alignGroupOwners, initialSnapshot, modified, removedEntries, type Store, type NewPeerMessage, type NativeFact } from '../app/ports.ts'
 import type { Command, Entry, Room, Snapshot, Member, ExecutionStep } from '../app/public.ts'
 
 import { columns, tables, boolean, setup, setupChats, schemaVersion } from './schema.ts'
@@ -43,6 +43,16 @@ export class SQLiteStore implements Store {
   private readonly db: DatabaseSync
   private cached?: Snapshot
   private groups: GroupArchive
+  private inTransaction = false
+  peerHeaders(roomId: string, batchId: string, sinceSeq?: number) {
+    return this.groups.peerHeaders(roomId, batchId, sinceSeq)
+  }
+  peerMessages(roomId: string, batchId: string) { return this.groups.peerMessages(roomId, batchId) }
+  peerMessage(roomId: string, id: string) { return this.groups.peerMessage(roomId, id) }
+  savePeerMessage(message: NewPeerMessage, options?: { answerId?: string; supersedeId?: string }) {
+    if (!this.inTransaction) throw Error('同伴消息必须在写事务内保存')
+    return this.groups.savePeerMessage(message, options)
+  }
   board(id:string,version:number){return this.groups.board(id,version)}
   plan(id:string,version:number){return this.groups.plan(id,version)}
   constructor(filename: string) {
@@ -63,6 +73,18 @@ export class SQLiteStore implements Store {
       this.db.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=WAL;')
       setupChats(this.db)
       this.groups=new GroupArchive(this.db,filename)
+      if (version === schemaVersion) {
+        // Older databases allowed a different chair per group. Only persist
+        // changed chats and retired queued deliveries, once, before recovery.
+        this.transaction('BEGIN IMMEDIATE', () => {
+          const previous = this.read()
+          const aligned = alignGroupOwners(previous, Date.now(), true)
+          if (aligned === previous) return previous
+          const next = { ...aligned, revision: previous.revision + 1 }
+          this.save(next, previous)
+          return next
+        })
+      }
     } catch (error) {
       this.db.close()
       throw error
@@ -218,6 +240,7 @@ export class SQLiteStore implements Store {
 
   private transaction(begin: 'BEGIN' | 'BEGIN IMMEDIATE', run: () => Snapshot): Snapshot {
     this.db.exec(begin)
+    this.inTransaction = begin === 'BEGIN IMMEDIATE'
     try {
       const next = run()
       this.db.exec('COMMIT')
@@ -226,6 +249,8 @@ export class SQLiteStore implements Store {
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
+    } finally {
+      this.inTransaction = false
     }
   }
 

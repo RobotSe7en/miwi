@@ -208,8 +208,6 @@ button.recipient:hover { background:var(--hover); }
 .mention-list button { justify-content: flex-start; gap: 9px; width: 100%; padding: 8px 10px; }
 .mention-list button[aria-selected=true] { background: var(--tint); }
 .mention-list button > span.truncate { flex:none; max-width:calc(100% - 76px); }
-.mention-list[data-owner] { width:min(252px,100%); border-radius:18px; }
-.mention-list[data-owner] button > span.truncate { flex:1; max-width:none; text-align:left; }
 .mention-list small { color: var(--muted); margin-left: auto; }
 .mention-list p { padding: 7px; }
 .footer-inner > .failure { margin-bottom: 8px; }

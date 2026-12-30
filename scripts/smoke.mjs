@@ -1,6 +1,6 @@
 import { checkGroupBoard } from './smoke/group-board.mjs'
 import { inProject, shell } from './smoke/session.mjs'
-import { checkChat, checkGroupOwner } from './smoke/chat.mjs'
+import { checkChat, checkGroupOwner, checkParallelDiscussion } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
 import { checkReading } from './smoke/reading.mjs'
 import { checkButtons } from './smoke/buttons.mjs'
@@ -29,6 +29,7 @@ try {
     checkMarkdown,
     checkMemberPicker,
     checkGroupOwner,
+    checkParallelDiscussion,
     checkChat,
     checkGroupBoard,
     checkPermissions,

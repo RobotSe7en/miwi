@@ -19,7 +19,7 @@ export function HelpReply({
   const [open, setOpen] = useState(false)
   const [answer, setAnswer] = useState('')
   const { pending, error, run } = useAction()
-  const title = '回复' + sender
+  const title = entry.task ? '回复解除阻塞' : '回复' + sender
   const close = () => {
     if (!pending) setOpen(false)
   }
@@ -37,7 +37,7 @@ export function HelpReply({
               if (!answer.trim()) return
               void run(async () => {
                 await dispatch({
-                  type: 'answerHelp',
+                  type: entry.task ? 'answerTask' : 'answerHelp',
                   roomId: entry.roomId,
                   entryId: entry.id,
                   version: entry.version,

@@ -159,8 +159,11 @@ test('发送前的排队提示遵循同仓库、同会话、不同账户的实�
   expect(queuedBlockers([later, first], members).has(first.id)).toBe(false)
   expect(messageBlocker([entry], members, room, other)).toBe(entry)
   // A multi-mention first asks the group owner to decide, without taking the project.
-  const group = { ...room, chat: { memberId: other.id,
-    participants: [writer.id,other.id,local.id], version: 1 } }
+  const group = {
+    ...room,
+    leadId: other.id,
+    chat: { memberId: other.id, participants: [writer.id, other.id, local.id], version: 1 },
+  }
   const ownerBusy = { ...later, status: 'running' as const, project: undefined }
   expect(messageBlocker([entry], members, group, writer, [writer,local])).toBeUndefined()
   expect(messageBlocker([ownerBusy], members, group, writer, [writer,local])).toBe(ownerBusy)

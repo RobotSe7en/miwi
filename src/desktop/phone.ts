@@ -84,6 +84,9 @@ export function redact(state: RoomUpdate, roomId: string, includeContacts = fals
         text, result: clean(e.result), error: clean(e.error),
         plan: undefined,
         task:e.task && {...e.task,
+          waitingPeer:e.task.waitingPeer && {...e.task.waitingPeer,title:clean(e.task.waitingPeer.title)},
+          replyFor:e.task.replyFor && {...e.task.replyFor,title:clean(e.task.replyFor.title)},
+          peerAnswer:e.task.peerAnswer && {...e.task.peerAnswer,text:e.task.peerAnswer.text && clean(e.task.peerAnswer.text)},
           title:clean(e.task.title),instruction:clean(e.task.instruction),
           progress:e.task.progress && clean(e.task.progress),help:e.task.help && clean(e.task.help),answer:e.task.answer && clean(e.task.answer),
           workspace:e.task.workspace && {...e.task.workspace,description:e.task.workspace.description && clean(e.task.workspace.description)},
@@ -119,7 +122,7 @@ export function redact(state: RoomUpdate, roomId: string, includeContacts = fals
       }),
     }),
   )
-  return { ...result, members }
+  return { ...result, members, readOnlyDrivers: state.readOnlyDrivers }
 }
 
 function phoneStep(step: ExecutionStep) {

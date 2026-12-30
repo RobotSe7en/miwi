@@ -90,7 +90,7 @@ test('没有仍在连接的客户端时不能保留旧工具入口', async () =>
   }
 })
 
-test('MCP 仅把三种聊天查阅动作声明为本机只读，不扩大委托权限', async () => {
+test('MCP 标注查阅聊天、交付、同伴消息与任务为本机只读，不扩大委托权限', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wim-read-'))
   const bridge = await toolBridge(
     root,
@@ -101,6 +101,10 @@ test('MCP 仅把三种聊天查阅动作声明为本机只读，不扩大委托�
       read: vi.fn(),
     },
     { scope: '当前项目', list: vi.fn(), search: vi.fn(), read: vi.fn() },
+    {
+      scope: 'peer',
+      handlers: { read_task: vi.fn(), read_peer_messages: vi.fn(), ask_peer: vi.fn() },
+    },
   )
   if (!bridge) throw Error('Node 不可用')
   try {
@@ -109,6 +113,9 @@ test('MCP 仅把三种聊天查阅动作声明为本机只读，不扩大委托�
     expect(tools[0].annotations).toBeUndefined()
     const readonly = tools.filter((t: { annotations?: unknown }) => t.annotations)
     expect(readonly.map((t: { name: string }) => t.name)).toEqual([
+      'read_delivery',
+      'read_task',
+      'read_peer_messages',
       'list_project_chats',
       'search_project_messages',
       'read_project_chat',

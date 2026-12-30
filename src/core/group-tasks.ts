@@ -2,7 +2,8 @@ import type { Entry, Member, Post, Room, Snapshot } from './model.ts'
 import type { GroupTask, TaskSpec } from './task-model.ts'
 import { messageEntry } from './chat.ts'
 import { recipient } from './routing.ts'
-import { latestTasks } from './task-state.ts'
+import type { PeerMessage } from './peer-chat.ts'
+import { activePeerReply, batchComplete, canAnswerPeer, latestTasks } from './task-state.ts'
 import { stop } from './turns.ts'
 
 export function requestsImplementation(text: string) {
@@ -33,6 +34,7 @@ function makeTask(
     group: true,
     authority: root.post!.authority,
     groupVersion: root.post!.groupVersion,
+    phaseEpoch: root.post!.phaseEpoch,
     paired: root.post!.paired,
     approvals: root.post!.approvals,
     planVersion: task.planVersion,
@@ -61,8 +63,8 @@ export function dispatchTasks(state: Snapshot, root: Entry, tasks: TaskSpec[], a
     throw Error('方案版本已更新，请用户重新发起')
   const allowed = implementers(state, room, post.implementation.assignees)
   const keys = new Set(tasks.map((t) => t.key))
-  if (keys.size !== tasks.length || keys.has('integrate'))
-    throw Error('任务编号需唯一，integrate 是保留编号')
+  if (keys.size !== tasks.length || ['integrate', 'chair', 'user'].some((key) => keys.has(key)))
+    throw Error('任务编号需唯一，integrate、chair 和 user 是保留编号')
   const ready = new Set<string>()
   while (ready.size < tasks.length) {
     const before = ready.size
@@ -86,6 +88,7 @@ export function dispatchTasks(state: Snapshot, root: Entry, tasks: TaskSpec[], a
         phase: 'work',
         ownerId: root.memberId,
         planVersion: post.planVersion,
+        boardVersion: room.board?.version ?? 0,
         multi,
         baseBranch: base.branch,
         baseHead: base.head,
@@ -106,8 +109,16 @@ export function reportTask(
 ) {
   const row = state.entries.find((r) => r.id === entry.id)
   const task = row?.task
-  if (!row || !task || task.phase === 'help' || row.status !== 'running') throw Error('任务已结束')
-  if (task.delivery || task.help) throw Error('已经报告交付或求助，请结束本轮')
+  if (
+    !row ||
+    !task ||
+    task.phase === 'help' ||
+    task.phase === 'peer_reply' ||
+    row.status !== 'running'
+  )
+    throw Error('任务已结束')
+  if (task.delivery || task.help || task.waitingPeer)
+    throw Error('已经报告交付、求助或提问，请结束本轮')
   if (patch.workspace?.mode === 'isolated' && row.project?.kind === 'folder')
     throw Error('普通目录按顺序实施，请在当前目录工作')
   if (task.workspace?.mode === 'isolated' && patch.workspace?.mode === 'current')
@@ -147,17 +158,105 @@ export function stopBatch(state: Snapshot, batchId: string, at: number) {
   }
 }
 
+function resume(
+  task: GroupTask,
+  room: Room,
+  answer: string | NonNullable<GroupTask['peerAnswer']>,
+): GroupTask {
+  return {
+    ...task,
+    checks: undefined,
+    help: undefined,
+    waitingPeer: undefined,
+    boardVersion: room.board?.version ?? task.boardVersion,
+    answer: typeof answer === 'string' ? answer : undefined,
+    peerAnswer: typeof answer === 'string' ? undefined : answer,
+  }
+}
+
+function resumeAnswered(task: GroupTask, room: Room) {
+  const waiting = task.waitingPeer!
+  return resume(task, room, {
+    messageId: waiting.messageId,
+    replyId: waiting.replyId,
+    fromTaskKey: waiting.answeredBy ?? waiting.toTaskKey,
+  })
+}
+
+export function retryTask(task: GroupTask, room: Room): GroupTask {
+  if (task.waitingPeer?.replyId) return resumeAnswered(task, room)
+  return {
+    ...task,
+    checks: undefined,
+    delivery: undefined,
+    help: task.phase === 'help' ? task.help : undefined,
+  }
+}
+
+export function waitForPeer(state: Snapshot, row: Entry, question: PeerMessage, at: number) {
+  const waitingPeer = {
+    messageId: question.id,
+    title: question.title,
+    toTaskKey: question.toTaskKeys![0]!,
+  }
+  return {
+    ...state,
+    entries: state.entries.map((e) =>
+      e === row ? { ...e, updatedAt: at, task: { ...e.task!, waitingPeer } } : e,
+    ),
+  }
+}
+
+// The reply and the original turn may finish in either order. The second
+// one to finish creates the continuation, in the same write transaction.
+export function acceptPeerAnswer(state: Snapshot, reply: PeerMessage, at: number) {
+  const source = latestTasks(state.entries, reply.batchId).find(
+    (e) => e.roomId === reply.roomId && e.task!.waitingPeer?.messageId === reply.inReplyTo,
+  )
+  if (
+    !source ||
+    !source.task?.waitingPeer ||
+    source.task.waitingPeer.replyId ||
+    (source.status !== 'running' && source.status !== 'done')
+  )
+    throw Error('提问已结束')
+  const waitingPeer = {
+    ...source.task.waitingPeer,
+    replyId: reply.id,
+    answeredBy: reply.fromTaskKey,
+  }
+  const updated = { ...source, task: { ...source.task, waitingPeer }, updatedAt: at }
+  const entries = state.entries.map((e) => {
+    if (e === source) return updated
+    const task = e.task
+    if (
+      task?.batchId !== reply.batchId ||
+      !task.replyFor ||
+      task.replyFor.messageId !== reply.inReplyTo
+    )
+      return e
+    const marked = { ...e, task: { ...task, replyFor: { ...task.replyFor, replyId: reply.id } } }
+    return e.status === 'queued' ? stop(marked, at) : marked
+  })
+  const next = { ...state, entries }
+  return updated.status === 'done' ? advanceTask(next, updated, at) : next
+}
+
 export function advanceTask(state: Snapshot, row: Entry, at: number) {
   if (row.post?.implementation) {
     if (row.status !== 'done') return stopBatch(state, row.id, at)
     return state
   }
   const task = row.task!
-  if (row.status !== 'done') return state
+  // A tool reply commits before its read-only process exits. If the process
+  // then fails, releasing its directory may be the last step before integration.
+  const answered = task.phase === 'peer_reply' && task.replyFor?.replyId
+  if (row.status !== 'done' && !(answered && row.status === 'failed')) return state
   const room = state.rooms.find((r) => r.id === row.roomId)
   const root = state.entries.find((e) => e.id === task.batchId)
   if (
     !root ||
+    root.status !== 'done' ||
     !room?.chat?.participants ||
     room.chat.version !== root.post?.groupVersion ||
     room.chat.memberId !== task.ownerId
@@ -172,19 +271,70 @@ export function advanceTask(state: Snapshot, row: Entry, at: number) {
   if (task.phase === 'help') {
     const source = latest.find((e) => e.task?.workId === task.workId)
     if (!source || !source.task?.help || !row.result.trim()) return state
-    return append(recipient(state.members, source.memberId), {
-      ...source.task,
-      answer: row.result,
-      help: undefined,
-    })
+    return append(recipient(state.members, source.memberId), resume(source.task, room, row.result))
+  }
+  if (task.phase !== 'peer_reply' && !latest.includes(row)) return state
+  if (task.phase !== 'peer_reply' && batchComplete(latest)) {
+    const chat = { ...room.chat, phaseEpoch: (room.chat.phaseEpoch ?? 0) + 1 }
+    return { ...state, rooms: state.rooms.map((r) => (r === room ? { ...room, chat } : r)) }
+  }
+  if (task.waitingPeer?.replyId)
+    return append(recipient(state.members, row.memberId), resumeAnswered(task, room))
+  if (task.phase === 'work') {
+    // A live target may still answer during its own turn. Only dispatch a
+    // separate read-only turn once both original turns have finished.
+    const replies: Entry[] = []
+    for (const source of latest) {
+      const pending = source.task!.waitingPeer
+      if (source.status !== 'done' || !pending || pending.replyId) continue
+      const target = latest.find((e) => e.task!.key === pending.toTaskKey)
+      if (target?.status !== 'done' || (target !== row && source !== row)) continue
+      if (
+        state.entries.some(
+          (e) =>
+            e.task?.batchId === task.batchId && e.task.replyFor?.messageId === pending.messageId,
+        )
+      )
+        continue
+      const reply = makeTask(
+        room,
+        root,
+        recipient(state.members, target.memberId),
+        {
+          ...target.task!,
+          phase: 'peer_reply',
+          dependsOn: undefined,
+          help: undefined,
+          checks: undefined,
+          waitingPeer: undefined,
+          peerAnswer: undefined,
+          answer: undefined,
+          delivery: undefined,
+          replyFor: {
+            messageId: pending.messageId,
+            fromTaskKey: source.task!.key,
+            title: pending.title,
+          },
+        },
+        at,
+        crypto.randomUUID(),
+      )
+      replies.push(reply)
+    }
+    if (replies.length) state = { ...state, entries: [...state.entries, ...replies] }
   }
   if (task.help) {
     if (row.memberId === task.ownerId || task.answer) return state
-    return append(recipient(state.members, task.ownerId), { ...task, phase: 'help' })
+    return append(recipient(state.members, task.ownerId), {
+      ...task,
+      phase: 'help',
+      checks: undefined,
+    })
   }
   if (
     !task.multi ||
     task.phase === 'integrate' ||
+    activePeerReply(state.entries, task.batchId) ||
     latest.some((e) => e.task!.phase === 'integrate' || e.status !== 'done' || !e.task!.delivery)
   )
     return state
@@ -206,6 +356,7 @@ export function advanceTask(state: Snapshot, row: Entry, at: number) {
     baseHead: task.baseHead,
     dirty: task.dirty,
     planVersion: task.planVersion,
+    boardVersion: room.board?.version ?? 0,
     dependsOn: latest.map((e) => e.task!.key),
   })
 }
@@ -223,7 +374,8 @@ export function answerTask(
   const task = source.task
   const root = state.entries.find((e) => e.id === task?.batchId)
   if (
-    !task?.help ||
+    !task ||
+    (!task.help && !canAnswerPeer(source, state.entries)) ||
     source.status !== 'done' ||
     !root ||
     room.chat?.version !== root.post?.groupVersion ||
@@ -238,6 +390,9 @@ export function answerTask(
     throw Error('任务正在处理或已收到答复')
   const actor = recipient(state.members, source.memberId, source.actor?.version ?? 0)
   if (!implementers(state, room).includes(actor)) throw Error('请重新确认成员')
-  const next = makeTask(room, root, actor, { ...task, help: undefined, answer: text }, at, id)
+  const answer = task.waitingPeer
+    ? { messageId: task.waitingPeer.messageId, fromTaskKey: 'user', text }
+    : text
+  const next = makeTask(room, root, actor, resume(task, room, answer), at, id)
   return { ...state, entries: [...state.entries, next] }
 }

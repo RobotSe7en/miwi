@@ -8,6 +8,7 @@ import { claude, ClaudeSessionError } from './claude.ts'
 import { copilot, CopilotSessionError } from './copilot.ts'
 
 export class SdkHarness implements Harness {
+  static readonly readOnlyDrivers = ['claude', 'copilot'] as const
   private readonly copilotProfile: { account?: string } = {}
   constructor(private readonly member: Member) {}
 

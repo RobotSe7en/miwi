@@ -1,14 +1,6 @@
 import { useState } from 'react'
-import { type Member, type Room, labelsFor } from '../app/public'
-import {
-  Avatar,
-  Dialog,
-  Failure,
-  MemberSelect,
-  useAction,
-  useMemberName,
-  type Dispatch,
-} from './controls'
+import { type Member, type Room, labelsFor, projectLeadId } from '../app/public'
+import { Avatar, Dialog, Failure, useAction, useMemberName, type Dispatch } from './controls'
 import { UserRoundPlus } from './icons'
 
 export function ChatTrigger({
@@ -28,7 +20,7 @@ export function ChatTrigger({
         <UserRoundPlus size={18} />
       </button>
     )
-  const owner = participants.find((m) => m.id === room.chat?.memberId)
+  const owner = participants.find((m) => m.id === projectLeadId(room))
   const roster = owner ? [owner, ...participants.filter((m) => m !== owner)] : participants
   const description = owner && '群负责人 ' + owner.name
   return (
@@ -65,61 +57,58 @@ export function ChatMembers({
   const { run, pending, error } = useAction()
   const [original] = useState(room.chat)
   const group = !!original?.participants
+  const owner = members.find((m) => m.id === projectLeadId(room))
   const [selected, setSelected] = useState(
     () =>
       new Set(
-        (original?.participants ?? (current ? [current.id] : [])).filter((id) =>
-          members.some((m) => id === m.id),
+        [projectLeadId(room), ...(original?.participants ?? (current ? [current.id] : []))].filter(
+          (id) => members.some((m) => id === m.id),
         ),
       ),
   )
   const [query, setQuery] = useState('')
-  const [chosen, setChosen] = useState(group ? original?.memberId : current?.id)
   const matches = members.filter((member) =>
     [member.name, ...labelsFor(room, member.id), member.model].some((name) =>
       name?.toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   const short = useMemberName(true)
-  const preferred =
-    current && selected.has(current.id) ? current : members.find((m) => selected.has(m.id))
   const single = group && selected.size === 1
-  const ownerId = single ? undefined : chosen && selected.has(chosen) ? chosen : preferred?.id
   const changed =
     !group ||
-    ownerId !== original?.memberId ||
     selected.size !== original?.participants?.length ||
     original?.participants?.some((id) => !selected.has(id))
-  const valid = !pending && changed && (single || selected.size >= 2) && selected.size <= 64
+  const valid =
+    owner &&
+    selected.has(owner.id) &&
+    !pending &&
+    changed &&
+    (single || selected.size >= 2) &&
+    selected.size <= 64
   return (
     <Dialog title={group ? '群聊成员' : '发起群聊'} onClose={close}>
       <form
         className="chat-members"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!preferred || !valid) return
+          if (!owner || !valid) return
           void run(async () => {
             await dispatch({
               type: 'setChat',
               roomId: room.id,
-              memberId: ownerId ?? preferred.id,
+              memberId: owner.id,
               participants: [...selected],
               version: original?.version ?? 0,
             })
-            saved(members.find((m) => m.id === ownerId) ?? preferred)
+            saved(owner)
           })
         }}
       >
-        <div className="preferences">
-          <MemberSelect
-            title={single ? '收件人' : '群负责人'}
-            members={members.filter((m) => selected.has(m.id))}
-            empty={selected.size ? undefined : '未选择'}
-            disabled={pending || selected.size < 2}
-            value={ownerId ?? preferred?.id ?? ''}
-            onChange={setChosen}
-          />
-        </div>
+        <p className="hint wrap">
+          {owner
+            ? '项目负责人 ' + owner.name + ' 负责本项目的所有群聊。'
+            : '请先在项目设置中指定项目负责人。'}
+        </p>
         {members.length > 7 && (
           <input
             type="search"
@@ -138,6 +127,7 @@ export function ChatMembers({
                 aria-label={member.name}
                 type="checkbox"
                 checked={selected.has(member.id)}
+                disabled={member.id === owner?.id || pending}
                 onChange={(e) => {
                   const next = new Set(selected)
                   if (e.target.checked) next.add(member.id)

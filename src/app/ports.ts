@@ -1,16 +1,26 @@
 import { DEFAULT_COORDINATOR_ID, DEFAULT_COORDINATOR_NAME } from '../core/relay.ts'
 import type { Snapshot, ProjectInfo, ExecutionStep, CheckCounts, ChangeSet, Inference, GroupBoard, PublishedPlan } from './public.ts'
+import type { PeerMessage, NewPeerMessage, PeerHeader } from '../core/peer-chat.ts'
 import type { ResourceHandlers } from './group-input.ts'
+export { alignGroupOwners } from '../core/chat.ts'
 export { referenceFields, resourceInputs, type ResourceHandlers } from './group-input.ts'
 export interface GroupResources {
   scope:string
   chair?:boolean
   handlers:ResourceHandlers
 }
+export type { PeerMessage, NewPeerMessage, PeerHeader, PeerArtifacts, PeerMessageKind, PeerMessageStatus } from '../core/peer-chat.ts'
 export interface GroupRecords {
-  board(roomId:string,version:number):GroupBoard|undefined
-  plan(roomId:string,version:number):PublishedPlan|undefined
-  steps(entryId:string):ExecutionStep[]
+  peerHeaders?(roomId: string, batchId: string, sinceSeq?: number): PeerHeader[]
+  peerMessages(roomId: string, batchId: string): PeerMessage[]
+  peerMessage(roomId: string, id: string): PeerMessage | undefined
+  savePeerMessage(
+    message: NewPeerMessage,
+    options?: { answerId?: string; supersedeId?: string },
+  ): PeerMessage
+  board(roomId: string, version: number): GroupBoard | undefined
+  plan(roomId: string, version: number): PublishedPlan | undefined
+  steps(entryId: string): ExecutionStep[]
 }
 export type { ProjectInfo, ChangeSet } from './public.ts'
 export interface Workspaces {
@@ -115,6 +125,7 @@ export interface SessionMemory {
 }
 
 export interface Coordinator {
+  readonly readOnlyDrivers?: Snapshot['readOnlyDrivers']
   synchronize?(state: Snapshot): void
   run(entry: import('./public.ts').Entry, signal: AbortSignal): Promise<RunReport>
 }
@@ -172,6 +183,7 @@ export interface GroupTools {
   roster: string
   memberIds: string[]
   followupFrom?: 'discussion' | 'response'
+  converge?(input: { memberIds: string[]; text: string; boardRefs: string[]; refs?: string[] }): Promise<string>
   explore?(memberId: string): Promise<string>
   describeCall(name: string, input: unknown): string | undefined
   mention(message: import('./public.ts').References & { memberId: string; text: string; quote?: string; fresh?:boolean }): Promise<string>

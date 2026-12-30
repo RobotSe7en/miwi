@@ -4,7 +4,7 @@ import { latestTasks, taskLabels, taskStatus } from '../core/task-state.ts'
 import { sameGroupScope } from '../core/group-memory.ts'
 import { boardSections } from '../core/board-model.ts'
 
-function boardChanges(board: GroupBoard, before?: GroupBoard) {
+export function boardChanges(board: GroupBoard, before?: GroupBoard) {
   const old = new Map(before?.items.map((item) => [item.id, item]))
   const lines: string[] = []
   if (before?.goal !== board.goal || before?.goalByUser !== board.goalByUser)
@@ -51,7 +51,7 @@ export function chairUpdates(
   entry: Entry,
   state: Snapshot,
   previous: Entry | undefined,
-  records: GroupRecords,
+  records: Pick<GroupRecords, 'board'>,
 ) {
   const room = state.rooms.find((r) => r.id === entry.roomId)!
   const { board, publication } = room
@@ -75,7 +75,9 @@ export function chairUpdates(
       (e) => e.task?.ownerId === entry.memberId && sameGroupScope(e, entry, room),
     ),
   )
+  const latestBatch = tasks.at(-1)?.task?.batchId
   for (const row of tasks) {
+    if (!previous && row.task!.batchId !== latestBatch) continue
     const task = row.task!
     if (
       row.id === entry.id ||
