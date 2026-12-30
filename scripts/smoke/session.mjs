@@ -76,7 +76,7 @@ export async function inProject(browser,test,{empty=false}={}) {
     const origin = 'https://wim.invalid'
     await page.route('**/*',route=>{
       const url = new URL(route.request().url())
-      if (url.origin !== origin || !/^\/(?:index\.html|assets\/[\w.-]+)$/.test(url.pathname))
+      if (url.origin !== origin || !/^\/(?:index\.html|icon-512\.png|assets\/[\w.-]+)$/.test(url.pathname))
         return route.abort()
       return route.fulfill({path:join(dist,'ui',url.pathname)})
     })

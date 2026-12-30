@@ -158,6 +158,8 @@ export async function checkPhone({page:desktop, browser, roomId, dispatch:send, 
     assert.equal(await input.inputValue(),'手机开发私稿')
     await click('展开侧栏')
     await checkSurfaces(page,['aside','.composer','main'])
+    assert.equal(await page.locator('aside .app-mark').evaluate(el=>getComputedStyle(el).filter),
+      'none','深浅主题都保留 wim 图标的原色')
     assert.equal(await page.locator('aside').getByRole('button',{name:'断开连接'}).count(),1,
       '断开连接放在手机菜单里，避免在聊天顶栏误触')
     await checkTouchTargets(page,['断开连接'])

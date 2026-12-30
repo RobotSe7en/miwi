@@ -1,33 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
-  <defs>
-    <linearGradient id="carbon" x1=".12" x2=".77" y1=".04" y2="1">
-      <stop stop-color="#acacac"/><stop offset=".2" stop-color="#4a4a4a"/><stop offset=".43" stop-color="#303030"/>
-      <stop offset=".7" stop-color="#141414"/><stop offset=".91" stop-color="#262626"/><stop offset="1" stop-color="#888888"/>
-    </linearGradient>
-    <linearGradient id="silver" x1=".06" x2=".87" y1=".4" y2=".93">
-      <stop stop-color="#626262"/><stop offset=".26" stop-color="#ababab"/><stop offset=".52" stop-color="#e5e5e5"/>
-      <stop offset=".78" stop-color="#9c9c9c"/><stop offset="1" stop-color="#686868"/>
-    </linearGradient>
-    <linearGradient id="rim" x1=".5" y1="0" x2=".5" y2="1">
-      <stop stop-color="white" stop-opacity=".94"/><stop offset=".28" stop-color="white" stop-opacity=".13"/>
-      <stop offset=".48" stop-color="#0d0d0d" stop-opacity=".24"/><stop offset=".7" stop-color="#dddddd" stop-opacity=".1"/><stop offset="1" stop-color="white" stop-opacity=".73"/>
-    </linearGradient>
-    <path id="track" d="M66 82h43a46 46 0 0 1 0 92H66a46 46 0 0 1 0-92Z"/>
-    <g id="link">
-      <use href="#track" stroke="currentColor" stroke-opacity=".8" stroke-width="28"/>
-      <use href="#track" stroke-width="26"/>
-      <use href="#track" transform="translate(0 -4)" stroke="url(#rim)" stroke-width="14"/>
-      <use href="#track" transform="translate(0 -10)" stroke="url(#rim)" stroke-width="2"/>
-      <path d="M20 126c1-20 18-42 48-42h37" stroke="white" stroke-opacity=".38" stroke-width="3" stroke-linecap="round"/>
-    </g>
-    <clipPath id="over"><path d="M70 52h112v76H70z"/></clipPath>
-  </defs>
-  <g transform="rotate(-38 128 128)">
-    <use href="#link" stroke="url(#carbon)" color="#282828"/>
-    <use href="#link" x="81" stroke="url(#silver)" color="#909090"/>
-    <g clip-path="url(#over)">
-      <path d="M68 87h41q40 0 47 44" stroke="#1b1b1b" stroke-opacity=".17" stroke-width="32"/>
-      <use href="#link" stroke="url(#carbon)" color="#282828"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="520" viewBox="0 0 520 520">
+  <title>wim</title>
+  <path fill="#fc5e01" d="M176 0H344C408 0 433 6 458 21C476 32 488 44 499 62C514 87 520 112 520 176V344C520 408 514 433 499 458C488 476 476 488 458 499C433 514 408 520 344 520H176C112 520 87 514 62 499C44 488 32 476 21 458C6 433 0 408 0 344V176C0 112 6 87 21 62C32 44 44 32 62 21C87 6 112 0 176 0Z"/>
+  <path fill="#121211" stroke="#121211" stroke-width="3" stroke-linejoin="round"
+    d="M114 111H150V130H170V149H190V168H210V187H310V168H330V149H350V130H370V111H406V202H427V221H448V374H422V393H400V412H120V393H98V374H72V221H93V202H114Z"/>
+  <g fill="#f9edda">
+    <rect x="158" y="242" width="30" height="91" rx="6"/>
+    <rect x="332" y="242" width="30" height="91" rx="6"/>
+    <path stroke="#f9edda" stroke-width="6" stroke-linejoin="round"
+      d="M221 318H234V331H241V338H249V332H254V327H266V332H271V338H279V331H286V318H299V337H291V344H284V352H270V345H265V340H255V345H250V352H236V344H229V337H221Z"/>
   </g>
 </svg>

@@ -4,7 +4,6 @@
 .setup > .avatar { width: 32px; height: 32px; }
 .setup > svg { color: var(--muted); }
 .setup .action-row { margin-top: 10px; }
-@media (prefers-color-scheme: dark) { .app-mark { filter: invert(1); } }
 footer { flex: none; padding: 6px var(--gutter) 23px; }
 main[data-starter] footer:not(.expanded) { flex:1.14 0 auto; }
 .footer-inner { container-type: inline-size; width: min(100%, var(--measure)); margin: 0 auto; }

@@ -12,6 +12,7 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "build": "node scripts/build.mjs && vite build",
+    "icons": "node scripts/icons.mjs",
     "start": "pnpm build && electron .",
     "typecheck": "tsc --noEmit",
     "boundaries": "node scripts/boundaries.mjs",

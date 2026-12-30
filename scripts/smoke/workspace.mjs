@@ -15,6 +15,22 @@ function controls(page) {
 
 export async function checkWorkspace({page, root, roomId, dispatch, snapshot, capture, fileChoices}) {
   const {input,click,button}=controls(page)
+  const dock = await page.evaluate(async () => {
+    const icon = new Image()
+    icon.src = '/icon-512.png'
+    await icon.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 64
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(icon,0,0,64,64)
+    const alpha = (x,y) => ctx.getImageData(x,y,1,1).data[3]
+    return {
+      size:[icon.naturalWidth,icon.naturalHeight],
+      edges:[alpha(2,32),alpha(61,32),alpha(32,2),alpha(32,61)],
+      center:alpha(32,32),
+    }
+  })
+  assert.deepEqual(dock,{size:[512,512],edges:[0,0,0,0],center:255},'源码启动的 Dock 图标应有透明的四周留白')
   await click('小维')
   await click('设置')
   await click('角色库')
