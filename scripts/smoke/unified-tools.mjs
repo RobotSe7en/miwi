@@ -2,6 +2,30 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+
+export async function checkAssistantRoles({ page, snapshot, capture }) {
+  const before = await snapshot()
+  await page.getByRole('button', { name: '小维', exact: true }).click()
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.fill('创建独立架构师')
+  await input.press('Enter')
+  const question = page.getByRole('alert').filter({ hasText: 'Codex 架构师' })
+  await question.waitFor()
+  assert.match(await question.innerText(), /完全访问/)
+  assert.deepEqual((await snapshot()).members, before.members)
+  await capture('assistant-role-approval')
+  await question.getByRole('button', { name: '创建并开启', exact: true }).click()
+  await page.getByText('已创建独立架构师', { exact: true }).waitFor()
+  const { rooms, members } = await snapshot()
+  assert.deepEqual(rooms, before.rooms)
+  assert.equal(members.length, before.members.length + 1)
+  const role = members.find((m) => m.name === 'Codex 架构师')
+  assert.equal(role.model, 'fixture')
+  assert.equal(role.persona.effort, 'high')
+  assert.equal(role.persona.approval, 'full_access')
+  assert.equal(role.persona.createdBy, 'installed-codex')
+}
+
 export async function checkUnifiedTools({ page, project, roomId, snapshot, dispatch, capture }) {
   const memberId = 'installed-codex'
   await dispatch({ type: 'setLead', roomId, memberId })

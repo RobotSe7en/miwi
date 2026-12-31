@@ -1,4 +1,4 @@
-import { checkUnifiedTools } from './smoke/unified-tools.mjs'
+import { checkAssistantRoles, checkUnifiedTools } from './smoke/unified-tools.mjs'
 import { checkNote } from './smoke/note.mjs'
 import { inProject, shell } from './smoke/session.mjs'
 import { checkChat, checkGroupOwner, checkParallelDiscussion } from './smoke/chat.mjs'
@@ -21,6 +21,7 @@ const browser = await shell()
 try {
   for (const test of [
     checkNote,
+    checkAssistantRoles,
     checkUnifiedTools,
     checkWelcome,
     checkManualConnection,
