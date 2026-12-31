@@ -550,9 +550,12 @@ export function Workspace({
 
   function newThread(room: Room | undefined) {
     if (!room || isCoordinator(room)) return
-    select(start(room))
-    expand(projectKey(room), true)
-    requestAnimationFrame(() => input.current?.focus())
+    // Focus the new composer before a later shortcut can move focus elsewhere.
+    flushSync(() => {
+      select(start(room))
+      expand(projectKey(room), true)
+    })
+    input.current?.focus()
   }
 
   const dispatchChat: Dispatch = async (command) => {

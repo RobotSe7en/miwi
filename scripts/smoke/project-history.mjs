@@ -66,6 +66,7 @@ export async function checkProjectDraft({ page, roomId, dispatch, project, captu
   })
   await button('在拾光中新建聊天').click()
   await page.locator('header h1').filter({ hasText: '新聊天' }).waitFor()
+  await page.locator('textarea[aria-label=消息]:focus').waitFor()
   const contact = page.locator('.project-person').filter({ hasText: 'Codex' })
   const main = button('项目聊天')
   await main.waitFor()
@@ -81,8 +82,16 @@ export async function checkProjectDraft({ page, roomId, dispatch, project, captu
   await search.press('Enter')
   assert.equal(await input.inputValue(), '留给项目负责人的内容')
   await button('收件人 Antigravity').waitFor()
-  await button('在拾光中新建聊天').click()
+  await page.evaluate(async () => {
+    window.deliver(['room:shortcut', 'newThread'])
+    window.deliver(['room:shortcut', 'search'])
+    await new Promise(requestAnimationFrame)
+  })
   await page.locator('header h1').filter({ hasText: '新聊天' }).waitFor()
+  assert.ok(
+    await search.evaluate((el) => el === document.activeElement),
+    '新建聊天后立即搜索，焦点应留在搜索框',
+  )
   await contact.click()
   await page.locator('#entry-' + source).waitFor()
   assert.equal(await input.inputValue(), '')
