@@ -204,11 +204,8 @@ export function Composer({
     setMenu(undefined)
     if (query) {
       const binding = insertMention(draft, query, member)
-      onChange({ ...draft, text: binding.text, mentions: binding.mentions })
-      const element = input.current
-      requestAnimationFrame(() => {
-        if (element?.value === binding.text) element.setSelectionRange(binding.caret, binding.caret)
-      })
+      flushSync(() => onChange({ ...draft, text: binding.text, mentions: binding.mentions }))
+      input.current?.setSelectionRange(binding.caret, binding.caret)
     } else if (menu === 'role') onPick(member)
     input.current?.focus()
   }

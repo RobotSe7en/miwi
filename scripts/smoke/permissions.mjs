@@ -32,9 +32,18 @@ export async function checkPermissions({page,capture,snapshot}) {
   await page.locator('article[data-status=done]').first().waitFor()
   assert.equal((await snapshot()).entries[0].approvals[0].approval,'default')
   await input.pressSequentially('@Co')
+  // Select all immediately after Tab commits the mention, before the next paint.
+  await input.evaluate(el=>{
+    document.addEventListener('keydown',()=>queueMicrotask(()=>el.select()),{once:true})
+  })
   await input.press('Tab')
   assert.match(await page.locator('.compose-routing .recipient').innerText(), /Codex/)
-  await input.fill('')
+  const selected=await input.evaluate(async el=>{
+    await new Promise(requestAnimationFrame)
+    return el.value.slice(el.selectionStart,el.selectionEnd)
+  })
+  assert.equal(selected,'@Codex ','点名后立即全选，选区应保留到下一帧')
+  await input.press('Backspace')
   await button('收件人 Antigravity').waitFor()
   await button('执行权限 Antigravity Request Review').waitFor()
   await input.pressSequentially('@Co')
