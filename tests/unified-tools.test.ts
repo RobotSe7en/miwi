@@ -64,6 +64,50 @@ function setup(options: Partial<Entry> = {}, origin = room) {
   }
 }
 const role = { action: 'create_role', baseMemberId: 'one', name: '审阅', instructions: '审核' }
+const assistant: Room = {
+  id: 'coordinator',
+  kind: 'assistant',
+  name: '助理',
+  createdAt: 0,
+  leadId: 'one',
+  authoritySeq: 0,
+  chatVersion: 1,
+  coordinated: [],
+}
+const catalog = {
+  models: [
+    { id: 'first', label: 'First', efforts: ['low'] },
+    { id: 'chosen', label: 'Chosen', efforts: ['high'] },
+  ],
+  current: 'chosen',
+  approvals: [
+    { id: 'user', label: '请求批准' },
+    { id: 'full_access', label: '完全访问' },
+  ],
+}
+
+test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建独立角色', async (id) => {
+  const f = setup({}, { ...assistant, id })
+  f.state.members = members.map((m) => ({ ...m, model: undefined }))
+  f.models.mockResolvedValue(catalog)
+  const created = await f.call('manage_member', role)
+  expect(created).toMatchObject({ model: 'chosen', provider: 'codex', createdBy: 'one' })
+  expect(f.state.members.at(-1)?.model).toBe('chosen')
+  const { memberId } = created
+  for (const change of [
+    { action: 'update_role', memberId, instructions: '改写', expectedVersion: 1 },
+    { action: 'add_to_project', memberId, chatId: 'other' },
+    { action: 'remove_from_project', memberId: 'two', chatId: 'other' },
+  ])
+    await expect(f.call('manage_member', change)).rejects.toThrow(ToolInputError)
+  await expect(
+    f.call('send_message', { chatId: 'other', to: ['two'], text: '派发' }),
+  ).rejects.toThrow(ToolInputError)
+  expect(f.state.rooms[1]?.team).toEqual(room.team)
+  expect(f.state.entries).toHaveLength(1)
+  expect(f.models).toHaveBeenCalledOnce()
+})
+
 test('8 个静态工具，同一轮创建角色、加入项目、创建群聊和盲审等待', async () => {
   const f = setup()
   expect(definitions.map((t) => t.name).sort()).toEqual([
