@@ -98,7 +98,7 @@ function RoleForm({
               version: member.persona?.version ?? 0,
               name: name.trim(),
               instructions: instructions.trim(),
-              model: picker.model,
+              model: picker.model || undefined,
               effort: picker.effort,
               approval: picker.approval,
             })

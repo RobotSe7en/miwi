@@ -435,7 +435,7 @@ test('刷新分支后同仓库的标题和本次执行记录跟随实际分支�
   const project = await workspace.inspect(root)
   const base = { ...initialSnapshot().rooms[0]!, project }
   const elsewhere = { ...base, id: 'other', project: { ...project, root: root + '-elsewhere' } }
-  const done = {
+  const done = {sessionKey:'test',depth:0,authoritySeq:0,readOnly:false,
     id: 'old',
     memberId: 'a',
     roomId: base.id,

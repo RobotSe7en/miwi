@@ -12,7 +12,7 @@ export function ChatTrigger({
   members: Member[]
   open: () => void
 }) {
-  const ids = room.chat?.participants
+  const ids = room.participants
   const participants = ids?.flatMap((id) => members.find((m) => m.id === id) ?? [])
   if (!participants)
     return (
@@ -55,7 +55,7 @@ export function ChatMembers({
   saved: (member: Member) => void
 }) {
   const { run, pending, error } = useAction()
-  const [original] = useState(room.chat)
+  const [original] = useState(room)
   const group = !!original?.participants
   const owner = members.find((m) => m.id === projectLeadId(room))
   const [selected, setSelected] = useState(
@@ -98,7 +98,7 @@ export function ChatMembers({
               roomId: room.id,
               memberId: owner.id,
               participants: [...selected],
-              version: original?.version ?? 0,
+              version: original.chatVersion ?? 0,
             })
             saved(owner)
           })

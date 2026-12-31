@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
-import { call, firstRecipient, leadTurn, participantTurn } from './cooperation.mjs'
+import { sendProject, call, review } from './tools.mjs'
 
 const [driver, mode] = process.argv.slice(2)
 
@@ -28,13 +28,6 @@ async function holdReview() {
   for (let i = 0; i < 400 && !existsSync('.finish-' + driver); i++) await sleep(25)
 }
 
-function coordinate(text) {
-  const {指定成员:members, 用户原话:question}=JSON.parse(text.split('\n\n').at(-1))
-  return JSON.stringify({
-    mode:members.length===1?'forward':question.includes('请分别回答')?'separate':'discuss',
-    workspace:true,context:'只按用户给出的权限范围处理'
-  })
-}
 const out = (data) => process.stdout.write(JSON.stringify(data) + '\n')
 const sessionId = 'ea14148d-59fb-4ce0-86d1-98bbc7b644ca'
 const first = mode === 'auto' ? '已收到权限矩阵。' : '第一行\u2028'
@@ -153,6 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode === 'mcp') assert.equal(p.config.mcp_servers.wim.command, '/tool')
       reply({
         thread: { id: sessionId },
+        model: p.model,
         ...(mode === 'auto' && {
           model: p.model === 'compact' ? 'compact' : 'fixture',
           approvalsReviewer: 'auto_review',
@@ -166,13 +160,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.ok(!('sandboxPolicy' in p))
       for (const key of ['approvalPolicy', 'approvalsReviewer']) assert.equal(p[key],access?.[key])
       if (p.input[0].text.includes('请核对这个方案。')) assert.equal(access?.sandbox.type,'dangerFullAccess')
-      if (!p.input[0].text.startsWith('你是群负责人。现在只负责交接') && p.input[0].text.includes('请分别回答')) {
+      if (p.input[0].text.includes('请分别回答')) {
         assert.equal(access?.approvalsReviewer,p.input[0].text.includes('按群聊设置') ? 'user' : 'auto_review')
-        assert.equal(access?.sandbox.type,'workspaceWrite')
+        assert.equal(access?.sandbox.type,p.input[0].text.includes('独立只读评审')?'readOnly':'workspaceWrite')
       }
       if (mode === 'auto') {
         if (p.input[0].text.includes('按方案实施'))
-          assert.match(p.input[0].text, /引用的原文[\s\S]*权限矩阵/)
+          assert.match(p.input[0].text, /引用原文[\s\S]*权限矩阵/)
         if (p.input[0].text.startsWith('你的角色是「开发」')) assert.equal(p.effort, 'high')
         if (p.input[0].text.startsWith('你的角色是「评审」')) assert.equal(p.effort, 'low')
       }
@@ -191,30 +185,29 @@ for await (const line of createInterface({ input: process.stdin })) {
         notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
         continue
       }
-      if (mode === 'auto' && p.input[0].text.startsWith('你是群负责人。现在只负责交接')) {
-        assert.ok(bridge)
-        const text = coordinate(p.input[0].text)
-        notify('item/completed', { item: { type: 'agentMessage', text, id: 'answer' } })
-        notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
-        continue
-      }
-      if (mode === 'auto' && p.input[0].text.includes('跨项目恢复'))
-        call(bridge, 'send_to_project', { projectId: firstRecipient(bridge, 'send_to_project'), text: '等待中止' })
-      if (mode === 'auto' && p.input[0].text.includes('跨项目回传验证'))
-        call(bridge, 'send_to_project', { projectId: firstRecipient(bridge, 'send_to_project'), memberId: 'installed-codex', text: '执行后回传' })
-      if (mode === 'dispatch' || (mode === 'auto' && p.input[0].text.includes('跨项目验证')))
-        call(bridge, 'send_to_project', { projectId: firstRecipient(bridge, 'send_to_project'), text: '检查项目' })
-      if (mode === 'auto' && p.input[0].text.includes('协作回归')) {
-        const text = participantTurn(p.input[0].text, bridge, resumed)
-        if (text === '执行过程私有。') {
-          for (const tool of ['update_plan', 'publish_progress', 'read_delivery', 'request_help'])
-            notify('item/completed', {
-              item: { type: 'mcpToolCall', status: 'completed', id: tool, tool },
-            })
+      if(mode==='dispatch')sendProject(bridge,'检查项目')
+      if(mode==='auto'){
+        const prompt=p.input[0].text
+        let text=review(bridge,prompt)
+        if(prompt.includes('独立验收请求')){
+          assert.match(prompt,/逐项核对授权范围/)
+          assert.match(prompt,/独立只读评审/)
+          assert.equal(access.sandbox.type,'readOnly')
+          assert.equal(resumed,false)
+          assert.deepEqual(JSON.parse(call(bridge,'read_chat',{})).entries,[])
+          const name=prompt.match(/评估([甲乙丙])/)[1]
+          const marker='.review-retry'
+          if(name==='丙'||(name==='乙'&&!existsSync(marker))){
+            notify('turn/completed',{turn:{id:codexTurn,status:'failed',error:{message:'离线评估失败'}}})
+            continue
+          }
+          text='独立结论'+name
         }
-        notify('item/completed', { item: { type: 'agentMessage', text, id: 'answer' } })
-        notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
-        continue
+        if(text){
+          notify('item/completed',{item:{type:'agentMessage',text,id:'answer'}})
+          notify('turn/completed',{turn:{id:codexTurn,status:'completed'}})
+          continue
+        }
       }
       if (mode === 'auto') {
         const item = (method, fields) => notify('item/' + method, { item: fields })
@@ -251,7 +244,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         })
         item('started', { id: 'test', type: 'commandExecution', command: 'node --test' })
         if (p.input[0].text.includes('检查这个范围')) {
-          assert.equal(JSON.parse(p.input[0].text.split('\n').at(-1)).用户附带的引用, '查看、编辑')
+          assert.match(p.input[0].text,/引用原文\n查看、编辑\n/)
           assert.doesNotMatch(p.input[0].text,/区分查看|和管理权限/)
           notify('item/commandExecution/outputDelta',{itemId:'test',delta:'准备检查'})
           notify('item/commandExecution/outputDelta',{itemId:'test',delta:'权限\n'})
@@ -398,16 +391,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (m.method === 'session/prompt') {
       pendingPrompt = m.id
       if (mode === 'dispatch')
-        call(bridge, 'send_to_project', { projectId: firstRecipient(bridge, 'send_to_project'), text: '检查项目' })
+        sendProject(bridge,'检查项目')
       const prompt = p.prompt[0].text
-      if (mode === 'team' && prompt.startsWith('你是群负责人。现在只负责交接')) {
-        assert.ok(bridge)
-        chunk(coordinate(prompt))
-        reply({stopReason:'end_turn'})
-        continue
-      }
-      // A prior request in the owner's inbox must not drive this turn.
-      const text = prompt.includes('本群已完成的交流，') ? prompt.split('\n\n').at(-1) : prompt
+      const text=prompt
       const permissionTest = mode === 'team' && text.includes('离线授权检查')
       if (mode === 'team' && !permissionTest) {
         if (/请分别回答，先讨论权限范围|先讨论完整方案/.test(text)) {
@@ -418,59 +404,21 @@ for await (const line of createInterface({ input: process.stdin })) {
           ]) out({ method: 'session/update', params: {
             sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: 'one', content },
           } })
-          if (text.includes('核对并行进度') && text.includes('这是讨论的第一轮')) await holdReview()
+          if (text.includes('核对并行进度')) await holdReview()
         }
         if (text.includes('先讨论 Markdown 预览')) {
           chunk(markdown)
           reply({stopReason:'end_turn'})
           continue
         }
-        if (text.includes('找出提到验收时间的聊天')) {
-          const matches=JSON.parse(call(bridge,'search_project_messages',{query:'验收'}))
-          assert.ok(matches.hits.length>=2)
-          chunk('我找到了提及验收时间的几条消息。')
-          reply({stopReason:'end_turn'})
-          continue
-        }
-        if (text.includes('之前和 Codex 商量过的验收时间')) {
-          const list = JSON.parse(call(bridge, 'list_project_chats', {}))
-          const source = list.chats.find(c => c.kind === '单聊' && c.participants.includes('Codex'))
+        if (text.includes('之前和 Codex 商量过的验收时间')||text.includes('找出提到验收时间的聊天')) {
+          const list = JSON.parse(call(bridge,'list_chats',{}))
+          const source = list.chats.find(c=>c.kind==='dm'&&c.participants.includes('installed-codex'))
           assert.ok(source)
-          const { hits } = JSON.parse(call(bridge, 'search_project_messages', { query: '周五上午' }))
-          assert.equal(hits.length, 1)
-          const { chatId, at } = hits[0]
-          assert.equal(chatId, source.chatId)
-          const original = JSON.parse(call(bridge, 'read_project_chat', { chatId, at }))
-          assert.ok(original.lines.some(line => line.text.includes('周五上午十点')))
+          const {entries}=JSON.parse(call(bridge,'read_chat',{chatId:source.chatId,query:'周五上午'}))
+          assert.ok(entries.some(e=>e.text.includes('周五上午十点')))
           chunk('你和 Codex 确认的验收时间是周五上午十点。')
           reply({stopReason:'end_turn'})
-          continue
-        }
-        if (text.includes('你是本次讨论的群负责人')) {
-          assert.match(text,/查看、编辑和管理权限/)
-          assert.match(text,/逐项检查/)
-          chunk('先明确查看权限，再核对编辑权限。')
-          reply({stopReason:'end_turn'})
-          continue
-        }
-        if (text.includes('协作回归')) {
-          const result = leadTurn(text, bridge)
-          if (result === '标题保留版本号。') {
-            out({
-              method: 'session/update',
-              params: {
-                sessionId,
-                update: {
-                  sessionUpdate: 'tool_call',
-                  toolCallId: 'reply',
-                  title: 'MCP Tool answer_help',
-                  status: 'completed',
-                },
-              },
-            })
-          }
-          chunk(result)
-          reply({ stopReason: 'end_turn' })
           continue
         }
         for (const status of ['in_progress', 'completed'])
@@ -491,35 +439,16 @@ for await (const line of createInterface({ input: process.stdin })) {
           chunk('正在核对角色。')
           continue
         }
-        if (text.includes('请让执行成员') || text.includes('单独确认冻结日期')) {
+        if (text.includes('请根据以下答复继续处理原请求')) {
+          assert.ok(bridge)
+          assert.match(text,/逐项检查|用户答复/)
+          chunk('已汇总 Codex 的核对结果。')
+        } else if (text.includes('请让执行成员') || text.includes('单独确认冻结日期')) {
           const clarify = text.includes('单独确认冻结日期')
           const program = process.argv[4]
           assert.equal(bridge.args[0], program)
-          const input = [
-            { id: 1, method: 'tools/list' },
-            {
-              id: 2,
-              method: 'tools/call',
-              params: clarify ? {
-                name: 'ask_user',
-                arguments: { question: '周五是否冻结？' },
-              } : {
-                name: 'send_to_agent',
-                arguments: { text: '核对角色矩阵', memberId: 'Codex' },
-              },
-            },
-          ]
-            .map((v) => JSON.stringify({ ...v, jsonrpc: '2.0' }) + '\n')
-            .join('')
-          const [list, call] = execFileSync(process.execPath, [program, bridge.args[1]], {
-            input,
-            encoding: 'utf8',
-          })
-            .trim()
-            .split('\n')
-            .map((v) => JSON.parse(v).result)
-          assert.match(list.tools[0].description, /Codex/)
-          assert.ok(!call.isError)
+          if(clarify)call(bridge,'ask_user',{question:'周五是否冻结？'})
+          else call(bridge,'send_message',{text:'核对角色矩阵',to:['installed-codex'],waitForReply:true})
           chunk(clarify ? '等待确认。' : '已请 Codex 核对角色。')
         } else if (text.includes('按群聊设置，请分别回答')) {
           assert.equal(currentMode,'auto')
@@ -533,10 +462,6 @@ for await (const line of createInterface({ input: process.stdin })) {
         } else if (text.includes('请分别回答')) {
           assert.equal(currentMode, 'auto')
           chunk('建议先明确权限范围。')
-        } else if (text.includes('汇总进展')) {
-          assert.equal(bridge, undefined)
-          assert.match(text, /逐项检查/)
-          chunk('已汇总 Codex 的核对结果。')
         } else {
           assert.match(text, /先讨论/)
           chunk('按角色建立权限矩阵，区分查看、编辑和管理权限。')

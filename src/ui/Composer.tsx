@@ -41,7 +41,6 @@ type Props = {
   permissions: PermissionRow[]
   onPermission: PickPermission
   draft: Draft
-  direct: boolean
   contact?: boolean
   toGroup: boolean
   projectRoomId?: string
@@ -69,7 +68,6 @@ export function Composer({
   groupOwner,
   draft,
   quoteSource,
-  direct,
   contact,
   toGroup,
   projectRoomId,
@@ -91,10 +89,10 @@ export function Composer({
   const { pending, run, error } = useAction()
   const composing = useRef(false)
   const master = isCoordinator(room)
-  const missingOwner = !contact && room.chat?.participants && !groupOwner
-  const fixed = master ? recipient : (groupOwner ?? mentioned)
+  const missingOwner = !contact && room.participants && !groupOwner
+  const fixed = master ? recipient : (mentioned ?? groupOwner)
   const displayed = fixed ?? recipient
-  const destinationLabel = groupOwner ? '群负责人' : toGroup ? '群聊' : ''
+  const destinationLabel = groupOwner && !mentioned ? '群负责人' : toGroup ? '群聊' : ''
   const fixedName = fixed && [destinationLabel, fixed.name].filter(Boolean).join(' ')
   const stopping = useAction()
   const [stopId, setStopId] = useState<string>()
@@ -116,7 +114,7 @@ export function Composer({
   const quotedMember = quoteSource && members.find((m) => m.id === quoteSource.memberId)
   const quotedName =
     quote?.part === 'text'
-      ? (quoteSource?.post?.sender?.name ?? '我')
+      ? (quoteSource?.sender?.name ?? '我')
       : quoteSource && quotedMember
         ? authorName(quotedMember, quoteSource)
         : quoteSource?.actor?.name
@@ -206,11 +204,8 @@ export function Composer({
     setMenu(undefined)
     if (query) {
       const binding = insertMention(draft, query, member)
-      onChange({ ...draft, text: binding.text, mentions: binding.mentions })
-      const element = input.current
-      requestAnimationFrame(() => {
-        if (element?.value === binding.text) element.setSelectionRange(binding.caret, binding.caret)
-      })
+      flushSync(() => onChange({ ...draft, text: binding.text, mentions: binding.mentions }))
+      input.current?.setSelectionRange(binding.caret, binding.caret)
     } else if (menu === 'role') onPick(member)
     input.current?.focus()
   }
@@ -226,12 +221,8 @@ export function Composer({
   const addressed = draft.mentions?.length
     ? [...new Set(draft.mentions.map((m) => text.slice(m.start, m.end)))].join('、')
     : recipient?.name
-  const toNames =
-    groupOwner && draft.mentions?.length
-      ? addressed + '，由' + groupOwner.name + '协调'
-      : toGroup
-        ? '群聊中的 ' + addressed
-        : addressed
+  const toNames = addressed
+  const multiple = new Set(draft.mentions?.map((m) => m.memberId)).size >= 2
   const canSend =
     !!(recipient || draft.mentions?.length) &&
     drafting &&
@@ -242,14 +233,7 @@ export function Composer({
 
   function send() {
     if (!canSend || query) return
-    const command = chatSubmission(
-      room,
-      recipient,
-      direct,
-      draft,
-      contact,
-      explicitApprovals(permissions),
-    )
+    const command = chatSubmission(room, recipient, draft, contact, explicitApprovals(permissions))
     if (!command) return
     const editor = input.current
     void run(async () => {
@@ -311,15 +295,6 @@ export function Composer({
             if (!e.currentTarget.contains(e.relatedTarget)) setMenu(undefined)
           }}
         >
-          {(draft.refs||draft.boardRefs||draft.planVersion) && <div className="group-citations">
-            {(['refs','boardRefs'] as const).flatMap(field=>draft[field]?.map(id=>
-              <button key={id} aria-label={'移除引用 '+id} onClick={()=>{
-                const next=draft[field]?.filter(ref=>ref!==id)
-                onChange({...draft,[field]:next?.length?next:undefined,...(field==='boardRefs'&&!next?.length?{boardVersion:undefined}:{})})
-              }}>{id} ×</button>)??[])}
-            {draft.planVersion && <button aria-label="移除方案引用" onClick={()=>onChange({...draft,planVersion:undefined,section:undefined})}>
-              方案 v{draft.planVersion}{draft.section?' · '+draft.section:''} ×</button>}
-          </div>}
           {open && (
             <div
               ref={list}
@@ -429,7 +404,7 @@ export function Composer({
                   text.slice(query.start + 1, query.end) === matches[0]?.member.name
                 ) {
                   e.preventDefault()
-                  pick(matches[0].member)
+                  pick(matches[0]!.member)
                   return
                 }
                 if (open && e.key === 'Tab' && !e.shiftKey && matches[cursor]) {
@@ -476,6 +451,18 @@ export function Composer({
             data-busy-draft={(!!active.length && drafting) || undefined}
           >
             <div className="compose-routing">
+              {multiple && !window.room.mobile && (
+                <button
+                  className="delivery-mode"
+                  type="button"
+                  aria-pressed={!!draft.allowWrite}
+                  disabled={!room.project || pending || window.room.mobile}
+                  title="独立只读会隔离各成员的回复，允许修改会按工作区排队"
+                  onClick={() => onChange({ ...draft, allowWrite: !draft.allowWrite })}
+                >
+                  {draft.allowWrite ? '允许修改' : '独立只读'}
+                </button>
+              )}
               {!window.room.mobile && room.project && (
                 <button
                   className="icon"

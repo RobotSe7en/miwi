@@ -137,6 +137,8 @@ export const codex: Protocol = (wire, member, job) => {
   const questions = approvals(job?.onPermission)
   function begin(id: string, name?: string) {
     if (!job || !id || (resume && id !== resume)) return wire.fail('Codex 未恢复指定会话')
+    if (member.model && member.model !== name)
+      return wire.fail('Codex 返回的模型与所选模型不符，消息未发送')
     threadId = id
     model = name
     job.onNative?.({ sessionId: id, state: 'inProgress' })
@@ -217,11 +219,10 @@ export const codex: Protocol = (wire, member, job) => {
             !schema.properties || typeof schema.properties !== 'object' ||
             Array.isArray(schema.properties) || Object.keys(schema.properties).length ||
             Object.keys(schema).some(k => k !== 'type' && k !== 'properties')) return answer(false)
-          const tools = job.coordination ?? job.participation ?? job.group
-          const action = leadActions(tools, job.projectChats,job.resources).find(t => t.name === meta.tool_name)
+          const action = leadActions(job.tools).find(t => t.name === meta.tool_name)
           const input = action?.input.safeParse(meta.tool_params)
           if (!action || !input?.success) return answer(false)
-          const label = permissionLabel(job.coordination ?? job.group, action.name, input.data, job.projectChats)
+          const label = permissionLabel(job.tools, action.name, input.data)
           questions.present(id,p.itemId,label,answer)
           return
         }
@@ -297,8 +298,6 @@ export const codex: Protocol = (wire, member, job) => {
           r.sandbox?.type !== (job.readOnly?'readOnly':full ? 'dangerFullAccess' : 'workspaceWrite') ||
           (policy.approvalsReviewer !== undefined && r.approvalsReviewer !== policy.approvalsReviewer)
         )) return wire.fail('Codex 未采用所选审批方式，消息未发送')
-        if (member.model && r.model && member.model !== r.model)
-          return wire.fail('Codex 返回的模型与所选模型不符，消息未发送')
         if (r.thread.status?.type === 'active') return wire.fail('Codex 会话仍在运行，消息未发送')
         begin(r.thread.id, r.model)
       } else if (id === 4) {

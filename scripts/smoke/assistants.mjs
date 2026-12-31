@@ -68,7 +68,7 @@ export async function checkAssistants({
   await button('小禾设置').waitFor()
   assert.equal(await input.inputValue(), '')
   await input.fill('小禾的草稿')
-  const assistants = async () => (await snapshot()).rooms.filter((r) => r.kind === 'coordinator')
+  const assistants = async () => (await snapshot()).rooms.filter((r) => r.kind === 'assistant')
   const all = await assistants()
   assert.deepEqual(
     all.map((r) => r.name),
@@ -430,7 +430,7 @@ export async function checkAssistants({
   await click('新建助理')
   await name.fill('项目草稿')
   const kept = (await snapshot()).rooms.find(
-    (r) => r.kind !== 'coordinator' && r.name !== '验证工程',
+    (r) => r.kind !== 'assistant' && r.name !== '验证工程',
   )
   const keep = role('checkbox', '协调 ' + kept.name)
   await keep.check()

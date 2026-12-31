@@ -26,7 +26,6 @@ export async function claude(
   // Ask for display summaries without changing the model's thinking budget.
   const summarized = job.publicActivity && !/claude-3[-.]/i.test(model ?? '')
   const inputs = new Map<number, { id: string; json: string }>()
-  const tools = job.coordination ?? job.participation ?? job.group
   const { effort } = job
   if (
     effort !== undefined &&
@@ -37,7 +36,7 @@ export async function claude(
     effort !== 'max'
   )
     throw Error('Claude 不支持该思考强度')
-  const actions = leadActions(tools, job.projectChats,job.resources)
+  const actions = leadActions(job.tools)
   const readTools = ['Read', 'Grep', 'Glob']
   const servers = actions.length
     ? {
@@ -94,7 +93,7 @@ export async function claude(
           .join(' · ')
         const allowed = await job.onPermission?.(
           wim
-            ? permissionLabel(job.coordination ?? job.group, name.slice('mcp__wim__'.length), input, job.projectChats)
+            ? permissionLabel(job.tools, name.slice('mcp__wim__'.length), input)
             : 'Claude Code · ' + name + (detail ? '\n' + detail : ''),
         )
         return allowed

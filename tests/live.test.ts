@@ -53,7 +53,7 @@ test('成员配置返回成员列表，绑定角色不修改之前的消息', ()
 test('归档成员保留历史且不能再接收消息，按账号与成员区分', () => {
   const first = apply(
     state(),
-    { type: 'chat', roomId: 'home', memberId: 'user', text: '独立讨论', direct: true },
+    { type: 'chat', roomId: 'home', memberId: 'user', text: '独立讨论' },
     'case',
     2,
   )
@@ -63,7 +63,7 @@ test('归档成员保留历史且不能再接收消息，按账号与成员区�
     'archive',
     3,
   )
-  expect(last.entries[0]?.direct).toBe(true)
+  expect(last.entries[0]?.text).toBe('独立讨论')
   expect(() =>
     apply(last, { type: 'chat', roomId: 'home', memberId: 'user', text: 'test' }, 'new', 4),
   ).toThrow()
@@ -118,7 +118,7 @@ test('发送前的排队提示遵循同仓库、同会话、不同账户的实�
   const account = { ...writer, id: 'd', home: '/other' }
   const members = [writer, other, local, account]
   const room = { ...base.rooms[0]!, project: info }
-  const entry = {
+  const entry = {sessionKey:'test',depth:0,authoritySeq:0,readOnly:false,
     text: '后续消息',
     roomId: 'other',
     project: info,
@@ -158,15 +158,15 @@ test('发送前的排队提示遵循同仓库、同会话、不同账户的实�
   expect(queuedBlockers([later, first], members).get(later.id)).toBe(first)
   expect(queuedBlockers([later, first], members).has(first.id)).toBe(false)
   expect(messageBlocker([entry], members, room, other)).toBe(entry)
-  // A multi-mention first asks the group owner to decide, without taking the project.
+
   const group = {
     ...room,
     leadId: other.id,
-    chat: { memberId: other.id, participants: [writer.id, other.id, local.id], version: 1 },
+    kind:'group' as const,participants: [writer.id, other.id, local.id], chatVersion: 1,
   }
   const ownerBusy = { ...later, status: 'running' as const, project: undefined }
-  expect(messageBlocker([entry], members, group, writer, [writer,local])).toBeUndefined()
-  expect(messageBlocker([ownerBusy], members, group, writer, [writer,local])).toBe(ownerBusy)
+  expect(messageBlocker([entry], members, group, writer, [writer,local])).toBe(entry)
+  expect(messageBlocker([ownerBusy], members, group, writer, [writer,local])).toBeUndefined()
   expect(messageBlocker([entry], members, group, writer, [local])).toBeUndefined()
   expect(messageBlocker([entry], members, group, writer, [other])).toBe(entry)
   expect(messageBlocker([entry], members, room, local)).toBeUndefined()

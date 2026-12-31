@@ -1,5 +1,6 @@
 import { projectLeadId, teamIds } from './team.ts'
-import { approvalProvider, checkApproval } from './approval.ts'
+import { approvalProvider, checkApproval, clonedApproval } from './approval.ts'
+import { busy } from './turns.ts'
 import type { Entry, Member, Snapshot } from './model.ts'
 
 // A structured recipient is mandatory. Text, including @ mentions, is opaque.
@@ -15,12 +16,16 @@ export function normalizeMemberName(name: string) {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
-export function memberNameProblem(members: Member[], raw: string, exceptId?: string): string | undefined {
+export function memberNameProblem(
+  members: Member[],
+  raw: string,
+  exceptId?: string,
+): string | undefined {
   if (!raw.trim()) return '请输入成员名称'
   if (raw.trim().length > 56) return '名称不能超过 56 个字符'
   if (/[@|\r\n\t]/.test(raw)) return '名称不能包含 @、竖线或换行'
   const key = normalizeMemberName(raw)
-  if (members.some(m => !m.archived && m.id !== exceptId && normalizeMemberName(m.name) === key))
+  if (members.some((m) => !m.archived && m.id !== exceptId && normalizeMemberName(m.name) === key))
     return '已有同名成员，请使用不同的显示名'
 }
 
@@ -45,6 +50,14 @@ export function authorName(member: Member, entry: Entry) {
   return entry.actor?.name ?? member.persona?.originalName ?? member.name
 }
 
+export function checkModel(model?: string) {
+  if (
+    model !== undefined &&
+    (!model.trim() || /(?:^|[^a-z0-9])(?:router|auto|luna)(?:$|[^a-z0-9])/i.test(model))
+  )
+    throw Error('请指定明确的模型，禁止自动路由或降级')
+}
+
 export function savePersona(
   state: Snapshot,
   profile: {
@@ -57,12 +70,17 @@ export function savePersona(
     approval?: string
   },
   newId?: string,
+  createdBy?: string,
 ): Snapshot {
   const { memberId: from, name, instructions } = profile
   const base = recipient(state.members, from, profile.version)
-  const model = (profile.model ?? base.model) || undefined
+  const model = profile.model ?? base.model
+  checkModel(model)
   const effort = (profile.effort ?? base.persona?.effort) || undefined
-  const approval = (newId ? profile.approval : profile.approval ?? base.persona?.approval) || undefined
+  const approval =
+    createdBy && newId
+      ? clonedApproval(base)
+      : (newId ? profile.approval : (profile.approval ?? base.persona?.approval)) || undefined
   checkApproval(approvalProvider(base), approval)
   if (base.driver === 'local' && (!model || model.toLowerCase().includes('cloud')))
     throw Error('请选择已安装的本机模型')
@@ -87,6 +105,7 @@ export function savePersona(
     model,
     persona: {
       instructions,
+      createdBy: newId ? createdBy : base.persona?.createdBy,
       effort,
       approval,
       version: newId ? 1 : (base.persona?.version ?? 0) + 1,
@@ -100,33 +119,18 @@ export function savePersona(
 }
 
 export function inUse(state: Snapshot, id: string) {
-  const activeRoots = new Set(state.entries.flatMap(e =>
-    e.cooperation && ['queued', 'running', 'stopping', 'unknown'].includes(e.status)
-      ? [e.cooperation.rootId] : []))
-  return state.entries.some(
-    (e) =>
-      (e.memberId === id ||
-        e.post?.panel?.ownerId === id ||
-        e.post?.panel?.invited.some(m => m.memberId === id) ||
-        e.reportTo === id ||
-        e.relay?.masterLeadId === id ||
-        e.relay?.targetMemberId === id ||
-        e.cooperation?.workerId === id ||
-        e.cooperation?.leadId === id) &&
-      (['queued', 'running', 'stopping', 'unknown'].includes(e.status) ||
-        (!!e.relay && activeRoots.has(e.id))),
-  )
+  return state.entries.some((e) => e.memberId === id && busy(e, state.entries))
 }
 
 export function assignmentRooms(rooms: Snapshot['rooms'], roleIds: string[]) {
-  return rooms.filter(room => {
+  return rooms.filter((room) => {
     const assigned = teamIds(room)
     return roleIds.some((id) => assigned.has(id) || projectLeadId(room) === id)
   })
 }
 
-export function retire(state: Snapshot, id: string, version:number) {
-  const target = recipient(state.members, id,version)
+export function retire(state: Snapshot, id: string, version: number) {
+  const target = recipient(state.members, id, version)
   if (assignmentRooms(state.rooms, [id]).length)
     throw new Error('成员仍在项目中担任角色或负责跨项目协调，请先更换')
   if (inUse(state, id)) {

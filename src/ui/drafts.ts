@@ -1,21 +1,17 @@
-import type { Command, Member, Post, Quotation, References, Room } from '../app/public'
-import {
-  projectLeadId,
-  groupVersion,
-  isCoordinator,
-  leavesContact,
-  teamIds,
-} from '../app/public.ts'
+import type { Command, Member, Entry, Quotation, Room } from '../app/public'
+import { projectLeadId, isCoordinator, teamIds } from '../app/public.ts'
 import type { Mention } from './mentions'
 
-export type Draft = References & {
+export type Draft = {
+  allowWrite?: boolean
   text: string
   quote?: Quotation
   mentions?: Mention[]
-  groupVersion?: number
+  chatVersion?: number
   recipientId?: string
   recipientVersion?: number
   assigned?: boolean
+  confirmedJoins?: string[]
 }
 export type Address = { focus?: string; selected?: string }
 export type ComposeState = {
@@ -27,22 +23,25 @@ export function draftKey(roomId: string, id: string) {
   return roomId + '\0' + id
 }
 
-export function forgetChat(state: ComposeState, roomId: string, contactId: string | undefined, removed: Set<string>) {
+export function forgetChat(state: ComposeState, rooms: Set<string>, removed: Set<string>) {
   const drafts = { ...state.drafts }
-  delete drafts[draftKey(roomId,contactId ?? '')]
-  for (const [key,draft] of Object.entries(drafts)) {
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (rooms.has(key.split('\0', 1)[0]!)) {
+      delete drafts[key]
+      continue
+    }
     if (!draft.quote || !removed.has(draft.quote.entryId)) continue
-    const {quote,...rest} = draft
+    const { quote, ...rest } = draft
     if (hasDraft(rest)) drafts[key] = rest
     else delete drafts[key]
   }
   const addresses = { ...state.addresses }
-  if (addresses[roomId]?.focus === contactId) delete addresses[roomId]
-  return {drafts,addresses}
+  for (const id of rooms) delete addresses[id]
+  return { drafts, addresses }
 }
 
 export function hasDraft(draft?: Draft) {
-  return !!(draft?.text || draft?.quote || draft?.refs || draft?.boardRefs || draft?.planVersion)
+  return !!(draft?.text || draft?.quote)
 }
 
 export function draftSlots(drafts: ComposeState['drafts']) {
@@ -52,23 +51,13 @@ export function draftSlots(drafts: ComposeState['drafts']) {
 export function draftIndicators(slots: Set<string>, editing: string) {
   const rooms = new Set<string>()
   const main = new Set<string>()
-  const contacts = new Map<string, Set<string>>()
   for (const slot of slots) {
-    const split = slot.indexOf('\0')
-    const room = slot.slice(0, split)
+    const room = slot.slice(0, slot.indexOf('\0'))
     if (slot !== editing) rooms.add(room)
-    const member = slot.slice(split + 1)
-    if (!member) {
-      main.add(room)
-      continue
-    }
-    const ids = contacts.get(room) ?? new Set<string>()
-    ids.add(member)
-    contacts.set(room, ids)
+    if (slot.endsWith('\0')) main.add(room)
   }
   return {
     main,
-    contacts,
     hasDrafts: slots.size > 0,
     draftRooms: [...rooms],
     hasSlotDraft(roomId: string, memberId: string) {
@@ -95,9 +84,7 @@ export function destination(room: Room, address: Address = {}) {
     return { id: room.leadId, key: draftKey(room.id, room.leadId), direct: false }
   const id =
     address.focus ??
-    (room.chat?.participants
-      ? projectLeadId(room)
-      : (address.selected ?? room.chat?.memberId ?? room.leadId))
+    (room.participants ? projectLeadId(room) : (address.selected ?? room.dmMemberId ?? room.leadId))
   const direct = id !== room.leadId
   return { id, key: draftKey(room.id, address.focus ?? ''), direct }
 }
@@ -106,10 +93,10 @@ function version(member?: Member) {
   return member?.persona?.version ?? 0
 }
 
-function needsGroupVersion(room: Room, draft: Draft, recipient?: Member, contact = false) {
+function needsChatVersion(room: Room, draft: Draft, recipient?: Member, contact = false) {
   return contact
-    ? leavesContact(recipient?.id, draft.mentions)
-    : !!(room.chat?.participants || draft.mentions?.length || draft.groupVersion !== undefined)
+    ? !!draft.mentions?.some((m) => m.memberId !== recipient?.id)
+    : !!(room.participants || draft.mentions?.length || draft.chatVersion !== undefined)
 }
 
 export function editDraft(
@@ -121,8 +108,9 @@ export function editDraft(
   if (!hasDraft(draft)) return { text: '' }
   return {
     ...draft,
-    groupVersion: needsGroupVersion(room, draft, member, contact)
-      ? (draft.groupVersion ?? groupVersion(room))
+    allowWrite: multipleRecipients(draft) ? draft.allowWrite : undefined,
+    chatVersion: needsChatVersion(room, draft, member, contact)
+      ? (draft.chatVersion ?? room.chatVersion)
       : undefined,
     recipientId: draft.recipientId ?? member?.id,
     recipientVersion: draft.recipientVersion ?? version(member),
@@ -138,6 +126,18 @@ export function updateDraft(
   next: Draft,
 ): ComposeState {
   const drafts = { ...state.drafts }
+  const previous = drafts[key]?.mentions
+  if (
+    next.allowWrite &&
+    (!multipleRecipients(next) ||
+      previous?.length !== next.mentions?.length ||
+      previous?.some(
+        (m, i) =>
+          m.memberId !== next.mentions?.[i]?.memberId || m.version !== next.mentions?.[i]?.version,
+      ))
+  ) {
+    next = { ...next, allowWrite: undefined }
+  }
   if (hasDraft(next)) drafts[key] = editDraft(room, member, next, !!state.addresses[room.id]?.focus)
   else delete drafts[key]
   return { ...state, drafts }
@@ -186,10 +186,9 @@ export function hasMessage(draft: Draft) {
 export function chatSubmission(
   room: Room,
   recipient: Member | undefined,
-  direct: boolean,
   draft: Draft,
   contact = false,
-  approvals?: Post['approvals'],
+  approvals?: Entry['approvals'],
 ): Extract<Command, { type: 'chat' }> | undefined {
   if (!hasMessage(draft)) return
   const mentions = draft.mentions?.length
@@ -201,20 +200,16 @@ export function chatSubmission(
     type: 'chat',
     roomId: room.id,
     memberId: id,
-    direct,
     text: draft.text,
-    contact: contact || undefined,
     recipientVersion: recipient
       ? (draft.recipientVersion ?? version(recipient))
       : mentions?.[0]?.version,
     mentions,
     ...(approvals && { approvals }),
     quote: draft.quote,
-    ...(draft.refs && {refs:draft.refs}),
-    ...(draft.boardRefs && {boardRefs:draft.boardRefs,boardVersion:draft.boardVersion}),
-    ...(draft.planVersion && {planVersion:draft.planVersion,section:draft.section}),
-    groupVersion: needsGroupVersion(room, draft, recipient, contact)
-      ? (draft.groupVersion ?? groupVersion(room))
+    allowWrite: multipleRecipients(draft) && draft.allowWrite ? true : undefined,
+    chatVersion: needsChatVersion(room, draft, recipient, contact)
+      ? (draft.chatVersion ?? room.chatVersion)
       : undefined,
   }
 }
@@ -266,7 +261,7 @@ export function reconcileAddress(
   if (
     !members.some((m) => m.id === id && !m.archived) ||
     (teamIds(before).has(id) && !teamIds(room).has(id)) ||
-    (!address.focus && room.chat?.participants && !room.chat.participants.includes(id))
+    (!address.focus && room.participants && !room.participants.includes(id))
   )
     return address.focus || address.selected ? {} : address
   return address
@@ -282,13 +277,13 @@ export function draftBlocker(
   const selected = member?.id ?? draft.mentions?.[0]?.memberId
   if (
     !projectLeadId(room) &&
-    ((!contact && room.chat?.participants) || draft.mentions?.some((m) => m.memberId !== selected))
+    ((!contact && room.participants) || draft.mentions?.some((m) => m.memberId !== selected))
   )
     return '请先在项目设置中指定项目负责人再发起群聊'
   if ((!member || member.archived) && !draft.mentions?.length) return '收件人已不可用'
   if (draft.assigned && member && !teamIds(room).has(member.id))
     return '分工已更改，收件人已移出项目'
-  if (!contact && member && room.chat?.participants && !room.chat.participants.includes(member.id))
+  if (!contact && member && room.participants && !room.participants.includes(member.id))
     return '请重新选择群聊成员'
   if (!members) return
   for (const token of draft.mentions ?? []) {
@@ -308,12 +303,13 @@ export function draftProblem(
   const reason = draftBlocker(draft, room, member, members, contact)
   if (reason) return reason
   if (
-    needsGroupVersion(room, draft, member, contact) &&
-    draft.groupVersion !== undefined &&
-    draft.groupVersion !== groupVersion(room)
+    needsChatVersion(room, draft, member, contact) &&
+    draft.chatVersion !== undefined &&
+    draft.chatVersion !== room.chatVersion
   ) {
-    const joining = draft.mentions?.find((m) => !room.chat?.participants?.includes(m.memberId))
-    if (joining && !contact && !multipleRecipients(draft)) {
+    const joining =
+      !contact && draft.mentions?.find((m) => !room.participants?.includes(m.memberId))
+    if (joining && !multipleRecipients(draft)) {
       const name = members?.find((m) => m.id === joining.memberId)?.name || '点名的成员'
       return '群成员已变更，发送会将' + name + '加入群聊，请确认'
     }
@@ -333,6 +329,16 @@ export function draftProblem(
     )
   )
     return '点名的角色已更新，请确认后再发送'
+  if (room.participants && !contact) {
+    const joining = draft.mentions?.filter(
+      (m) =>
+        !room.participants!.includes(m.memberId) && !draft.confirmedJoins?.includes(m.memberId),
+    )
+    if (joining?.length) {
+      const names = [...new Set(joining.map((m) => draft.text.slice(m.start + 1, m.end)))]
+      return '发送会将' + names.join('、') + '加入群聊，请确认'
+    }
+  }
 }
 
 export function confirmDraftVersions(
@@ -347,7 +353,8 @@ export function confirmDraftVersions(
     ...draft,
     recipientId: member?.id,
     recipientVersion: version(member),
-    groupVersion: needsGroupVersion(room, draft, member, contact) ? groupVersion(room) : undefined,
+    confirmedJoins: room.participants && draft.mentions?.map((m) => m.memberId),
+    chatVersion: needsChatVersion(room, draft, member, contact) ? room.chatVersion : undefined,
     mentions: members
       ? draft.mentions?.map((token) => ({
           ...token,

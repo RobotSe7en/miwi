@@ -32,23 +32,23 @@ export function firstSentence(text: string) {
   return title
 }
 
-export function threadQuestion(entry: Pick<Entry,'text'|'post'>) {
+export function threadQuestion(entry: Pick<Entry,'text'|'mentions'>) {
   let start = 0
   // Only discard a leading run of bound recipients, never an email address,
   // pasted code or an inline reference which is part of the actual subject.
-  for (const span of entry.post?.mentions ?? []) {
+  for (const span of entry.mentions ?? []) {
     if (entry.text.slice(start,span.start).trim()) break
     start = span.end
   }
   return entry.text.slice(start).trimStart() || entry.text
 }
 
-export function threadTopic(entry: Pick<Entry,'text'|'post'>) {
+export function threadTopic(entry: Pick<Entry,'text'|'mentions'>) {
   return firstSentence(threadQuestion(entry))
 }
 
 export function projectKey(room: Room) {
-  return room.project?.root ?? room.chat?.projectId ?? room.id
+  return room.projectKey ?? room.project?.root ?? room.id
 }
 
 // A local name may change without moving files or creating a new chat.
@@ -63,7 +63,7 @@ export function sanitizeRosterText(value: string) {
 export function projectLabels(rooms: Room[]): Map<string, string> {
   const projects = new Map<string, Pick<Room, 'id' | 'createdAt' | 'name' | 'project'>>()
   for (const room of rooms) {
-    if (room.kind === 'coordinator') continue
+    if (room.kind === 'assistant') continue
     const key = projectKey(room)
     const current = projects.get(key)
     if (current) {
@@ -125,7 +125,7 @@ export function coordinatorProjectLabels(allRooms: Room[], targets: Room[]) {
   for (const [key, label] of uiLabels)
     if (!targetKeys.has(key)) used.add(sanitizeRosterText(label))
   for (const room of allRooms)
-    if (!room.project && room.kind !== 'coordinator' && !targetKeys.has(projectKey(room)))
+    if (!room.project && room.kind !== 'assistant' && !targetKeys.has(projectKey(room)))
       used.add(sanitizeRosterText(room.name))
   const reserved = new Set(shortened.values())
   for (const [key, base] of [...shortened].sort(([a],[b]) => a < b ? -1 : 1)) {

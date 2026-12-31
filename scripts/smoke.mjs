@@ -1,4 +1,5 @@
-import { checkGroupBoard } from './smoke/group-board.mjs'
+import { checkUnifiedTools } from './smoke/unified-tools.mjs'
+import { checkNote } from './smoke/note.mjs'
 import { inProject, shell } from './smoke/session.mjs'
 import { checkChat, checkGroupOwner, checkParallelDiscussion } from './smoke/chat.mjs'
 import { checkExecution } from './smoke/execution.mjs'
@@ -8,9 +9,8 @@ import { checkEmptyChat, checkProjectDraft, checkProjectHistory } from './smoke/
 import { checkPermissions } from './smoke/permissions.mjs'
 import { checkProviders } from './smoke/providers.mjs'
 import { checkAssistants } from './smoke/assistants.mjs'
-import { checkCollaboration, checkRelay, checkWorkspace } from './smoke/workspace.mjs'
+import { checkWorkspace } from './smoke/workspace.mjs'
 import { checkManualConnection, checkWelcome, checkNavigation } from './smoke/navigation.mjs'
-import { checkRelayLines } from './check-relay-lines.mjs'
 import { checkProjectControls } from './smoke/project-controls.mjs'
 import { checkMentionLayout, checkMemberPicker } from './smoke/mentions.mjs'
 import { checkMarkdown } from './smoke/markdown.mjs'
@@ -20,6 +20,8 @@ import { checkChatOrder, checkChatActions, checkChatDeletion, checkDirectoryless
 const browser = await shell()
 try {
   for (const test of [
+    checkNote,
+    checkUnifiedTools,
     checkWelcome,
     checkManualConnection,
     checkProjectControls,
@@ -31,7 +33,6 @@ try {
     checkGroupOwner,
     checkParallelDiscussion,
     checkChat,
-    checkGroupBoard,
     checkPermissions,
     checkExecution,
     checkReading,
@@ -39,9 +40,6 @@ try {
     checkProjectHistory,
     checkProjectDraft,
     checkEmptyChat,
-    checkCollaboration,
-    checkRelay,
-    checkRelayLines,
     checkWorkspace,
     checkChatOrder,
     checkChatActions,

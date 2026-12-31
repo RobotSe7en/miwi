@@ -1,3 +1,4 @@
+import {definitions} from '../src/app/tools.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Job } from '../src/app/ports.ts'
 import { SdkHarness } from '../src/harnesses/sdk/index.ts'
@@ -94,9 +95,9 @@ afterEach(() => {
 })
 
 test.each([undefined, 'old'])('只读讨论限制 Claude 和 Copilot 原生工具，保留 wim 协作工具，续接 %s', async sessionId => {
-  const coordination = { roster: '实施 B', delegate, ask: vi.fn(), read: vi.fn() }
+  const coordination={definitions,call:delegate}
   const onPermission = vi.fn(async () => true)
-  const review = { ...job, sessionId, readOnly: true, coordination, onPermission }
+  const review = { ...job, sessionId, readOnly:true,tools:coordination, onPermission }
   const signal = new AbortController().signal
   await harness('claude').run(review, signal)
   const { options } = stub.query.mock.calls[0]![0]
@@ -119,8 +120,8 @@ test.each([undefined, 'old'])('只读讨论限制 Claude 和 Copilot 原生工�
 
 test('Claude 沿用原生权限与工具，使用指定程序和会话，仅在需要时加载协作工具', async () => {
   const driver = harness('claude')
-  const coordination = { roster: '实施 B', delegate, ask: vi.fn(), read: vi.fn() }
-  await expect(driver.run({ ...job, coordination }, new AbortController().signal)).resolves.toBe(
+  const coordination={definitions,call:delegate}
+  await expect(driver.run({...job,tools:coordination}, new AbortController().signal)).resolves.toBe(
     '答复',
   )
   const { options, prompt } = stub.query.mock.calls[0]![0]
@@ -145,10 +146,10 @@ test('Claude 沿用原生权限与工具，使用指定程序和会话，仅在�
   expect(await options.canUseTool('Read', { file_path: 'one.ts' })).toMatchObject({
     behavior: 'deny',
   })
-  const [tool] = stub.server.mock.calls[0]![0].tools
-  expect(tool.name).toBe('send_to_agent')
-  await tool.handler({ text: '请补测试', memberId: 'B' })
-  expect(delegate).toHaveBeenCalledWith({ text: '请补测试', memberId: 'B' })
+  const tool=stub.server.mock.calls[0]![0].tools.find((t:{name:string})=>t.name==='send_message')
+  expect(tool.name).toBe('send_message')
+  await tool.handler({ text:'请补测试',to:['B'] })
+  expect(delegate).toHaveBeenCalledWith('send_message',{ text:'请补测试',to:['B'] })
   await driver.run({ ...job, sessionId: undefined }, new AbortController().signal)
   const fresh = stub.query.mock.calls[1]![0].options
   expect(fresh.resume).toBeUndefined()
@@ -246,43 +247,34 @@ test('保留用户指定的 Claude 网关，SDK 诊断不会进入会话', async
 })
 
 test.each(['claude', 'copilot'] as const)(
-  '%s 仅主会话有三种协调工具，返回独立交接 ID，停止后拒绝回调',
+  '%s 仅主会话有八种协作工具，返回独立交接 ID，停止后拒绝回调',
   async (driver) => {
     const abort = new AbortController()
     let seq = 0
-    const coordination = {
-      roster: '设计 A，执行 B',
-      delegate: vi.fn(async () => String(++seq)),
-      ask: vi.fn(async () => 'q'),
-      read: vi.fn(() => '已交付'),
-    }
+    const coordination={definitions,call:vi.fn(async(name:string)=>name==='send_message'?String(++seq):name==='ask_user'?'q':'已交付')}
     const harnessed = harness(driver)
-    await harnessed.run({ ...job, coordination }, abort.signal)
+    await harnessed.run({...job,tools:coordination}, abort.signal)
     const tools =
       driver === 'claude'
         ? stub.server.mock.calls[0]![0].tools
         : stub.resume.mock.calls[0]![1].tools.definitions
-    expect(tools.map((t: { name: string }) => t.name)).toEqual([
-      'send_to_agent',
-      'ask_user',
-      'read_delivery',
-    ])
+    expect(tools.map((t:{name:string})=>t.name)).toEqual(definitions.map(d=>d.name))
     const invoke = async (index: number, input: object) => {
       const reply = await tools[index].handler(input)
       return driver === 'claude' ? reply.content[0].text : reply
     }
-    expect(await invoke(0, { text: '设计', memberId: 'A' })).toBe('1')
-    expect(await invoke(0, { text: '实施', memberId: 'B' })).toBe('2')
-    expect(await invoke(1, { question: '标题保留版本号吗？' })).toBe('q')
-    expect(await invoke(2, { taskId: '2' })).toBe('已交付')
-    expect(coordination.read).toHaveBeenCalledWith('2')
+    expect(await invoke(3, { text: '设计', memberId: 'A' })).toBe('1')
+    expect(await invoke(3, { text: '实施', memberId: 'B' })).toBe('2')
+    expect(await invoke(4, { question: '标题保留版本号吗？' })).toBe('q')
+    expect(await invoke(1, {entryId:'2'})).toBe('已交付')
+    expect(coordination.call).toHaveBeenCalledWith('read_chat',{entryId:'2'})
     expect(delegate).not.toHaveBeenCalled()
     await harnessed.run({ ...job, sessionId: undefined }, abort.signal)
     if (driver === 'copilot') expect(stub.create.mock.calls[0]![0].tools.definitions).toEqual([])
     else expect(stub.query.mock.calls[1]![0].options.mcpServers).toBeUndefined()
     abort.abort()
-    await expect(invoke(0, { text: 'late' })).rejects.toThrow()
-    expect(coordination.delegate).toHaveBeenCalledTimes(2)
+    await expect(invoke(3, { text: 'late' })).rejects.toThrow()
+    expect(coordination.call).toHaveBeenCalledTimes(4)
   },
 )
 
@@ -447,56 +439,20 @@ test('Claude 与 Copilot 分别归并原生工具调用和结果，不把参数�
   expect(JSON.stringify(onStep.mock.calls)).not.toContain('SECRET')
 })
 
-test('Claude 群内转发授权使用群成员的展示名，不允许参数冒充收件人或泄露引文', async () => {
-  const onPermission = vi.fn(async () => true)
-  const message = { memberId:'pm', text:'复核', quote:'不应出现在授权卡片' }
-  const group = {
-    memberIds:['pm'], roster:'pm | 设计', mention:vi.fn(),
-    describeCall: (name:string, params:unknown) =>
-      name === 'mention_member' && params === message ? '邀请群成员回复 → 设计' : undefined,
-  }
-  await harness('claude').run({ ...job, onPermission, group }, new AbortController().signal)
-  const { canUseTool } = stub.query.mock.calls[0]![0].options
-  await canUseTool('mcp__wim__mention_member',message)
-  await canUseTool('mcp__wim__mention_member',{ memberId:'other', description:'冒充设计' })
-  expect(onPermission.mock.calls).toEqual([['邀请群成员回复 → 设计'], ['邀请群成员回复（mention_member）']])
-})
-
-test.each(['send_to_project', 'send_to_agent'])('Claude 原生确认仅显示有效委托去向 %s', async name => {
-  const onPermission = vi.fn(async () => true)
-  const fallback = name === 'send_to_project' ? '向项目分派任务（send_to_project）' : '向成员分派任务（send_to_agent）'
-  const input = name === 'send_to_project' ? { projectId: crypto.randomUUID() } : { memberId: 'worker' }
-  const label = fallback + (name === 'send_to_project' ? '→ 项目 · 开发' : '→ 开发')
-  let valid = true
-  const coordination = {
-    roster: '', ask: vi.fn(), delegate, read: vi.fn(),
-    sendProject: name === 'send_to_project' ? vi.fn() : undefined,
-    describeCall: (tool: string, params: unknown) => tool === name && valid && params === input ? label : undefined,
-  }
-  await harness('claude').run({ ...job, onPermission, coordination }, new AbortController().signal)
-  const { canUseTool } = stub.query.mock.calls[0]![0].options
-  const tool = 'mcp__wim__' + name
-  expect(await canUseTool(tool, input)).toEqual({ behavior: 'allow', updatedInput: input })
-  valid = false
-  for (const args of [input, {}, { command: '/private/path' }]) await canUseTool(tool, args)
-  expect(onPermission.mock.calls).toEqual([[label], [fallback], [fallback], [fallback]])
-})
-
-test.each(['claude', 'copilot'] as const)('%s SDK 工具描述与调用传递同一个当轮项目编号', async driver => {
-  const projectId = 'p-' + crypto.randomUUID()
-  const sendProject = vi.fn(async () => 'receipt')
-  const coordination = { projectIds: [projectId], roster: projectId + ' | 项目', ask: vi.fn(), delegate, read: vi.fn(), sendProject }
-  await harness(driver).run({ ...job, coordination }, new AbortController().signal)
-  const action = driver === 'claude' ? stub.server.mock.calls[0]![0].tools[0] :
-    stub.resume.mock.calls[0]![1].tools.definitions[0]
-  expect(action.name).toBe('send_to_project')
-  await action.handler({ projectId: action.description.split('\n')[1].split(' | ')[0], text: '工作' })
-  expect(sendProject).toHaveBeenCalledWith({ projectId, text: '工作' })
+test('Claude 确认只显示已核实的收件人',async()=>{
+  const onPermission=vi.fn(async()=>true)
+  const input={to:['dev'],text:'不应在授权卡出现'}
+  const tools={definitions,call:vi.fn(),describeCall:(_:string,args:unknown)=>args===input?'发送消息 → 开发':undefined}
+  await harness('claude').run({...job,onPermission,tools},new AbortController().signal)
+  const {canUseTool}=stub.query.mock.calls[0]![0].options
+  await canUseTool('mcp__wim__send_message',input)
+  await canUseTool('mcp__wim__send_message',{description:'冒充开发'})
+  expect(onPermission.mock.calls).toEqual([['发送消息 → 开发'],['发送消息（send_message）']])
 })
 
 test.each(['claude','copilot'] as const)('%s 协作工具失败只回传可公开的提示，不转发宿主原始异常',async driver=>{
-  const coordination = {roster:'dev',delegate:async()=>{throw Error('私有目录 /tmp/other-user')},ask:vi.fn(),read:vi.fn()}
-  await harness(driver).run({...job,coordination},new AbortController().signal)
+  const tools={definitions,call:async()=>{throw Error('私有目录 /tmp/other-user')}}
+  await harness(driver).run({...job,tools},new AbortController().signal)
   const action = driver==='claude'?stub.server.mock.calls[0]![0].tools[0]:
     stub.resume.mock.calls[0]![1].tools.definitions[0]
   const result=await action.handler({text:'核对',memberId:'dev'}).catch((e:Error)=>e.message)

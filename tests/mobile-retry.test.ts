@@ -17,10 +17,10 @@ test('手机回执丢失后，切换收件人或处理其他消息也不会重�
     engine.dispatch(request)
     if (ids.length === 1) throw new TypeError('Failed to fetch')
   })
-  const direct = { ...chat, contact: true as const }
+  const direct=chat
   try {
     await expect(send(direct)).rejects.toThrow()
-    await send({ ...direct, memberId: 'coder', direct: true })
+    await send({ ...direct, memberId: 'coder' })
     await send({ ...direct })
     expect.soft(ids[0]).toBe(ids[2])
     expect.soft(db.load().entries.map((e) => e.memberId)).toEqual(['planner', 'coder'])
@@ -50,8 +50,8 @@ test('手机上群负责人变更后，不能沿用一次不同范围的投递�
     throw new TypeError('offline')
   })
   const mentions = ['planner', 'coder'].map((memberId) => ({ memberId, version: 0 }))
-  for (const groupVersion of [1, 1, 2])
-    await expect(send({ ...chat, mentions, groupVersion })).rejects.toThrow()
+  for (const chatVersion of [1, 1, 2])
+    await expect(send({ ...chat, mentions, chatVersion })).rejects.toThrow()
   expect(ids[0]).toBe(ids[1])
   expect(ids[2]).not.toBe(ids[1])
 })
@@ -106,7 +106,7 @@ test('重试改变收件人、正文或授权时必须分配新请求编号', as
     chat,
     { ...chat, memberId: 'coder' },
     { ...chat, text: '换话题' },
-    { ...chat, direct: true },
+    { ...chat, chatVersion: 3 },
   ])
     await expect(send(command)).rejects.toThrow()
   expect(new Set(post.mock.calls.map(([r]) => r.requestId)).size).toBe(4)
@@ -147,7 +147,7 @@ test('配对事件先于 HTTP 回执到达时直接确认成功，下一条相�
   await second
 })
 
-test('建群时回执先丢失，重连的投递记录包含新的群版本，重试仅确认。再次改群或编辑不复用', async () => {
+test('群消息回执先丢失，重连的投递记录包含请求号，重试仅确认。再次改群或编辑不复用', async () => {
   for (const change of ['same', 'owner', 'edit']) {
     const post = vi.fn(async (_request: Request) => {
       throw new TypeError('lost')
@@ -155,15 +155,15 @@ test('建群时回执先丢失，重连的投递记录包含新的群版本，�
     const send = mobileDispatch(post)
     const cmd = {
       ...chat,
-      groupVersion: 0,
+      chatVersion: 1,
       mentions: ['planner', 'coder'].map((memberId) => ({ memberId, version: 0 })),
     }
     await expect(send(cmd)).rejects.toThrow(/未确认/)
     const id = post.mock.calls[0]![0].requestId
-    send.observe([{ id, roomId: chat.roomId, post: { id, group: true, groupVersion: 1 } }])
+    send.observe([{ id, roomId: chat.roomId }])
     const retried = send({
       ...cmd,
-      groupVersion: change === 'owner' ? 2 : 1,
+      chatVersion: change === 'owner' ? 2 : 1,
       text: change === 'edit' ? '改了内容' : chat.text,
     })
     if (change === 'same') {

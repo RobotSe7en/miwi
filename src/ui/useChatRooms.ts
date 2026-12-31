@@ -33,8 +33,8 @@ export function useChatRooms(snapshot: Snapshot, members: Member[], selected: st
     const source = sources.get(room.id) ?? room
     const project = projectKey(source)
     // Older clients may already have saved an unused chat.
-    const empty = rooms.find(r=>projectKey(r)===project && hasConfiguredChat(r) && !r.chat.participants &&
-      r.chat.memberId===source.leadId && !r.title && !draftRooms.includes(r.id) && sameTeam(source,r) &&
+    const empty = rooms.find(r=>projectKey(r)===project && hasConfiguredChat(r) && r.kind==='chat' &&
+      r.leadId===source.leadId && !r.title && !draftRooms.includes(r.id) && sameTeam(source,r) &&
       !snapshot.entries.some(e=>e.roomId===r.id))
     if (empty) {
       composition.focusMember(empty)

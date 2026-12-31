@@ -5,7 +5,7 @@ import { Dialog, Failure, useAction, type Dispatch } from './controls'
 
 // A pending decision belongs to a specific handoff. Keep it independent of
 // the ordinary composer and any unsent messages or quoted replies there.
-export function HelpReply({
+export function QuestionReply({
   entry,
   sender,
   question,
@@ -19,7 +19,7 @@ export function HelpReply({
   const [open, setOpen] = useState(false)
   const [answer, setAnswer] = useState('')
   const { pending, error, run } = useAction()
-  const title = entry.task ? '回复解除阻塞' : '回复' + sender
+  const title = '回复' + sender
   const close = () => {
     if (!pending) setOpen(false)
   }
@@ -37,7 +37,7 @@ export function HelpReply({
               if (!answer.trim()) return
               void run(async () => {
                 await dispatch({
-                  type: entry.task ? 'answerTask' : 'answerHelp',
+                  type: 'answerQuestion',
                   roomId: entry.roomId,
                   entryId: entry.id,
                   version: entry.version,

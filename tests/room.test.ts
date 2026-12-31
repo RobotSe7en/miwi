@@ -1,3 +1,4 @@
+import { enqueueBatch, askUser } from '../src/core/orchestration.ts'
 import { afterEach, test, expect, vi } from 'vitest'
 import { testRoom } from '../fixtures/agents.ts'
 import { RoomEngine } from '../src/app/engine.ts'
@@ -14,8 +15,8 @@ const chat = {
   roomId: 'home',
   text: '请评估 @Codex 的建议',
 } as const
-const discussion = apply(testRoom(), chat, 'original', 1)
-const parent = { ...discussion.entries[0]!, status: 'running' as const }
+const initial = apply(testRoom(), chat, 'original', 1)
+const parent = { ...initial.entries[0]!, status: 'running' as const }
 const ref = (e: Entry) => ({ roomId: e.roomId, entryId: e.id, version: e.version })
 const stores: SQLiteStore[] = []
 afterEach(() => {
@@ -44,7 +45,7 @@ function setup(project = false) {
     return db.load().entries.find((e) => e.id === id)!
   }
   const entries = () => db.load().entries
-  return { db, run, send, finish, entries }
+  return { engine, db, run, send, finish, entries }
 }
 
 test('同一请求重放不重复发信，也不能更改收件人或正文', async () => {
@@ -80,8 +81,7 @@ test('排队时可撤回，停止后隔离迟到的结果，重新发送保留�
   const source = await finish('source')
   const first = send('one', {
     ...chat,
-    direct: true,
-    quote: { entryId:source.id, version:source.version, part:'result', text:'OK' },
+    quote: { entryId: source.id, version: source.version, part: 'result', text: 'OK' },
   }).entries[1]!
   const second = send('two').entries[2]!
   send('undo', { type: 'stop', ...ref(second) })
@@ -97,8 +97,7 @@ test('排队时可撤回，停止后隔离迟到的结果，重新发送保留�
   expect(run.mock.calls[2]![0]).toMatchObject({
     id: 'retry',
     memberId: 'planner',
-    direct: true,
-    originId: 'source',
+    quote: { entryId: 'source' },
   })
   await finish('retry')
 })
@@ -123,10 +122,15 @@ test('程序重启后在途写入保持占用，不重放，核对前不放行�
 })
 
 test('项目负责人变动不改旧消息，跨项目操作被拒绝，只发布增量', async () => {
-  const { send, finish } = setup()
+  const { send, finish, db } = setup()
   const first = send('one')
+  expect(() => send('busy', { type: 'setLead', roomId: 'home', memberId: 'coder' })).toThrow(
+    /未完成/,
+  )
+  await finish('one')
+  const before = db.load()
   const changed = send('lead', { type: 'setLead', roomId: 'home', memberId: 'coder' })
-  expect(changes(first, changed).entries).toEqual([])
+  expect(changes(before, changed).entries).toEqual([])
   expect(changed.entries[0]?.memberId).toBe('planner')
   send('other', { type: 'createRoom', name: '另一会话' })
   expect(() =>
@@ -149,7 +153,12 @@ test('失败记录保留错误，不阻塞后续消息或触发复核', async ()
 
 test('换项目负责人仅送经确认的摘要，删除项目后回放快照和私有会话也清理', () => {
   const db = new SQLiteStore(':memory:')
-  const room = apply(discussion, { type: 'createRoom', name: '保留' }, 'kept', 2)
+  const room = apply(
+    { ...initial, entries: [{ ...parent, status: 'done' }] },
+    { type: 'createRoom', name: '保留' },
+    'kept',
+    2,
+  )
   const changed = apply(
     room,
     { type: 'handover', memberId: 'coder', roomId: 'home', text: '允许分享' },
@@ -164,13 +173,13 @@ test('换项目负责人仅送经确认的摘要，删除项目后回放快照�
     revision: 1,
     entries: changed.entries.map((row) => ({ ...row, status: 'done' })),
   }))
-  db.remember('home_planner_native', 'secret')
+  db.remember(parent.sessionKey, 'secret')
   db.transact('del', (state) => ({
     ...apply(state, { type: 'deleteRoom', roomId: 'home' }, 'delete', 4),
     revision: 2,
   }))
   expect(db.load().rooms).toHaveLength(1)
-  expect(db.session('home_planner_native')).toBeUndefined()
+  expect(db.session(parent.sessionKey)).toBeUndefined()
   db.close()
 })
 
@@ -191,4 +200,121 @@ test('同一程序的不同账号配置先后运行，独立程序成员仍能�
   expect(
     nextReady([parent, queued], [members[0]!, { ...members[1]!, executable: '/tmp/other' }]),
   ).toBe(queued)
+})
+
+test.each(['失败', '手动停止', '结果未知', '无需等待'])(
+  '父回合%s时只中止需要取消的子进程',
+  async (mode) => {
+    const { engine, run, send, finish, entries } = setup()
+    send('one')
+    engine.record((s) =>
+      enqueueBatch(
+        s,
+        s.entries[0]!,
+        s.rooms[0]!,
+        { to: ['coder'], text: '检查', waitForReply: mode !== '无需等待' },
+        2,
+      ),
+    )
+    const [child, signal] = run.mock.calls[1]!
+    expect(signal.aborted).toBe(false)
+    if (mode === '手动停止') send('cancel', { type: 'stop', ...ref(entries()[0]!) })
+    await finish('one', { result: '', error: '失败', uncertain: mode === '结果未知' })
+    const stopped = mode === '失败' || mode === '手动停止'
+    expect(signal.aborted).toBe(stopped)
+    expect(entries()[1]!.status).toBe(stopped ? 'stopping' : 'running')
+    expect((await finish(child.id)).status).toBe(stopped ? 'stopped' : 'done')
+    expect(entries()).toHaveLength(2)
+  },
+)
+
+test('等待用户答复可跨引擎重启，答复重放仅续接一次', async () => {
+  const { engine, db, send, finish, entries } = setup()
+  send('one')
+  engine.record((s) => askUser(s, s.entries[0]!, '如何处理？', 2))
+  await finish('one')
+  const run = vi.fn(() => new Promise<RunReport>(() => {}))
+  const restarted = new RoomEngine(db, vi.fn(), { run })
+  restarted.start()
+  expect(run).not.toHaveBeenCalled()
+  const command: Command = { type: 'answerQuestion', ...ref(entries()[1]!), text: '继续' }
+  restarted.dispatch({ requestId: 'answer', command })
+  restarted.dispatch({ requestId: 'answer', command })
+  expect(run).toHaveBeenCalledOnce()
+  expect(entries()[2]).toMatchObject({
+    resumesEntryId: 'one',
+    sessionKey: entries()[0]!.sessionKey,
+  })
+  expect(() => restarted.dispatch({ requestId: 'again', command })).toThrow()
+})
+
+test.each([true, false])('恢复跳过中的 ACP 回合，原生只读保护 %s', (protectedRun) => {
+  const { db, send, entries } = setup(true)
+  send('one')
+  db.transact('beforeCrash', (s) => ({
+    ...s,
+    revision: s.revision + 1,
+    entries: [{ ...s.entries[0]!, readOnly: true, status: 'stopping', absent: 'skipped' }],
+  }))
+  new RoomEngine(db, vi.fn(), {
+    run: vi.fn(),
+    readOnlyDrivers: protectedRun ? ['acp'] : [],
+  }).start()
+  expect(entries()[0]!.status).toBe(protectedRun ? 'stopped' : 'unknown')
+  expect(entries()[0]!.absent).toBe(protectedRun ? 'skipped' : undefined)
+})
+
+test('执行器启动时同步上报进度，其他待执行记录只运行一次', () => {
+  const { db } = setup()
+  const calls: string[] = []
+  const engine = new RoomEngine(db, vi.fn(), {
+    run(entry) {
+      calls.push(entry.id)
+      if (entry.id === 'one')
+        engine.record((s) => ({
+          ...s,
+          entries: s.entries.map((e) => (e.id === entry.id ? { ...e, firstTextAt: 3 } : e)),
+        }))
+      return new Promise<RunReport>(() => {})
+    },
+  })
+  db.transact('queued', (s) => ({
+    ...apply(apply(s, chat, 'one', 1), { ...chat, memberId: 'coder' }, 'two', 2),
+    revision: s.revision + 1,
+  }))
+  const after = engine.start()
+  expect(calls).toEqual(['one', 'two'])
+  expect(after.revision).toBe(db.load().revision)
+  expect(after.entries[0]?.firstTextAt).toBe(3)
+})
+
+test('四个并发位置占满后环形派发，各回合能交出执行位置并且只续接一次', async () => {
+  const { db, send, engine, finish, entries, run } = setup()
+  const ids = ['a', 'b', 'c', 'd']
+  db.transact('group', (s) => ({
+    ...s,
+    revision: s.revision + 1,
+    members: ids.map((id) => ({ ...s.members[0]!, id, name: id })),
+    rooms: [{ ...s.rooms[0]!, kind: 'group', leadId: 'a', participants: ids }],
+  }))
+  for (const memberId of ids)
+    send(memberId, { ...chat, memberId: 'a', mentions: [{ memberId, version: 0 }] })
+  for (const [index, id] of ids.entries())
+    engine.record((s) =>
+      enqueueBatch(
+        s,
+        s.entries.find((e) => e.id === id)!,
+        s.rooms[0]!,
+        { text: '核对', to: [ids[(index + 1) % ids.length]!], waitForReply: true },
+        3,
+      ),
+    )
+  expect(run).toHaveBeenCalledTimes(4)
+  for (const id of ids) await finish(id)
+  for (const child of entries().filter((e) => e.batchId)) await finish(child.id)
+  const resumed = entries().filter((e) => e.resumesEntryId)
+  expect(resumed.map((e) => e.resumesEntryId).sort()).toEqual(ids)
+  for (const row of resumed) await finish(row.id)
+  expect(run).toHaveBeenCalledTimes(12)
+  expect(entries().every((e) => e.status === 'done')).toBe(true)
 })

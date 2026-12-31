@@ -1,17 +1,27 @@
 import type { ProjectInfo, Room, Snapshot } from './model.ts'
 import { projectKey, projectName } from './labels.ts'
-import { projectLeadId, withAuthority } from './team.ts'
 
-// A new conversation inherits the project and assignments, never the
-// previous participants, private titles, board or conversation history.
-export function newProjectChat(source: Room, id: string, createdAt: number, memberId = source.leadId): Room {
+export function newProjectChat(
+  source: Room,
+  id: string,
+  createdAt: number,
+  memberId = source.leadId,
+): Room {
   const { name, leadId, team, project } = source
-  const room: Room = {
-    id, name, leadId, team, project, createdAt,
-    chat: { memberId, version: 1, ...(!project && { projectId: projectKey(source) }) },
+  const dm = memberId && memberId !== leadId
+  return {
+    id,
+    name,
+    leadId,
+    team,
+    project,
+    createdAt,
+    projectKey: projectKey(source),
+    kind: dm ? 'dm' : 'chat',
+    dmMemberId: dm ? memberId : undefined,
+    chatVersion: 1,
+    authoritySeq: 0,
   }
-  const owner = projectLeadId(source)
-  return owner === leadId ? room : withAuthority(room, room, owner)
 }
 
 export function namedProject(project: ProjectInfo, name: string): Room['project'] {

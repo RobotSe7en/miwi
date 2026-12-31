@@ -1,3 +1,4 @@
+import {definitions} from '../src/app/tools.ts'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -237,16 +238,13 @@ it.each(['acp', 'codex'] as const)(
   async (driver) => {
     const { toolBridge } = await import('../src/host/bridge.ts')
     const projectId = 'p-' + crypto.randomUUID()
-    const sendProject = vi.fn(async () => 'ok')
-    const coordination = {
-      projectIds: [projectId],
-      roster: projectId + ' | 演示',
-      sendProject,
-      ask: vi.fn(),
-      delegate: vi.fn(),
-      read: vi.fn(),
-    }
-    const bridge = await toolBridge(tmpdir(), coordination)
+    const sendProject = vi.fn(async (_:unknown) => 'ok')
+    const tools={definitions,call:vi.fn(async (name:string,input:unknown)=>{
+      if(name==='list_chats')return JSON.stringify({chats:[{chatId:projectId,kind:'chat',participants:['dev']}]})
+      expect(name).toBe('send_message')
+      return sendProject(input)
+    })}
+    const bridge = await toolBridge(tmpdir(), tools)
     if (!bridge) throw Error('缺少 MCP 桥接')
     try {
       const mcp = {
@@ -256,21 +254,17 @@ it.each(['acp', 'codex'] as const)(
           bridge.config.args[1]!,
         ],
       }
-      await run(harness(driver, 'dispatch'), { coordination, mcp })
-      expect(sendProject).toHaveBeenCalledWith({ projectId, text: '检查项目' })
+      await run(harness(driver, 'dispatch'), { tools, mcp })
+      expect(sendProject).toHaveBeenCalledWith({chatId:projectId,to:['dev'],text:'检查项目'})
     } finally {
       await bridge.close()
     }
   },
 )
 
-it('主持工具已安排追问后允许原生回合只完成调用，没有安排时仍拒绝空回复', async () => {
-  const agent = harness('codex', 'tool-only')
-  const group = {
-    roster: 'peer | 同事', memberIds: ['peer'], followupFrom: 'discussion' as const,
-    describeCall: vi.fn(), mention: vi.fn(),
-  }
-  await expect(run(agent, { group })).rejects.toThrow('没有收到可显示的回复')
-  const scheduled = { ...group, followup: { kind: 'question' as const, memberId: 'peer', text: '还有什么？' } }
-  await expect(run(agent, { group: scheduled })).resolves.toBe('')
+it('只有调用了等待工具才允许空回复',async()=>{
+ const agent=harness('codex','tool-only')
+ const tools={definitions,call:vi.fn()}
+ await expect(run(agent,{tools})).rejects.toThrow('没有收到可显示的回复')
+ await expect(run(agent,{tools:{...tools,waiting:true}})).resolves.toBe('')
 })

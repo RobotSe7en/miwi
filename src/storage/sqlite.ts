@@ -1,68 +1,56 @@
-import {GroupArchive} from './groups.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { alignGroupOwners, initialSnapshot, modified, removedEntries, type Store, type NewPeerMessage, type NativeFact } from '../app/ports.ts'
+import {
+  initialSnapshot,
+  modified,
+  removedEntries,
+  type Store,
+  type NativeFact,
+} from '../app/ports.ts'
 import type { Command, Entry, Room, Snapshot, Member, ExecutionStep } from '../app/public.ts'
 
-import { columns, tables, boolean, setup, setupChats, schemaVersion } from './schema.ts'
+import { columns, tables, boolean, setup, schemaVersion } from './schema.ts'
 type Table = keyof typeof columns
 const structured = new Set([
   'args',
   'project',
-  'reportIds',
   'persona',
   'actor',
-  'cooperation',
   'team',
   'coordinated',
-  'relay',
-  'authority',
-  'grant',
-  'chat',
-  'contactTitles',
-  'post',
-  'plan',
-  'inference',
-  'board',
-  'publication',
-  'task',
+  'participants',
+  'note',
+  'sender',
+  'quote',
+  'mentions',
+  'approvals',
+  'usage',
 ])
-
 function decode(row: Record<string, unknown>) {
   const record: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(row)) {
     if (v === null) continue
     record[k] = boolean.has(k) ? Boolean(v) : structured.has(k) ? JSON.parse(String(v)) : v
   }
-  // Previous versions stored automatic reviewers in team JSON. Leave prior
-  // transcripts intact and keep obsolete fields out of editable assignments.
-  if (Array.isArray(record.team)) for (const row of record.team) delete row.reviewerId
   return record
 }
 
 export class SQLiteStore implements Store {
   private readonly db: DatabaseSync
   private cached?: Snapshot
-  private groups: GroupArchive
-  private inTransaction = false
-  peerHeaders(roomId: string, batchId: string, sinceSeq?: number) {
-    return this.groups.peerHeaders(roomId, batchId, sinceSeq)
-  }
-  peerMessages(roomId: string, batchId: string) { return this.groups.peerMessages(roomId, batchId) }
-  peerMessage(roomId: string, id: string) { return this.groups.peerMessage(roomId, id) }
-  savePeerMessage(message: NewPeerMessage, options?: { answerId?: string; supersedeId?: string }) {
-    if (!this.inTransaction) throw Error('同伴消息必须在写事务内保存')
-    return this.groups.savePeerMessage(message, options)
-  }
-  board(id:string,version:number){return this.groups.board(id,version)}
-  plan(id:string,version:number){return this.groups.plan(id,version)}
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
     try {
       const version = Number(this.db.prepare('PRAGMA user_version').get()!.user_version)
       if (version !== schemaVersion) {
-        if (version !== 0 || this.db.prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' LIMIT 1",
-        ).get()) throw Error('数据库格式不受支持，仅支持版本 ' + schemaVersion)
+        if (
+          version !== 0 ||
+          this.db
+            .prepare(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' LIMIT 1",
+            )
+            .get()
+        )
+          throw Error('数据库格式不受支持，仅支持版本 ' + schemaVersion)
         this.transaction('BEGIN IMMEDIATE', () => {
           setup(this.db)
           const seed = initialSnapshot()
@@ -71,20 +59,6 @@ export class SQLiteStore implements Store {
         })
       }
       this.db.exec('PRAGMA busy_timeout=500; PRAGMA journal_mode=WAL;')
-      setupChats(this.db)
-      this.groups=new GroupArchive(this.db,filename)
-      if (version === schemaVersion) {
-        // Older databases allowed a different chair per group. Only persist
-        // changed chats and retired queued deliveries, once, before recovery.
-        this.transaction('BEGIN IMMEDIATE', () => {
-          const previous = this.read()
-          const aligned = alignGroupOwners(previous, Date.now(), true)
-          if (aligned === previous) return previous
-          const next = { ...aligned, revision: previous.revision + 1 }
-          this.save(next, previous)
-          return next
-        })
-      }
     } catch (error) {
       this.db.close()
       throw error
@@ -92,25 +66,16 @@ export class SQLiteStore implements Store {
   }
 
   saveStep(entryId: string, step: ExecutionStep) {
-    // Older clients can still open this history as an ordinary progress note.
-    const record = step.kind === 'thinking' ? { ...step, kind: 'update', noteKind: step.kind } : step
     this.db
       .prepare('INSERT OR REPLACE INTO execution_steps VALUES (?,?,?)')
-      .run(entryId, step.index, JSON.stringify(record))
+      .run(entryId, step.index, JSON.stringify(step))
   }
 
   steps(entryId: string): ExecutionStep[] {
     return this.db
       .prepare('SELECT data FROM execution_steps WHERE entryId=? ORDER BY position')
       .all(entryId)
-      .map((row) => {
-        const step = JSON.parse(String(row.data))
-        if (step.kind === 'update' && step.noteKind === 'thinking') {
-          step.kind = step.noteKind
-          delete step.noteKind
-        }
-        return step
-      })
+      .map((row) => JSON.parse(String(row.data)) as ExecutionStep)
   }
 
   // Native handles are private to the agent process and are not part of a snapshot.
@@ -151,20 +116,10 @@ export class SQLiteStore implements Store {
     const revision = Number(this.db.prepare('SELECT revision FROM state').get()!.revision)
     if (this.cached?.revision === revision) return this.cached
     const rows = (table: Table) => {
-      const detail = table === 'entries'
-        ? `, (SELECT max(position)+1 FROM execution_steps WHERE entryId=entries.id) AS stepCount,
-              (SELECT data FROM group_tasks WHERE entryId=entries.id) AS task,
-              (SELECT questionId FROM group_message_refs WHERE entryId=entries.id) AS questionId,
-              (SELECT messageId FROM group_message_refs WHERE entryId=entries.id) AS messageId,
-              (SELECT data FROM group_plans WHERE entryId=entries.id) AS plan,
-              (SELECT data FROM inference WHERE entryId=entries.id) AS inference,
-              (SELECT data FROM deliveries JOIN posts ON postId = posts.id WHERE entryId=entries.id) AS post`
-        : table === 'rooms'
-          ? `, (SELECT data FROM chats WHERE roomId=rooms.id) AS chat,
-               (SELECT data FROM group_board_versions WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS board,
-               (SELECT data FROM group_publications WHERE roomId=rooms.id ORDER BY version DESC LIMIT 1) AS publication,
-               (SELECT title FROM chat_titles WHERE roomId=rooms.id) AS title,
-               (SELECT data FROM contact_titles WHERE roomId=rooms.id) AS contactTitles` : ''
+      const detail =
+        table === 'entries'
+          ? ` ,(SELECT max(position)+1 FROM execution_steps WHERE entryId=entries.id) AS stepCount`
+          : ''
       return this.db.prepare(`SELECT *${detail} FROM ${table} ORDER BY rowid`).all().map(decode)
     }
     return {
@@ -181,66 +136,68 @@ export class SQLiteStore implements Store {
     if (!existing) return false
     if (existing.operation && existing.operation !== this.operation(command))
       throw Error('此请求编号对应的内容不同')
-    const text = command.type === 'chat' || command.type === 'handover' ? command.text :
-      command.type === 'setScope' ? command.handoverText : undefined
-    if (existing.operation && text !== undefined &&
-      this.db.prepare('SELECT text FROM entries WHERE id=?').get(id)?.text !== text)
-      throw Error('此请求编号对应的内容不同')
-    if (existing.operation && command.type === 'chat' && command.quote &&
-      this.db.prepare("SELECT json_extract(data,'$.quote.text') AS text FROM posts WHERE id=?")
-        .get(id)?.text !== command.quote.text)
-      throw Error('此请求编号对应的内容不同')
+    // Compare immutable originals only on duplicate delivery, never on the normal write path.
+    if (existing.operation && command.type === 'answerQuestion') {
+      const row = this.db.prepare('SELECT result FROM entries WHERE id=?').get(command.entryId)
+      if (row && row.result !== command.text) throw Error('此请求编号对应的内容不同')
+    }
+    if (
+      existing.operation &&
+      (command.type === 'chat' || command.type === 'handover' || command.type === 'setScope')
+    ) {
+      const text = command.type === 'setScope' ? command.handoverText : command.text
+      if (text !== undefined) {
+        const row = this.db.prepare('SELECT text,quote FROM entries WHERE id=?').get(id)
+        if (
+          row &&
+          (row.text !== text ||
+            (command.type === 'chat' &&
+              command.quote &&
+              JSON.parse(String(row.quote)).text !== command.quote.text))
+        )
+          throw Error('此请求编号对应的内容不同')
+      }
+    }
     return true
   }
   private operation(command: Command) {
-    // Check large immutable bodies from their original rows only on a duplicate.
+    // A receipt identifies the operation and its versions, never a transcript.
+    const fields: Record<string, unknown> = { ...command }
+    for (const key of ['text', 'handoverText', 'body', 'locked', 'instructions']) delete fields[key]
+    if (command.type === 'setScope' && command.handoverText) fields.handover = true
     if (command.type === 'chat' && command.quote) {
-      const { text, quote, ...fields } = command
-      return JSON.stringify({ ...fields, quote:[quote.entryId,quote.version,quote.part] })
+      const { entryId, version, part } = command.quote
+      fields.quote = { entryId, version, part }
     }
-    if (command.type === 'chat' || command.type === 'handover') {
-      const { text, ...fields } = command
-      return JSON.stringify(fields)
-    }
-    if (command.type === 'setScope' && command.handoverText !== undefined) {
-      const { handoverText, ...fields } = command
-      return JSON.stringify({ ...fields, handover: true })
-    }
-    return JSON.stringify(command)
+    return JSON.stringify(fields)
   }
   transact(
     requestId: string,
     change: (current: Snapshot) => Snapshot,
     command?: Command,
   ): Snapshot {
-    let before:Room[]=[]
-    const result=this.transaction('BEGIN IMMEDIATE', () => {
+    return this.transaction('BEGIN IMMEDIATE', () => {
       const current = this.read()
-      before=current.rooms
       const receipt = this.db
         .prepare('INSERT OR IGNORE INTO receipts(id,operation,roomId) VALUES (?,?,?)')
         .run(
           requestId,
           command ? this.operation(command) : null,
-          command && 'roomId' in command ? ('newChatId' in command && command.newChatId) || command.roomId : null,
+          command && 'roomId' in command
+            ? ('newChatId' in command && command.newChatId) || command.roomId
+            : null,
         )
       if (!receipt.changes && command) this.received(requestId, command)
       if (!receipt.changes) return current
       const next = change(current)
       if (next.revision !== current.revision + 1) throw new Error('快照版本必须递增一次')
-      if (command?.type === 'deleteChat' && next.rooms.length === current.rooms.length)
-        this.clearChat(current, next, command)
-      this.groups.save(next,current)
       this.save(next, current)
       return next
     })
-    this.groups.sync(before,result.rooms)
-    return result
   }
 
   private transaction(begin: 'BEGIN' | 'BEGIN IMMEDIATE', run: () => Snapshot): Snapshot {
     this.db.exec(begin)
-    this.inTransaction = begin === 'BEGIN IMMEDIATE'
     try {
       const next = run()
       this.db.exec('COMMIT')
@@ -249,110 +206,58 @@ export class SQLiteStore implements Store {
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
-    } finally {
-      this.inTransaction = false
-    }
-  }
-
-  private deleteHistory(ids: string, parameter: string) {
-    for (const table of ['attempts','execution_steps','group_tasks','group_plans','inference','deliveries'])
-      this.db.prepare(`DELETE FROM ${table} WHERE entryId IN (${ids})`).run(parameter)
-    this.db.prepare(`DELETE FROM posts WHERE id IN (${ids})`).run(parameter)
-    this.db.prepare(`DELETE FROM entries WHERE id IN (${ids})`).run(parameter)
-  }
-
-  private clearChat(current: Snapshot, next: Snapshot, command: Extract<Command,{type:'deleteChat'}>) {
-    const { roomId, contactId } = command
-    const deleted = removedEntries(current, next)
-    if (deleted) {
-      const list = JSON.stringify(deleted)
-      this.deleteHistory('SELECT value FROM json_each(?)', list)
-      this.db.prepare('UPDATE receipts SET operation=NULL WHERE id IN (SELECT value FROM json_each(?))').run(list)
-    }
-    if (!contactId) {
-      this.groups.remove(roomId)
-      this.db.prepare('DELETE FROM chats WHERE roomId=?').run(roomId)
-    }
-    this.db.prepare(`UPDATE receipts SET operation=NULL WHERE roomId=? AND
-      json_extract(operation,'$.contactId') IS ? AND
-      json_extract(operation,'$.type') IN ('setChat','renameChat','editBoard','answerTask','deleteChat')`)
-      .run(roomId,contactId ?? null)
-    // Native handles can retain a transcript. Delegated work has its own lane,
-    // even when the lead started it in a private conversation.
-    const delegated = new Map<string,string>()
-    for (const e of current.entries)
-      if (e.roomId === roomId && e.cooperation?.contact)
-        delegated.set(e.cooperation.workId, e.cooperation.leadId)
-    const drop = this.db.prepare('DELETE FROM sessions WHERE key=?')
-    const prefix = roomId + '_'
-    for (const row of this.db.prepare('SELECT key FROM sessions WHERE instr(key,?)=1').all(prefix)) {
-      const slot = String(row.key).slice(prefix.length)
-      const contact = slot.match(/^(.+)_contact-/)?.[1]
-      const work = slot.match(/_delegated-([^_]+)/)?.[1]
-      if ((contact ?? (work ? delegated.get(work) : undefined)) === contactId) drop.run(row.key!)
     }
   }
 
   private save(next: Snapshot, previous?: Snapshot) {
-    this.db.prepare('UPDATE state SET revision = ?').run(next.revision)
-    if (previous && next.rooms.length < previous.rooms.length) {
-      for (const room of previous.rooms)
-        if (!next.rooms.some((r) => r.id === room.id)) {
-          this.deleteHistory('SELECT id FROM entries WHERE roomId=?',room.id)
-          this.db.prepare('DELETE FROM sessions WHERE instr(key,?)=1').run(room.id + '_')
-          this.db.prepare('UPDATE receipts SET operation=NULL WHERE roomId=?').run(room.id)
-          this.groups.remove(room.id)
-          this.db.prepare('DELETE FROM chats WHERE roomId=?').run(room.id)
-          this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
-          this.db.prepare('DELETE FROM contact_titles WHERE roomId=?').run(room.id)
-          this.db.prepare('DELETE FROM rooms WHERE id=?').run(room.id)
-        }
-    }
-    if (next.rooms !== previous?.rooms) {
-      for (const room of modified(previous?.rooms ?? [], next.rooms)) {
-        const old = previous?.rooms.find(r => r.id === room.id)
-        if (room.title !== old?.title) {
-          if (room.title) this.db.prepare('INSERT OR REPLACE INTO chat_titles VALUES (?,?)').run(room.id, room.title)
-          else this.db.prepare('DELETE FROM chat_titles WHERE roomId=?').run(room.id)
-        }
-        if (room.contactTitles !== old?.contactTitles) {
-          if (room.contactTitles) this.db.prepare('INSERT OR REPLACE INTO contact_titles VALUES (?,?)')
-            .run(room.id, JSON.stringify(room.contactTitles))
-          else this.db.prepare('DELETE FROM contact_titles WHERE roomId=?').run(room.id)
-        }
-        if (room.chat && room.chat !== old?.chat)
-          this.db.prepare('INSERT OR REPLACE INTO chats VALUES (?,?)').run(room.id, JSON.stringify(room.chat))
+    this.db.prepare('UPDATE state SET revision=?').run(next.revision)
+    if (
+      previous &&
+      (next.rooms.length < previous.rooms.length || next.entries.length < previous.entries.length)
+    ) {
+      const retained = new Set(next.rooms.map((r) => r.id))
+      const deleted = new Set(previous.rooms.filter((r) => !retained.has(r.id)).map((r) => r.id))
+      const cleared = removedEntries(previous, next)
+      const removed = new Set(cleared)
+      for (const row of previous.entries) {
+        if (!deleted.has(row.roomId) && !removed.has(row.id)) continue
+        this.db.prepare('DELETE FROM sessions WHERE key=?').run(row.sessionKey)
+        this.db.prepare('DELETE FROM attempts WHERE entryId=?').run(row.id)
+        this.db.prepare('DELETE FROM execution_steps WHERE entryId=?').run(row.id)
+        this.db.prepare('DELETE FROM entries WHERE id=?').run(row.id)
+        this.db.prepare('UPDATE receipts SET operation=NULL WHERE id=?').run(row.id)
       }
-    }
-    for (let i = previous?.entries.length ?? 0; i < next.entries.length; i++) {
-      const { post, id, roomId } = next.entries[i]!
-      if (!post) continue
-      if (post.id === id)
-        this.db.prepare('INSERT INTO posts VALUES (?,?,?)').run(id, roomId, JSON.stringify(post))
-      this.db.prepare('INSERT INTO deliveries VALUES (?,?)').run(id, post.id)
+      for (const id of deleted) {
+        this.db.prepare('DELETE FROM rooms WHERE id=?').run(id)
+        this.db.prepare('UPDATE receipts SET operation=NULL WHERE roomId=?').run(id)
+      }
     }
     for (const table of tables) {
       if (next[table] === previous?.[table]) continue
       const rows = modified<Room | Entry | Member>(previous?.[table] ?? [], next[table])
-      if (!rows.length) continue
-      const fields = columns[table]
-      const statement = this.db.prepare(`INSERT OR REPLACE INTO ${table} (rowid,${fields.join(',')})
-        VALUES ((SELECT rowid FROM ${table} WHERE id=?),${fields.map(() => '?').join(',')})`)
       for (const row of rows) {
-        if ('task' in row && row.task)
-          this.db.prepare('INSERT OR REPLACE INTO group_tasks VALUES (?,?)').run(row.id,JSON.stringify(row.task))
-        if ('plan' in row && row.plan)
-          this.db.prepare('INSERT OR REPLACE INTO group_plans VALUES (?,?)').run(row.id, JSON.stringify(row.plan))
-        if ('inference' in row && row.inference)
-          this.db.prepare('INSERT OR REPLACE INTO inference VALUES (?,?)').run(row.id, JSON.stringify(row.inference))
+        const previousRow = previous?.[table].find((r) => r.id === row.id)
         const flat: Record<string, unknown> = { ...row }
-        const values = fields.map((key) => {
-          const value = flat[key]
-          if (value == null) return null
-          if (boolean.has(key)) return Number(value)
-          return structured.has(key) ? JSON.stringify(value) : (value as SQLInputValue)
+        const old: Record<string, unknown> | undefined = previousRow && { ...previousRow }
+        const fields = columns[table].filter((k) => !old || old[k] !== flat[k])
+        if (!fields.length) continue
+        const values = fields.map((k) => {
+          const v = flat[k]
+          if (v == null) return null
+          return boolean.has(k)
+            ? Number(v)
+            : structured.has(k)
+              ? JSON.stringify(v)
+              : (v as SQLInputValue)
         })
-        statement.run(row.id, ...values)
+        if (old)
+          this.db
+            .prepare(`UPDATE ${table} SET ${fields.map((f) => f + '=?')} WHERE id=?`)
+            .run(...values, row.id)
+        else
+          this.db
+            .prepare(`INSERT INTO ${table} (${fields}) VALUES (${fields.map(() => '?')})`)
+            .run(...values)
       }
     }
   }

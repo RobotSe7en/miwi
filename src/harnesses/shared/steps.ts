@@ -1,6 +1,6 @@
 import { clean, clip, fileFor, hidden, osc, privateKey, displayData, unsafeTarget, unsafeCommand } from './display.ts'
 import type { Job, StepUpdate } from '../../app/ports.ts'
-import { groupActions,collaborationAction, isChatRead, isNoteKind, stepOutputLimit } from '../../app/public.ts'
+import { collaborationAction, isNoteKind, stepOutputLimit } from '../../app/public.ts'
 import { reportedTests, testRunner, type Runner } from './test-counts.ts'
 
 type Tool = {
@@ -21,7 +21,7 @@ type Tool = {
 }
 
 function category(name: string): StepUpdate['kind'] {
-  if (/(?:^|__)send_to_(agent|project)$/.test(name)) return 'delegate'
+  if (/(?:^|__)send_message$/.test(name)) return 'delegate'
   if (/^(?:bash|shell|local_shell|run_command|execute|powershell|terminal|exec_command)$/.test(name))
     return 'command'
   if (/^(?:read|view|view_file|read_file|list_dir|ls|cat)$/.test(name)) return 'read'
@@ -158,55 +158,11 @@ function collect(state: CallState, event: StepUpdate, call: Tool, cwd?: string, 
 }
 
 
-type Context = Pick<Job, 'cwd' | 'onStep' | 'projectChats' | 'publicActivity' | 'group' | 'resources'>
-
-function collaboration(job: Context, state: CallState, call: Tool, event: StepUpdate) {
-  const action = state.action!
-  // History results and handoff bodies must never cross the room boundary.
-  if (job.projectChats && isChatRead(action)) return
-  if (['notify_peer', 'ask_peer', 'read_peer_messages', 'reply_peer_message'].includes(action)) {
-    // These payloads are scoped to a batch. Public steps are readable by the whole group.
-    return job.onStep?.({ ...event, kind: 'tool', detail: action, tool: action, restricted: true })
-  }
-  if(job.resources && (Object.hasOwn(groupActions,action) || Object.hasOwn(job.resources.handlers,action))){
-    // Lookup results link back to the published message instead of copying
-    // entire responses into every subsequent tool call.
-    if(['read_message','read_session','read_execution','search_discussion'].includes(action) && call.state==='done') {
-      event.output='已查阅，见原消息链接'
-    } else if(call.output!==undefined){
-      const result=publicText(call.output)
-      if(result) event.output=clip(clean(result,job.cwd),stepOutputLimit)
-    }
-    event.kind='tool'
-    event.detail=action
-    event.tool=action
-    if(call.input!==undefined) event.parameters=displayData(call.input,job.cwd)
-    return job.onStep?.(event)
-  }
-  event.kind = action.startsWith('send_to_') ? 'delegate' : 'tool'
-  event.detail = action
-  if (job.publicActivity) {
-    event.tool = action
-    const publicCall = job.group && (action === 'mention_member' || action === 'explore_alternative')
-    if (publicCall && call.input && typeof call.input === 'object') {
-      const label = job.group!.describeCall(action, call.input)
-      if (label) {
-        event.restricted = false
-        state.destination = label.split(' → ').at(-1)
-        const { text, quote,refs,boardRefs,planVersion } = call.input as Record<string, unknown>
-        event.parameters = displayData({
-          收件人: state.destination,refs,boardRefs,planVersion,
-          ...(job.group!.followupFrom && action === 'mention_member' && { text, quote }),
-        }, job.cwd)
-      }
-    }
-    if (publicCall && state.destination) {
-      const result = publicText(call.output)
-      if (result && call.state === 'done' && /已安排|已发送给/.test(result))
-        event.output = clip(clean(result, job.cwd), 512)
-    } else event.restricted = true
-  }
-  job.onStep?.(event)
+type Context = Pick<Job,'cwd'|'onStep'|'publicActivity'|'tools'>
+function collaboration(job:Context,state:CallState,event:StepUpdate){
+  const action=state.action!
+  // Neither a blind assignment nor a lookup result may leak through a step.
+  job.onStep?.({...event,kind:action==='send_message'?'delegate':'tool',detail:action,tool:action,restricted:true})
 }
 
 export function stepsFor(job?: Context) {
@@ -224,7 +180,7 @@ export function stepsFor(job?: Context) {
     const event: StepUpdate = { id: call.id, state: call.state }
     if (typeof call.durationMs === 'number' && Number.isFinite(call.durationMs) && call.durationMs >= 0)
       event.durationMs = call.durationMs
-    if (state.action) return collaboration(job, state, call, event)
+    if (state.action) return collaboration(job, state, event)
 
     const input = call.input && typeof call.input === 'object' ? call.input as Record<string, unknown> : {}
     const command = call.command ?? input.command ?? input.CommandLine ?? input.cmd

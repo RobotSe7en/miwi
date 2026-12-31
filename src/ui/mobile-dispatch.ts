@@ -3,7 +3,7 @@ import type { Command, Request, RoomAPI, Entry } from '../app/public'
 // An HTTP response may be lost after the host has committed the command.
 // Each private composer can have its own unconfirmed message. Retain the ID
 // in this pairing only. Receiving an event never sends another command.
-type Echo = Pick<Entry, 'id' | 'roomId' | 'post'>
+type Echo = Pick<Entry, 'id' | 'roomId'>
 type Pending = { request: Request; echo?: Echo; accept?: () => void }
 
 export function mobileDispatch(post: (request: Request) => Promise<unknown>) {
@@ -48,18 +48,6 @@ export function mobileDispatch(post: (request: Request) => Promise<unknown>) {
           return
         continue
       }
-      if (command.type === 'chat' && previous.type === 'chat') {
-        if(key==='refs'||key==='boardRefs'){
-          if(previous[key]?.length!==command[key]?.length || previous[key]?.some((id,i)=>command[key]?.[i]!==id)) return
-          continue
-        }
-        if (
-          key === 'groupVersion' &&
-          task.echo?.post?.groupVersion !== undefined &&
-          command.groupVersion === task.echo.post.groupVersion
-        )
-          continue
-      }
       if (Reflect.get(previous, key) !== Reflect.get(command, key)) return
     }
     return task
@@ -67,7 +55,7 @@ export function mobileDispatch(post: (request: Request) => Promise<unknown>) {
   const dispatch: RoomAPI['dispatch'] = async (command, id) => {
     const slot =
       command.type === 'chat'
-        ? [command.roomId, command.contact ? 'contact' : 'chat', command.memberId].join('\0')
+        ? [command.roomId, command.memberId].join('\0')
         : command.type
     const prior = id === undefined ? retry(command, pending.get(slot)) : undefined
     if (prior?.echo) {

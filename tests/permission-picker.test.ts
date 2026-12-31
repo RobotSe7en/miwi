@@ -28,7 +28,7 @@ test('输入框权限沿用当前聊天与成员，换项目、私聊、编辑�
   expect(rows[0]?.override).toEqual(high)
   const approvals=explicitApprovals(rows)
   expect(approvals).toEqual([{memberId:dev.id,version:0,approval:high.id}])
-  expect(chatSubmission(rooms[0]!,dev,true,{text:'核对'},false,approvals)?.approvals).toEqual(approvals)
+  expect(chatSubmission(rooms[0]!, dev,{text:'核对'},false,approvals)?.approvals).toEqual(approvals)
   for(const scope of ['next','work\0codex'])
     expect(explicitApprovals(permissionRows(scope,[dev],undefined,choices))).toBeUndefined()
   expect(explicitApprovals(permissionRows('work',[{...dev,persona:{version:1,originalName:'开发',instructions:''}}],undefined,choices))).toBeUndefined()

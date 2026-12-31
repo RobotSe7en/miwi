@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import { testRoom } from '../fixtures/agents.ts'
-import { readPlan } from '../src/app/handoff.ts'
+
 import { visibleReply } from '../src/app/public.ts'
 import { messageEntry, validateQuote } from '../src/core/chat.ts'
 import { FileNavigation, Reply } from '../src/ui/Reply'
@@ -105,7 +105,7 @@ test('网页、自动链接和参考链接显示排版后的标题，引用只�
   expect(html).toContain('target="_blank"')
   expect(quotePreview(result)).toBe('使用 说明 以及 另一页。')
   const state = testRoom()
-  const row = messageEntry(state.rooms[0]!, state.members[0]!, 'r', '提问', 1)
+  const row = messageEntry(state.rooms[0]!, state.members[0]!, 'r', '提问', 1,[])
   Object.assign(row, { status: 'done', result })
   const select = (text: string) => validateQuote([row], row.roomId, {
     part: 'result', text, entryId: row.id, version: row.version,
@@ -183,17 +183,4 @@ test('项目文件与相对路径只在项目内可打开，链接文本支持�
   expect(html).toContain('aria-label="打开文件 docs/a b.md"')
   expect(html.match(/class="file-link"/g)).toHaveLength(2)
   expect(visibleReply(text)).toBe('入口 说明 越界 外部')
-})
-
-test('内部交接原样读取 JSON 中的 Markdown 和转义，不将排版结果当作协议输入', () => {
-  const state = testRoom()
-  const row = messageEntry(state.rooms[0]!, state.members[0]!, 'r', '提问', 1, {
-    post: { id: 'r', panel: {
-      rootId: 'r', ownerId: 'planner', ownerVersion: 0, invited: [{ memberId: 'coder', version: 0 }],
-    } },
-  })
-  const plan = { mode: 'forward', workspace: false, context: '查 **结果** [链接](https://example.org) C:\\\\a &amp;' }
-  const json = JSON.stringify(plan)
-  for (const text of [json, '```json\n' + json + '\n```']) expect(readPlan(row, state, text)).toEqual(plan)
-  expect(readPlan(row, state, '**' + json + '**')).toBeUndefined()
 })

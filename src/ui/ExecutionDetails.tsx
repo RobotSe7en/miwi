@@ -232,7 +232,7 @@ const Step = memo(function Step({
   const [expanded, setExpanded] = useState(false)
   const navigation = useContext(FileNavigation)
   const resolve = useContext(ChatNavigation)
-  const search = step.detail === 'search_project_messages' || step.detail==='search_discussion'
+  const search = step.detail==='read_chat'
   const sources =
     resolve && !!step.sources?.length
       ? (step.sources?.flatMap((source) => resolve(source) ?? []) ?? [])
@@ -242,11 +242,11 @@ const Step = memo(function Step({
   const Icon =
     step.kind !== 'tool'
       ? DefaultIcon
-      : step.detail === 'list_project_chats'
+      : step.detail === 'list_chats'
         ? MessagesSquare
-        : step.detail === 'search_project_messages'
+        : step.detail === 'list_members'
           ? Search
-          : step.detail === 'read_project_chat'
+          : step.detail === 'read_chat'
             ? MessageSquare
             : DefaultIcon
   const action = step.kind === 'tool' && toolLabel(step.detail)
@@ -301,7 +301,7 @@ const Step = memo(function Step({
         </span>
         {action &&
           step.matches !== undefined &&
-          (step.detail === 'list_project_chats' ? (
+          (step.detail === 'list_chats' ? (
             <span>{step.matches} 个聊天</span>
           ) : search && (multiple || !sources.length) ? (
             <span>{step.matches} 条匹配</span>
@@ -544,13 +544,6 @@ const Steps = memo(function Steps({
   )
 })
 
-function handoffStatus(activity?: string, model?: string) {
-  const stage = activity === '正在回复' ? '正在整理交接内容'
-    : activity === '正在思考' ? '正在思考如何交接'
-    : activity || (model ? '正在判断协作方式' : '正在准备交接')
-  return model ? stage + ' · ' + model : stage
-}
-
 // The always-visible overview uses activity and public progress only. Detailed
 // commands, tool output and thought text stay in their original execution rows.
 export function currentActivity(live?: Live) {
@@ -595,8 +588,6 @@ export function ExecutionDetails({
           ? (showingStep ? '正在思考' : latest)
           : step
             ? step.progress || (showingStep ? '执行中' : '正在' + latest)
-            : entry.role === 'arrange'
-              ? handoffStatus(live?.activity, model)
               : live?.activity || (live?.text ? '正在回复' : '正在处理')
   const info = (
     <>

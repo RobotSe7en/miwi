@@ -51,7 +51,7 @@ export async function checkMarkdown({ page, snapshot, project, capture }) {
   await input.fill('先讨论这段引文')
   await input.press('Enter')
   await page.locator('article[data-status=done]').nth(1).waitFor()
-  assert.equal((await snapshot()).entries.at(-1).post.quote.text, selected)
+  assert.equal((await snapshot()).entries.at(-1).quote.text, selected)
   await button('查看引用原文').click()
   assert.ok(await page.evaluate(() => CSS.highlights.has('wim-passage')), '跨文件链接与代码块的引用可定位')
   await capture('markdown')
@@ -73,7 +73,7 @@ export async function checkMarkdown({ page, snapshot, project, capture }) {
   await button('关闭roles.ts标签页').click()
   const start = panel.getByRole('group', { name: '选择要打开的内容' })
   await start.waitFor()
-  assert.deepEqual(await start.getByRole('button').allTextContents(), ['打开文件'])
+  assert.deepEqual(await start.getByRole('button').allTextContents(), ['打开置顶笔记','打开文件'])
   await button('打开文件').click()
   await panel.getByRole('tab', { name: '文件', exact: true }).waitFor()
 }

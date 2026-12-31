@@ -34,7 +34,7 @@ export async function checkButtons({page,capture}) {
   await capture('hover-approval-icon')
   await page.setViewportSize(viewport)
   await recipient.click()
-  await page.getByRole('option').first().hover()
+  await page.getByRole('listbox').getByRole('option').first().hover()
   await checkButtonShapes(page)
   await page.keyboard.press('Escape')
   await approval.click()
