@@ -224,6 +224,6 @@ export function messageEntry(
     effort: agent.persona?.effort,
     approval: messageApproval(entry, agent),
   }
-  entry.sessionKey = sessionKeyFor(entry, entries)
+  entry.sessionKey = sessionKeyFor(entry, entries, room.kind)
   return entry
 }

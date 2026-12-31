@@ -72,11 +72,7 @@ dialog h2 .icon:last-child:hover { background: var(--tint); }
 .project-root { direction:rtl; text-align:left; }
 .identity .reuse-team { margin-inline-start:auto; padding:8px 10px; min-height:34px; flex:none; font-size:13px; font-weight:510; color:var(--ink); background:var(--panel); }
 .identity .reuse-team:hover { background:var(--tint); }
-.role-actions { margin-top:20px; background:var(--panel); border-radius:17px; padding:3px 5px; }
-.role-actions button { width:100%; min-height:42px; gap:10px; padding:0 11px; justify-content:flex-start; }
-.role-actions svg { color:var(--muted); }
-.role-actions svg:last-child { margin-left:auto; }
-.role-actions button:active { transform:none; }
+.identity > .btn { margin-inline-start:auto; flex:none; }
 .model-picker .field select[aria-invalid=true] { color:var(--red); }
 .model-picker .field .row { width:100%; }
 .model-picker .field .row input { min-width:0; }

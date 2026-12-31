@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { providerRoles, type AgentPreset, type Member } from '../app/public'
 import { Avatar, Select, Failure, SettingsPane, useAction, type Dispatch } from './controls'
 import { Cable, ChevronRight, PencilLine, Plus, Trash2, UserRoundPlus } from './icons'
-import { MemberDetails, PersonaEditor, type ReviewUsage } from './MemberDialog'
+import { PersonaEditor, type ReviewUsage } from './MemberDialog'
 import { ProviderForm } from './ProviderForm'
 import { connectionLabel, type ProviderGroup } from './providers'
 import { useSettingsRows } from './useSettingsRows'
@@ -94,16 +94,15 @@ export function ProviderSettings(props: Props) {
         saved={focus.revealCreated}
         dispatch={dispatch}
         onClose={closeRole}
-        back={closeRole}
       />
     )
   if (role)
     return (
-      <MemberDetails
+      <PersonaEditor
+        mode="edit"
         reviewUsage={props.reviewUsage}
         member={role}
         members={members}
-        created={focus.revealCreated}
         dispatch={dispatch}
         onClose={closeRole}
         archived={() => {

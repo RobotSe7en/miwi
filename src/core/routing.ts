@@ -1,5 +1,5 @@
 import { projectLeadId, teamIds } from './team.ts'
-import { approvalProvider, checkApproval, clonedApproval } from './approval.ts'
+import { approvalProvider, checkApproval, toolApproval } from './approval.ts'
 import { busy } from './turns.ts'
 import type { Entry, Member, Snapshot } from './model.ts'
 
@@ -80,8 +80,8 @@ export function savePersona(
   checkModel(model)
   const effort = (profile.effort ?? base.persona?.effort) || undefined
   const approval =
-    createdBy && newId
-      ? clonedApproval(base, profile.approval, confirmedApproval)
+    createdBy
+      ? toolApproval(base, !!newId, profile.approval, confirmedApproval)
       : (newId ? profile.approval : (profile.approval ?? base.persona?.approval)) || undefined
   checkApproval(approvalProvider(base), approval)
   if (base.driver === 'local' && (!model || model.toLowerCase().includes('cloud')))

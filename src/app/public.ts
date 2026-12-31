@@ -142,7 +142,7 @@ export interface ExecutionStep {
   files?: string[]
   summary?: string
 }
-export type PermissionPrompt = { description: string; action?: 'create_role' }
+export type PermissionPrompt = { description: string; action?: 'create_role' | 'update_role' }
 export type LiveEvent = { entryId: string } & (
   | { type: 'text'; delta: string; replace?: boolean }
   | { type: 'step'; step: ExecutionStep }

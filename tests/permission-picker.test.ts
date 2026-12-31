@@ -90,3 +90,34 @@ test('目录读取失败后可立即重试，迟到的错误不作废新版本�
   expect(await read(newRole,40010)).toBe(await fresh)
   expect(fetch).toHaveBeenCalledTimes(4)
 })
+
+test('连续编辑同一接入的不同角色共用目录，审批菜单仍按角色读取', async () => {
+  const fetch = vi.fn(async (id: string) => ({ models: [], current: id }))
+  const read = catalogReader(fetch)
+  const first = read(dev, 0, 'connection')
+  const other = { ...review, model: 'small' }
+  expect(read(other, 1, 'connection')).toBe(first)
+  const catalog = await first
+  expect(read.peek(other, 2, 'connection')).toBe(catalog)
+  expect(await read(other, 3, 'connection')).toBe(catalog)
+  expect(fetch).toHaveBeenCalledOnce()
+  expect((await read(review, 4)).current).toBe(review.id)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+test('不同账号或启动参数不能共用目录，过期和失败都能重读', async () => {
+  const fetch = vi.fn(async (_id: string) => ({ models: [] }))
+  const read = catalogReader(fetch)
+  const first = await read(dev, 0, 'connection')
+  for (const change of [{ home: '/other' }, { args: ['other'] }]) {
+    const member = { ...review, ...change }
+    expect(read.peek(member, 1, 'connection')).toBeUndefined()
+    expect(await read(member, 2, 'connection')).not.toBe(first)
+  }
+  expect(read.peek(review, 30_000, 'connection')).toBeUndefined()
+  fetch.mockRejectedValueOnce(Error('暂不可用'))
+  await expect(read(review, 30_001, 'connection')).rejects.toThrow('暂不可用')
+  const latest = await read(dev, 30_002, 'connection')
+  expect(read.peek(review, 30_003, 'connection')).toBe(latest)
+  expect(fetch).toHaveBeenCalledTimes(5)
+})
