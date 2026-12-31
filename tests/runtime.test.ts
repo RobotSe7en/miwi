@@ -283,3 +283,46 @@ test('只读 ACP 缺少沙箱时保留只读提醒，异步启动期间的笔记
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('助理停止后重试、重试失败后追问，都把同一个原生会话交给供应商', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wim-assistant-session-'))
+  const store = new SQLiteStore(join(root, 'test.db'))
+  const run = vi.fn<Harness['run']>(async (job, signal) => {
+    if (job.id === 'retry') throw Error('网络中断')
+    job.onSession?.(job.sessionId ?? 'session-' + job.id)
+    if (job.id === 'first')
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+    return '收到'
+  })
+  try {
+    const runtime = new Runtime(root, store, new GitWorkspaces(), () => ({ run }), vi.fn(), vi.fn())
+    const engine = new RoomEngine(store, vi.fn(), runtime)
+    engine.start()
+    const send = (requestId: string, command: Command) => engine.dispatch({ requestId, command })
+    const roomId = 'coordinator'
+    const chat = { type: 'chat', memberId: 'agent', roomId, text: '设计方案' } as const
+    send('agent', {
+      type: 'addMember',
+      driver: 'codex',
+      name: 'Codex',
+      executable: process.execPath,
+      canWrite: true,
+    })
+    send('lead', { type: 'setLead', roomId, memberId: 'agent' })
+    const last = () => store.load().entries.at(-1)!
+    send('first', chat)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    send('stop', { type: 'stop', roomId, entryId: 'first', version: last().version })
+    await vi.waitFor(() => expect(last().status).toBe('stopped'))
+    send('retry', { type: 'retry', roomId, entryId: 'first', version: last().version })
+    await vi.waitFor(() => expect(last().status).toBe('failed'))
+    send('next', { ...chat, text: '继续' })
+    await vi.waitFor(() => expect(last().status).toBe('done'))
+    const sessions = run.mock.calls.map(([job]) => job.sessionId)
+    expect(sessions).toEqual([undefined, 'session-first', 'session-first'])
+    expect(last().continuation).toBe('restored')
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

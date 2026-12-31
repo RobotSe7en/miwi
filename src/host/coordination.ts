@@ -103,7 +103,7 @@ export class Runtime implements Coordinator {
             this.record(change)
           },
           this.adapter,
-          (description) => events.onPermission({ action: 'create_role', description }),
+          (description, action) => events.onPermission({ action, description }),
         )
       : undefined
     const native = agent.driver === 'acp' || agent.driver === 'codex'

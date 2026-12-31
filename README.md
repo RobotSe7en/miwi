@@ -44,7 +44,7 @@ One agent is enough to get started. To bring in a second opinion, type `@` and *
 - **Choose the recipients.** A group message goes to the project lead. Selecting one or more members in the `@` picker sends your message directly to them. Ask the lead for a summary when you need one.
 - **Compare independent answers.** Multiple recipients start in separate read-only sessions by default. A failed review keeps the batch sealed until you retry or skip it. Choose **允许修改** on desktop to let the recipients edit the project. Writes to a shared workspace run in sequence.
 - **Pin the constraints.** Open **置顶笔记** in the sidebar. Only the desktop user can edit the protected section. The lead and authorized assistants can maintain the body. On the phone the note is read-only.
-- **Follow up.** A lead can request replies from several members. Once those answers arrive, the lead resumes automatically. Reply to a question in its card to continue the waiting conversation. Stopping a waiting request also stops its dependent work.
+- **Follow up.** A lead can request replies from several members. Once those answers arrive, the lead resumes automatically. Reply to a question in its card to continue the waiting conversation. Stopping a waiting request also stops its dependent work. After a stopped or failed assistant turn, a follow-up or retry of the latest turn can resume the same provider session when the role and permissions still match.
 
 Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat creates no history entry. Drafts stay in memory until you close the window. wim saves a new chat with its first message or when you explicitly create a group.
 
@@ -61,7 +61,9 @@ Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat cre
 
 wim scans for the listed executables at startup. [Roles](docs/images/wim-role.png) let you use the same installation for different jobs, each with its own instructions and conversation history. For example, create a developer and a reviewer from one Codex installation.
 
-You can ask an assistant to create a role without granting access to any project. Specify a connected provider or account, a model, reasoning effort, and an approval mode. Full access and Turbo require your confirmation before wim saves the role. Adding the role to a project or assigning work still requires permission for that project.
+Ask an assistant to create or edit a standalone role without granting access to any project. You can change just the reasoning effort and keep the existing model, account and approval mode. Full access and Turbo require confirmation. Editing a role shared across projects requires delegation for all of them.
+
+Select a role in the library or provider settings to edit it directly. You can save the name and instructions while the provider loads the available models and reasoning levels.
 
 During group discussions, up to four members can review a project in parallel. The chat shows each member’s activity, step count, and elapsed time. Codex uses its read-only sandbox. Claude Code, GitHub Copilot, and Pi use restricted tools. ACP agents use sandbox-exec on macOS or Bubblewrap on Linux. When that protection is unavailable, ACP retains its original file permissions. wim asks it to avoid writes and gives it exclusive use of the directory. This fallback cannot enforce read-only access.
 

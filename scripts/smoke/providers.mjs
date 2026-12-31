@@ -2,6 +2,43 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { checkPicker } from './project-controls.mjs'
 
+export async function checkRoleCatalog({ page, snapshot, dispatch, capture }) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  await dispatch({
+    type: 'savePersona', mode: 'create', memberId: 'installed-codex', version: 0,
+    name: '审阅人', instructions: '核对方案', model: 'fixture',
+  })
+  await page.evaluate(() => {
+    const models = window.room.models
+    window.reads = 0
+    window.room.models = async id => {
+      window.reads++
+      await new Promise(resolve => { window.finishRead = resolve })
+      return models(id)
+    }
+  })
+  await button('设置').click()
+  await button('角色库').click()
+  await button('审阅人 角色详情').click()
+  await page.waitForFunction(() => window.reads === 1)
+  const effort = page.getByRole('combobox', { name: '思考强度', exact: true })
+  assert.ok(await effort.isVisible())
+  assert.ok(await effort.isDisabled())
+  await page.getByLabel('职责', { exact: true }).fill('核对文档')
+  await capture('role-loading')
+  assert.ok(await button('保存角色').isEnabled(), '只改职责无需等供应商返回目录')
+  await button('保存角色').click()
+  await button('Codex 角色详情').click()
+  await page.evaluate(() => window.finishRead())
+  await effort.selectOption('xhigh')
+  assert.equal(await page.evaluate(() => window.reads), 1)
+  const saved = (await snapshot()).members.find(m => m.name === '审阅人')
+  assert.equal(saved.persona.instructions, '核对文档')
+  assert.equal(saved.model, 'fixture')
+  assert.equal(saved.persona.effort, undefined)
+  assert.equal(saved.persona.approval, undefined)
+}
+
 export async function checkProviders({ page, bin, root, snapshot, capture }) {
   const by = (kind, name) => page.getByRole(kind, { name, exact: true })
   const click = (name) => by('button', name).click()
@@ -64,6 +101,11 @@ export async function checkProviders({ page, bin, root, snapshot, capture }) {
   await by('button', '调整项目 拾光').waitFor()
   await click('取消')
   await click('Codex 角色详情')
+  assert.equal(await field('角色名称').inputValue(), 'Codex')
+  assert.equal(await by('button', '编辑角色').count(), 0)
+  assert.equal(await by('button', '新建角色').count(), 0)
+  await click('检测连接')
+  await by('region', '编辑角色').getByRole('status').waitFor()
   await click('归档角色')
   assert.equal(await by('button', '确认归档').count(), 0)
   await click('调整助理 小维')
@@ -174,7 +216,11 @@ export async function checkProviders({ page, bin, root, snapshot, capture }) {
   await click('角色库')
   assert.equal(await select('选择新角色的供应商').locator('option:enabled').count(), 2)
   await click('测试工程师 角色详情')
-  await click('编辑角色')
+  assert.equal(await field('职责').inputValue(), '验证产品行为')
+  assert.equal(await by('button', '编辑角色').count(), 0)
+  assert.equal(await by('button', '新建角色').count(), 0)
+  await select('思考强度').locator('option[value="high"]').waitFor({ state: 'attached' })
+  await capture('role-editor')
   await field('职责').fill('未保存的旧草稿')
   await field('职责').evaluate((el) => el.setSelectionRange(2, 5))
   await click('供应商')
@@ -192,7 +238,6 @@ export async function checkProviders({ page, bin, root, snapshot, capture }) {
   await click('供应商')
   await click('Codex')
   await click('测试工程师 角色详情')
-  await click('编辑角色')
   await field('职责').fill('已经更新')
   await select('审批方式').selectOption('user')
   await click('保存角色')
@@ -218,13 +263,17 @@ export async function checkProviders({ page, bin, root, snapshot, capture }) {
   await click('重新载入')
   assert.equal(await field('职责').inputValue(), '已经更新')
   await page.keyboard.press('Escape')
-  await by('region', '角色详情').waitFor()
-  await click('编辑角色')
+  await by('button', '测试工程师 角色详情').waitFor()
+  assert.equal(await activeRow(), '测试工程师 角色详情')
+  await click('测试工程师 角色详情')
   assert.equal(await select('审批方式').inputValue(), 'user')
-  await click('取消')
+  await field('职责').fill('保留编辑草稿')
   await click('归档角色')
   await page.keyboard.press('Escape')
-  await by('button', '编辑角色').waitFor()
+  assert.equal(await field('职责').inputValue(), '保留编辑草稿')
+  await click('取消')
+  await by('button', '测试工程师 角色详情').waitFor()
+  assert.equal(await activeRow(), '测试工程师 角色详情')
   await click('返回聊天')
   await by('textbox', '消息').waitFor()
 

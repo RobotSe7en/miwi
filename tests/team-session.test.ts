@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { initialSnapshot } from '../src/app/ports.ts'
 import { registerAgents } from '../src/app/agents.ts'
 import { apply } from '../src/app/commands.ts'
+import { askUser } from '../src/core/orchestration.ts'
 import { nextReady } from '../src/core/scheduling.ts'
 import { finish, interrupted } from '../src/core/turns.ts'
 
@@ -74,4 +75,66 @@ test('手工添加的 Ollama 也能在同一时间线回复，但不会被当成
   const row = apply(state, { ...chat, memberId: 'local' }, 'ask', 4).entries.at(-1)
   expect(row?.status).toBe('queued')
   expect(row?.project).toBeUndefined()
+})
+
+test('自建助理提问后被停止，追问和重试沿用提问前的会话，旧消息不能串入新会话', () => {
+  const roomId = 'helper'
+  const custom = apply(
+    agents,
+    { type: 'createCoordinator', leadId: lead, name: '助手', projects: [] },
+    roomId,
+    1,
+  )
+  const message = { ...chat, roomId }
+  const state = apply(custom, message, 'first', 2)
+  const first = { ...state.entries[0]!, status: 'running' as const }
+  const asking = askUser({ ...state, entries: [first] }, first, '请确认', 3)
+  const done = { ...asking.entries[0]!, status: 'done' as const }
+  const stopped = apply(
+    { ...asking, entries: [done, asking.entries[1]!] },
+    { type: 'stop', roomId, entryId: done.id, version: done.version },
+    'stop',
+    4,
+  )
+  const retry = {
+    type: 'retry', roomId, entryId: done.id, version: stopped.entries[0]!.version,
+  } as const
+  expect(apply(stopped, message, 'next', 5).entries.at(-1)?.sessionKey).toBe(first.sessionKey)
+  expect(apply(stopped, retry, 'retry', 5).entries.at(-1)?.sessionKey).toBe(first.sessionKey)
+  const newer = apply(stopped, { ...message, fresh: true }, 'fresh', 5)
+  const latest = newer.entries.at(-1)!
+  expect(latest.sessionKey).not.toBe(first.sessionKey)
+  latest.status = 'done'
+  expect(apply(newer, retry, 'retry', 6).entries.at(-1)?.sessionKey).not.toBe(latest.sessionKey)
+})
+
+test('失败的助理会话不能跨手机范围、审批或授权变更，普通聊天仍独立重试', () => {
+  const message = { ...chat, roomId: 'coordinator', memberId: coder }
+  const state = apply(agents, { type: 'setLead', roomId: message.roomId, memberId: coder }, 'set', 1)
+  const sent = apply(state, message, 'first', 2)
+  const failed = { ...sent.entries[0]!, status: 'failed' as const }
+  const same = { ...sent, entries: [failed] }
+  const retry = {
+    type: 'retry', roomId: message.roomId, entryId: failed.id, version: failed.version,
+  } as const
+  expect(apply(same, retry, 'retry', 3).entries.at(-1)?.sessionKey).toBe(failed.sessionKey)
+  const phone = apply(same, { ...retry, paired: 'main' }, 'phone', 3)
+  expect(phone.entries.at(-1)?.sessionKey).not.toBe(failed.sessionKey)
+  const approvals = [{ memberId: coder, version: 0, approval: 'user' }]
+  const changed = apply(same, { ...message, approvals }, 'approval', 3)
+  expect(changed.entries.at(-1)?.sessionKey).not.toBe(failed.sessionKey)
+  for (const previous of [
+    { ...failed, authoritySeq: failed.authoritySeq + 1 },
+    { ...failed, status: 'unknown' as const },
+    { ...failed, status: 'stopping' as const },
+    { ...failed, waitingBatchId: 'wait', status: 'done' as const },
+  ]) {
+    const next = apply({ ...sent, entries: [previous] }, message, 'next', 3)
+    expect(next.entries.at(-1)?.sessionKey).not.toBe(failed.sessionKey)
+  }
+  const old = finish(parent, 3, { error: '中断' })
+  const projectState = { ...active, entries: [old] }
+  const again = { ...retry, roomId: old.roomId, entryId: old.id, version: old.version }
+  expect(apply(projectState, again, 'retry', 4).entries.at(-1)?.sessionKey).not.toBe(old.sessionKey)
+  expect(apply(projectState, chat, 'next', 4).entries.at(-1)?.sessionKey).not.toBe(old.sessionKey)
 })
