@@ -1,7 +1,7 @@
 import {validActor} from '../src/core/orchestration.ts'
 import { test, expect, vi } from 'vitest'
 import { createTools, definitions } from '../src/app/tools.ts'
-import { ToolInputError, type Job } from '../src/app/ports.ts'
+import { ToolInputError } from '../src/app/ports.ts'
 import type { ModelCatalog } from '../src/app/public.ts'
 import { messageEntry } from '../src/core/chat.ts'
 import { buildPrompt } from '../src/app/prompts.ts'
@@ -28,7 +28,7 @@ const room: Room = {
   participants: ['one', 'two', 'three'],
   team: members.map(({ id }) => ({ memberId: id })),
 }
-function setup(options: Partial<Entry> = {}, origin = room, ask?: Job['onPermission']) {
+function setup(options: Partial<Entry> = {}, origin = room, ask?: Parameters<typeof createTools>[4]) {
   const entry = {
     ...messageEntry(origin, members[0]!, 'start', 'hi', 1, []),
     status: 'running' as const,
@@ -91,7 +91,7 @@ const catalog = {
 }
 const options = { action: 'role_options', baseMemberId: 'two' }
 
-test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建独立角色', async (id) => {
+test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建和编辑独立角色', async (id) => {
   const f = setup({}, { ...assistant, id })
   f.state.members = members.map((m) => ({ ...m, model: undefined }))
   f.models.mockResolvedValue(catalog)
@@ -99,8 +99,10 @@ test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建�
   expect(created).toMatchObject({ model: 'chosen', provider: 'codex', createdBy: 'one' })
   expect(f.state.members.at(-1)?.model).toBe('chosen')
   const { memberId } = created
+  const update = { action: 'update_role', memberId, expectedVersion: 1 }
+  await expect(f.call('manage_member', { ...update, instructions: '设计与评审' }))
+    .resolves.toMatchObject({ version: 2, model: 'chosen' })
   for (const change of [
-    { action: 'update_role', memberId, instructions: '改写', expectedVersion: 1 },
     { action: 'add_to_project', memberId, chatId: 'other' },
     { action: 'remove_from_project', memberId: 'two', chatId: 'other' },
   ])
@@ -111,6 +113,95 @@ test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建�
   expect(f.state.rooms[1]?.team).toEqual(room.team)
   expect(f.state.entries).toHaveLength(1)
   expect(f.models).toHaveBeenCalledOnce()
+})
+
+test('助理仅把 Codex 架构师改为极高，保留账号、模型、审批、职责和项目', async () => {
+  const f = setup({}, assistant)
+  const { memberId } = await f.call('manage_member', { ...role, name: 'Codex 架构师' })
+  const original = f.state.members.at(-1)!
+  const rooms = structuredClone(f.state.rooms)
+  f.models.mockResolvedValue({
+    models: [{ id: original.model!, label: 'Codex', efforts: ['high', 'xhigh'] }],
+  })
+  const update = { action: 'update_role', memberId, expectedVersion: 1, effort: 'xhigh' }
+  await expect(f.call('manage_member', update)).resolves.toMatchObject({
+    memberId, effort: 'xhigh', version: 2, approval: 'auto_review',
+  })
+  expect(f.state.members.at(-1)).toEqual({
+    ...original, persona: { ...original.persona, version: 2, effort: 'xhigh' },
+  })
+  expect(f.state.rooms).toEqual(rooms)
+  await expect(f.call('manage_member', update)).rejects.toThrow(ToolInputError)
+  await f.call('manage_member', { ...update, expectedVersion: 2, effort: '' })
+  expect(f.state.members.at(-1)?.persona?.effort).toBeUndefined()
+  expect(f.models).toHaveBeenCalledOnce()
+})
+
+test('助理可以维护用户手建的角色，不能修改占用中或涉及未授权项目的角色', async () => {
+  const f = setup({}, assistant)
+  const member = {
+    ...members[1]!,
+    id: 'custom',
+    name: '工程师',
+    model: undefined,
+    persona: { version: 1, originalName: '工程师', instructions: '工程' },
+  }
+  f.state.members = [...members, member]
+  const change = { action: 'update_role', memberId: 'custom', expectedVersion: 1, effort: 'high' }
+  f.state.entries.push({ ...f.state.entries[0]!, id: 'other', memberId: member.id })
+  await expect(f.call('manage_member', change)).rejects.toThrow(/未完成|执行中|空闲/)
+  f.state.entries.pop()
+  f.state.rooms[1] = { ...f.state.rooms[1]!, dmMemberId: member.id }
+  await expect(f.call('manage_member', change)).rejects.toThrow(/项目/)
+  expect(f.models).not.toHaveBeenCalled()
+  f.state.rooms[0] = { ...assistant, coordinated: ['other'] }
+  f.models.mockResolvedValue(catalog)
+  await expect(f.call('manage_member', change)).resolves.toMatchObject({ effort: 'high' })
+  expect(f.state.members.at(-1)?.model).toBeUndefined()
+})
+
+test('助理调整角色审批只在扩大权限时确认，拒绝后保留原角色', async () => {
+  const ask = vi.fn(async (_description: string) => true).mockResolvedValueOnce(false)
+  const f = setup({}, assistant, ask)
+  f.models.mockResolvedValue(catalog)
+  const { memberId } = await f.call('manage_member', role)
+  const update = { action: 'update_role', memberId, expectedVersion: 1, approval: 'full_access' }
+  const before = f.state.members.at(-1)
+  await expect(f.call('manage_member', update)).rejects.toThrow(/未获用户授权/)
+  expect(f.state.members.at(-1)).toEqual(before)
+  expect(ask.mock.calls[0]?.[0]).toContain('审阅')
+  expect(ask.mock.calls[0]?.[0]).not.toMatch(/新角色|undefined/)
+  await expect(f.call('manage_member', update)).resolves.toMatchObject({ approval: 'full_access' })
+  await expect(f.call('manage_member', { ...update, expectedVersion: 2, approval: 'user' }))
+    .resolves.toMatchObject({ approval: 'user', version: 3 })
+  expect(ask).toHaveBeenCalledTimes(2)
+})
+
+test('助理能维护自己的置顶笔记，不改用户红线或未授权项目的笔记', async () => {
+  const note = { body: '旧任务', locked: '禁止发布', version: 1, updatedAt: 0, updatedBy: 'user' }
+  const f = setup({}, { ...assistant, note })
+  const update = { body: '新任务', baseVersion: 1 }
+  await expect(f.call('update_note', { ...update, chatId: 'other' })).rejects.toThrow(ToolInputError)
+  await expect(f.call('update_note', { ...update, locked: '' })).rejects.toThrow(ToolInputError)
+  await expect(f.call('update_note', update)).resolves.toEqual({ version: 2 })
+  expect(f.state.rooms[0]?.note).toMatchObject({ body: '新任务', locked: '禁止发布' })
+  expect(f.state.rooms[1]?.note).toBeUndefined()
+})
+
+test('等待调整审批期间角色或授权变化，旧同意不生效', async () => {
+  for (const changed of ['role', 'permission']) {
+    const f = setup({}, { ...assistant }, async () => {
+      if (changed === 'role') f.state.members.at(-1)!.persona!.version++
+      else f.state.rooms[0]!.authoritySeq++
+      return true
+    })
+    f.models.mockResolvedValue(catalog)
+    const { memberId } = await f.call('manage_member', role)
+    await expect(f.call('manage_member', {
+      action: 'update_role', memberId, expectedVersion: 1, approval: 'full_access',
+    })).rejects.toThrow(ToolInputError)
+    expect(f.state.members.at(-1)?.persona?.approval).toBe('auto_review')
+  }
 })
 
 test('助理按供应商区分使用相同 ACP 协议的不同账号', async () => {
@@ -175,6 +266,8 @@ test('无具体当前模型时不猜测，目录外的思考强度和审批方�
   const ask = vi.fn(async () => true)
   const f = setup({}, room, ask)
   f.state.members = members.map((m) => ({ ...m, model: undefined }))
+  f.models.mockResolvedValueOnce({ models: [], current: 'missing', efforts: ['high'] })
+  await expect(f.call('manage_member', role)).rejects.toThrow(ToolInputError)
   for (const current of [undefined, 'missing', 'auto', 'gpt-6-luna', '-flag']) {
     const models = [...catalog.models]
     if (current && current !== 'missing') models.push({ id: current, label: current, efforts: [] })
@@ -432,7 +525,8 @@ test('更新旧角色不能自动改用目录中的当前模型', async () => {
   }]
   f.models.mockResolvedValue(catalog)
   const update = { action: 'update_role', memberId: 'empty', expectedVersion: 1, name: '改名' }
-  await expect(f.call('manage_member', update)).rejects.toThrow(ToolInputError)
+  await expect(f.call('manage_member', update)).resolves.toMatchObject({ name: '改名' })
+  expect(f.state.members.at(-1)?.model).toBeUndefined()
   expect(f.models).not.toHaveBeenCalled()
 })
 test('无持久会话续接时补上原始问题，不注入无关的聊天或工具历史', () => {
