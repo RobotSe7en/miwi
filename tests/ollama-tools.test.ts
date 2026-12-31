@@ -8,7 +8,7 @@ import type { Job } from '../src/app/ports.ts'
 const harness = new OllamaHarness('local')
 const signal = new AbortController().signal
 import {ToolInputError} from '../src/app/ports.ts'
-const actual=vi.fn(async(name:string,_:unknown)=>name==='send_message'?'work-1':name==='ask_user'?'q-1':'执行中')
+const actual=vi.fn(async(name:string,_:unknown)=>name==='send_message'?'work-1':name==='list_members'?'成员列表':'执行中')
 const job: Job = {
   text: '计划',
   id: '1',
@@ -55,13 +55,13 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-test('本机 Ollama 只使用原生工具，按顺序委托、询问、查询并将回执交还模型', async () => {
+test('本机 Ollama 只使用原生工具，按顺序委托、查询成员和聊天并将回执交还模型', async () => {
   const { chats, close } = await mockOllama(['tools'], (round) =>
     round === 1
       ? {
           tool_calls: [
             call('send_message', { text: '设计', to:['A'] }),
-            call('ask_user', { question: '继续吗' }),
+            call('list_members', {}),
           ],
         }
       : round === 2
@@ -82,9 +82,9 @@ test('本机 Ollama 只使用原生工具，按顺序委托、询问、查询并
       'running',
       'done',
     ])
-    expect(JSON.stringify(onStep.mock.calls)).not.toContain('继续吗')
+    expect(chats[0]?.tools?.map(t => t.function.name)).not.toContain('ask_user')
     expect(chats[0]?.tools?.map(t=>t.function.name)).toEqual(definitions.map(d=>d.name))
-    expect(chats[1]?.messages.slice(-2).map((m) => m.content)).toEqual(['work-1', 'q-1'])
+    expect(chats[1]?.messages.slice(-2).map((m) => m.content)).toEqual(['work-1', '成员列表'])
     expect(chats[2]?.messages.at(-1)?.content).toBe('执行中')
     expect(actual).toHaveBeenCalledTimes(3)
     expect(actual).toHaveBeenCalledWith('read_chat',{entryId:'work-1'})

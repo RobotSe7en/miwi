@@ -31,13 +31,13 @@ export type Protocol = (
 // ACP and App Server issue one client request at a time. Server requests and
 // notifications are independent. Consume each reply once, before advancing.
 export function requests(send: Wire['send']) {
-  let pending: number | undefined
+  let pending: number | string | undefined
   return {
-    request(id: number, method: string, params: object | null) {
+    request(id: number | string, method: string, params: object | null) {
       pending = id
       send({ id, method, params })
     },
-    received(id: number) {
+    received(id: number | string) {
       if (pending === undefined || id !== pending) return false
       pending = undefined
       return true

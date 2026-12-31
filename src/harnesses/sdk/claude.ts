@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { leadActions, permissionLabel } from '../shared/lead-tools.ts'
 import { publicNotes } from '../shared/notes.ts'
 import { stepsFor } from '../shared/steps.ts'
@@ -5,6 +6,18 @@ import type { Job } from '../../app/ports.ts'
 import { validApproval } from '../../app/public.ts'
 
 export class ClaudeSessionError extends Error {}
+
+const claudeQuestions = z.array(z.object({
+  question: z.string().min(1),
+  header: z.string().optional(),
+  options: z.array(z.object({
+    label: z.string().min(1),
+    description: z.string().optional(),
+  })).min(2).max(4),
+  multiSelect: z.boolean().optional(),
+})).min(1).max(4)
+  // Claude keys answers by the full question, so duplicates cannot be answered separately.
+  .refine(items => new Set(items.map(q => q.question)).size === items.length)
 
 export async function claude(
   path: string,
@@ -38,6 +51,7 @@ export async function claude(
     throw Error('Claude 不支持该思考强度')
   const actions = leadActions(job.tools)
   const readTools = ['Read', 'Grep', 'Glob']
+  if (job.onUserInput) readTools.push('AskUserQuestion')
   const servers = actions.length
     ? {
         wim: createSdkMcpServer({
@@ -60,12 +74,14 @@ export async function claude(
     : undefined
   const abortController = new AbortController()
   const cancel = () => abortController.abort()
+  let closed = false
   const stream = query({
     prompt: job.text,
     options: {
       pathToClaudeCodeExecutable: path,
       cwd: job.cwd,
       ...(job.readOnly && { tools: readTools, strictMcpConfig: true }),
+      ...(!job.onUserInput && { disallowedTools: ['AskUserQuestion'] }),
       model,
       ...(effort && { effort }),
       ...(approval && { permissionMode: approval }),
@@ -84,7 +100,25 @@ export async function claude(
       includePartialMessages: true,
       ...(summarized && { extraArgs: { 'thinking-display': 'summarized' } }),
       settingSources: ['user', 'project', 'local'] as ('user' | 'project' | 'local')[],
-      canUseTool: async (name, input) => {
+      canUseTool: async (name, input, context) => {
+        if (name === 'AskUserQuestion') {
+          const parsed = claudeQuestions.safeParse(input.questions)
+          const expired = () => closed || signal.aborted || context?.signal?.aborted
+          if (!job.onUserInput || context?.agentID || expired() || !parsed.success)
+            return { behavior: 'deny' as const, message: '请改用正文提问' }
+          const questions = parsed.data.map(({ multiSelect, ...q }, index) => ({
+            ...q, id: String(index), multiple: !!multiSelect, allowText: true,
+          }))
+          const reply = await job.onUserInput({ questions, canSteer: questions.length > 1 }, context?.signal)
+          if (!expired() && reply.kind === 'text')
+            return { behavior: 'deny' as const, message: '用户改用正文回复：\n' + reply.text }
+          if (expired() || reply.kind !== 'answers')
+            return { behavior: 'deny' as const, message: '用户未答复' }
+          const answers = Object.fromEntries(questions.map(q => [
+            q.question, reply.answers[q.id]!.join(', '),
+          ]))
+          return { behavior: 'allow' as const, updatedInput: { questions: input.questions, answers } }
+        }
         const wim = name.startsWith('mcp__wim__')
         if (job.readOnly && !wim && !readTools.includes(name))
           return { behavior: 'deny' as const, message: '本轮只读' }
@@ -203,6 +237,7 @@ export async function claude(
     }
     throw new Error('Claude 提前退出，未收到最终结果')
   } finally {
+    closed = true
     signal.removeEventListener('abort', cancel)
     stream.close()
   }

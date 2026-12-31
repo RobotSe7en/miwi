@@ -109,6 +109,9 @@
 .mobile .shared summary { line-height: 44px; }
 .mobile .hint, .mobile .tick, .mobile .permission strong { overflow-wrap: anywhere; }
 .mobile .permission p { max-height: min(144px, var(--height) * .27); }
+.mobile .user-input label { min-height: 44px; padding-block: 11px; }
+.mobile .user-input textarea { font-size: 16px; }
+.mobile .user-input .btn { padding-inline: 10px; }
 .mobile main[data-starter] footer { flex: none; }
 .mobile .starter { margin-block: auto; text-align: center; }
 .mobile footer { padding: 5px var(--gutter) var(--bottom); }

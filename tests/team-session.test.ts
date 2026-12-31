@@ -2,7 +2,6 @@ import { expect, test } from 'vitest'
 import { initialSnapshot } from '../src/app/ports.ts'
 import { registerAgents } from '../src/app/agents.ts'
 import { apply } from '../src/app/commands.ts'
-import { askUser } from '../src/core/orchestration.ts'
 import { nextReady } from '../src/core/scheduling.ts'
 import { finish, interrupted } from '../src/core/turns.ts'
 
@@ -77,7 +76,7 @@ test('手工添加的 Ollama 也能在同一时间线回复，但不会被当成
   expect(row?.project).toBeUndefined()
 })
 
-test('自建助理提问后被停止，追问和重试沿用提问前的会话，旧消息不能串入新会话', () => {
+test('自建助理运行时被停止，追问和重试沿用之前的会话，旧消息不能串入新会话', () => {
   const roomId = 'helper'
   const custom = apply(
     agents,
@@ -88,16 +87,15 @@ test('自建助理提问后被停止，追问和重试沿用提问前的会话�
   const message = { ...chat, roomId }
   const state = apply(custom, message, 'first', 2)
   const first = { ...state.entries[0]!, status: 'running' as const }
-  const asking = askUser({ ...state, entries: [first] }, first, '请确认', 3)
-  const done = { ...asking.entries[0]!, status: 'done' as const }
-  const stopped = apply(
-    { ...asking, entries: [done, asking.entries[1]!] },
-    { type: 'stop', roomId, entryId: done.id, version: done.version },
+  const stopping = apply(
+    { ...state, entries: [first] },
+    { type: 'stop', roomId, entryId: first.id, version: first.version },
     'stop',
     4,
   )
+  const stopped = { ...stopping, entries: [finish(stopping.entries[0]!, 4, { result: '' })] }
   const retry = {
-    type: 'retry', roomId, entryId: done.id, version: stopped.entries[0]!.version,
+    type: 'retry', roomId, entryId: first.id, version: stopped.entries[0]!.version,
   } as const
   expect(apply(stopped, message, 'next', 5).entries.at(-1)?.sessionKey).toBe(first.sessionKey)
   expect(apply(stopped, retry, 'retry', 5).entries.at(-1)?.sessionKey).toBe(first.sessionKey)

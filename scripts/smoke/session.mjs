@@ -151,6 +151,7 @@ export async function inProject(browser,test,{empty=false}={}) {
         case 'room:changes': return request({type:'changes',roomId:a,file:b})
         case 'room:models': return request({type:'models',memberId:a})
         case 'room:probe': return request({type:'probe',memberId:a})
+        case 'room:respond': return request({type:'respond',entryId:a,reply:b,requestId:c})
         case 'room:answer': return request({type:'answer',entryId:a,allow:b,requestId:c})
         default: throw Error('Unexpected IPC channel '+channel)
       }

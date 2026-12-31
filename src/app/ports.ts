@@ -3,6 +3,8 @@ import type {
   Snapshot,
   ProjectInfo,
   ExecutionStep,
+  UserInputPrompt,
+  UserInputReply,
   CheckCounts,
   ChangeSet,
   Entry,
@@ -93,6 +95,7 @@ export interface Job {
   onSession?: (id: string) => void
   onIdle?: (session: LiveSession) => void
   onText?: (delta: string, replace?: boolean) => void
+  onUserInput?: (prompt: UserInputPrompt, revoked?: AbortSignal) => Promise<UserInputReply>
   onPermission?: (description: string, revoked?: AbortSignal) => Promise<boolean>
   tools?: WimTools
   // Extra display data belongs to the public turn, never a private routing plan.

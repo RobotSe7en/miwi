@@ -8,14 +8,14 @@ import { messageEntry } from '../src/core/chat.ts'
 import { chatRemoval, deleteChat, deleteProject } from '../src/core/chat-removal.ts'
 import type { Room, Member } from '../src/core/model.ts'
 
-test('v9 九张表，直接拒绝 v8，槽位顺序与 note 重开后不变，删除聊天清除原生句柄', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'wim-v9-'))
+test('v10 九张表，直接拒绝 v9，槽位顺序与 note 重开后不变，删除聊天清除原生句柄', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wim-v10-'))
   const path = join(dir, 'db')
   try {
     const old = new DatabaseSync(join(dir, 'old'))
-    old.exec('pragma user_version=8')
+    old.exec('pragma user_version=9')
     old.close()
-    expect(() => new SQLiteStore(join(dir, 'old'))).toThrow(/版本 9/)
+    expect(() => new SQLiteStore(join(dir, 'old'))).toThrow(/版本 10/)
     const room: Room = {
       id: 'r',
       name: 'p',
@@ -49,7 +49,7 @@ test('v9 九张表，直接拒绝 v8，槽位顺序与 note 重开后不变，�
     store.remember(e.sessionKey!, 'native')
     store.close()
     const db = new DatabaseSync(path)
-    expect(db.prepare('pragma user_version').get()?.user_version).toBe(9)
+    expect(db.prepare('pragma user_version').get()?.user_version).toBe(10)
     expect(db.prepare("select name from sqlite_master where type='table'").all()).toHaveLength(9)
     expect(
       db.prepare('select operation from receipts where id=?').get('z')?.operation,

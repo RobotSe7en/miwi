@@ -103,7 +103,7 @@ export interface Entry {
   sessionKey: string
   fresh?: boolean
   readOnly: boolean
-  waitingUser?: boolean
+  inputs?: { question: string; answer: string }[]
   depth: number
   absent?: 'timeout' | 'skipped'
   paired?: 'main' | 'all'

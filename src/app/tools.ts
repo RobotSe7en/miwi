@@ -15,7 +15,7 @@ import {
   validApproval,
 } from '../core/approval.ts'
 import { selectRoleModel, type ModelCatalog } from '../core/providers.ts'
-import { askUser, enqueueBatch, validActor, visibleHistory } from '../core/orchestration.ts'
+import { enqueueBatch, validActor, visibleHistory } from '../core/orchestration.ts'
 import { updateNote } from '../core/note.ts'
 import { approval, modelName } from './requests.ts'
 import { providerKey } from './public.ts'
@@ -91,7 +91,6 @@ const schemas = {
     allowWrite: z.boolean().optional(),
     waitForReply: z.boolean().optional(),
   }),
-  ask_user: z.strictObject({ question: text.max(4000) }),
   update_note: z.strictObject({ chatId, baseVersion: index, body: z.string().max(8000) }),
   list_members: z.strictObject({ chatId }),
   manage_member: z
@@ -133,7 +132,6 @@ const help: Record<Name, string> = {
     'create 用 title 和 memberIds 创建单聊或包含负责人的群聊。助理须指定 projectChatId。update 需 chatId 和 expectedVersion。',
   send_message:
     '向 to 指定的成员发消息。默认只读。blind 独立评审，fresh 新会话，waitForReply 后结束本轮等待自动续接。',
-  ask_user: '向用户提问并结束本轮，收到答案后自动续接。',
   update_note: '用 baseVersion 和完整 body 更新本聊天或获授权项目的置顶笔记，保留用户红线。',
   list_members: '查看连接、角色、供应商、审批方式、项目团队和聊天成员的编号与版本。',
   manage_member:
@@ -183,10 +181,13 @@ function readChat(
   const note = room.note ?? { version: 0, body: '', locked: '' }
   function content(e: Entry) {
     const incoming = e.sender?.memberId ?? 'user'
-    const author = e.waitingUser === false ? 'user' : e.memberId
     const text = !e.resumesEntryId && (!from || from === incoming) ? e.text : ''
-    const reply = e.status === 'done' && (!from || from === author) ? e.result : ''
-    return [text, reply].filter(Boolean).join('\n\n')
+    const inputs = e.inputs?.flatMap(({ question, answer }) => [
+      (!from || from === e.memberId) && question,
+      (!from || from === 'user') && answer,
+    ]) ?? []
+    const reply = e.status === 'done' && (!from || from === e.memberId) ? e.result : ''
+    return [text, ...inputs, reply].filter(Boolean).join('\n\n')
   }
   if (entryId) {
     const row = rows.find((e) => e.id === entryId)
@@ -211,7 +212,6 @@ function readChat(
         memberId: e.memberId,
         from: from ?? e.sender?.memberId ?? 'user',
         status: e.status,
-        waitingUser: e.waitingUser,
         absent: e.absent,
         updatedAt: e.updatedAt,
         ...page(content(e), { limit: 2000 }),
@@ -287,7 +287,6 @@ function listChats(
           (v, e) => Math.max(v, e.updatedAt),
           r.note?.updatedAt ?? r.createdAt,
         ),
-        waitingUser: rows.some((e) => e.waitingUser),
       }
     }),
     nextOffset: rooms.length > offset + 40 ? offset + 40 : undefined,
@@ -505,15 +504,6 @@ export function createTools(
           }
         })
         waiting ||= !!a.waitForReply
-        return result
-      }
-      case 'ask_user': {
-        const a = schemas.ask_user.parse(raw)
-        const result = write((s, c) => ({
-          state: askUser(s, c.caller, a.question, Date.now()),
-          value: { message: '请结束本轮等待用户答复' },
-        }))
-        waiting = true
         return result
       }
     }

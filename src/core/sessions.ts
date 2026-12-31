@@ -2,7 +2,7 @@ import type { Entry, Room } from './model.ts'
 
 export function lastTurn(entry: Entry, entries: Entry[]) {
   return entries.findLast(
-    (e) => e.roomId === entry.roomId && e.memberId === entry.memberId && e.waitingUser == null,
+    (e) => e.roomId === entry.roomId && e.memberId === entry.memberId,
   )
 }
 

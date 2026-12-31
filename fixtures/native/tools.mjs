@@ -46,13 +46,11 @@ export function review(bridge, prompt) {
     })
     return '已创建独立架构师'
   }
-  if (prompt.includes('用户答复：采用并行方案')) return '已按用户选择完成汇总'
   if (prompt.includes('请根据以下答复继续处理原请求') && prompt.includes('独立结论')) {
     assert.match(prompt, /独立结论甲/)
     assert.match(prompt, /独立结论乙/)
     assert.match(prompt, /缺席（已跳过）/)
-    invoke('ask_user', { question: '是否采用并行方案？' })
-    return '已收齐可用意见，等待用户选择'
+    return { question: '是否采用并行方案？' }
   }
   if (prompt.includes('统一工具验收')) {
     const { leadId } = invoke('list_members')

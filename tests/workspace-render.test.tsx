@@ -4,7 +4,7 @@ import type { Entry, Member, Room } from '../src/app/public'
 import { Workspace } from '../src/ui/Workspace'
 import * as composition from '../src/ui/useDrafts'
 import { threadGroups } from '../src/ui/workspace-view'
-import { draftKey } from '../src/ui/drafts'
+import { draftKey, type Draft } from '../src/ui/drafts'
 import type { Live } from '../src/ui/live'
 
 const members = ['产品经理', '实施', '验收'].map((name): Member => ({
@@ -67,6 +67,7 @@ function render(
   mobile = false,
   lastRoom = '',
   expanded = false,
+  draft?: Draft,
 ) {
   vi.stubGlobal('window', { room: { mobile } })
   if (title) rooms = rooms.map((r) => (r.id === 'r' ? { ...r, title } : r))
@@ -81,6 +82,7 @@ function render(
   vi.spyOn(composition, 'useDrafts').mockImplementation((...args) => ({
     ...useDrafts(...args),
     addresses: { r: { focus } },
+    drafts: draft ? { [draftKey('r', focus ?? '')]: draft } : {},
     slots: new Set(rooms.flatMap((r) => r.coordinated ?? []).map((id) => draftKey(id, '实施'))),
   }))
   const html = renderToStaticMarkup(
@@ -354,6 +356,114 @@ test.each(longNames)('未选项目与成员时侧栏、页头和选择角色按�
   expect(namedButton(html, 'btn primary', '为' + name + '选择角色', name)).toBe(
     '为' + name + '选择角色',
   )
+})
+
+const userInput = {
+  type: 'userInput' as const,
+  entryId: 'x',
+  requestId: 'request',
+  prompt: {
+    message: '请确认排期',
+    canSteer: true,
+    questions: [
+      {
+        id: 'when',
+        question: '何时发布？',
+        options: [
+          { label: '周一', description: '工作日发布' },
+          { label: '周六' },
+        ],
+      },
+      {
+        id: 'target',
+        question: '选哪些平台？',
+        multiple: true,
+        allowText: true,
+        required: false,
+        options: [{ label: '手机' }, { label: '电脑' }],
+      },
+    ],
+  },
+}
+
+test.each([false, true])('运行中的提问可点选、补充或用原输入框直接回复，手机 %s', (mobile) => {
+  const row = turn('x', '产品经理', '执行', {
+    status: 'running',
+    result: '',
+    actor: { name: '产品经理', version: 0, approval: 'auto_review' },
+  })
+  const { html } = render(undefined, [row], { x: { userInput } }, [room], '', mobile)
+  expect(html).toContain('aria-label="回复产品经理"')
+  expect(html).toContain('请确认排期')
+  expect(html).toContain('工作日发布')
+  expect(html.match(/type="radio"/g)).toHaveLength(2)
+  expect(html.match(/type="checkbox"/g)).toHaveLength(2)
+  expect(html).toContain('可多选')
+  expect(html).toContain('选填')
+  expect(html).toContain('aria-label="答复 2"')
+  expect(html).not.toContain('aria-label="答复 1"')
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>答复并继续/)
+  expect(html).toContain('等待回复')
+  expect(html).toContain('placeholder="直接回复产品经理"')
+  if (!mobile) expect(html).toContain('待回复')
+})
+
+test('只向当前收件人的运行中提问直接回复，换人或结束时恢复普通输入', () => {
+  const row = turn('x', '实施', '执行', { status: 'running', result: '' })
+  const live = { x: { userInput } }
+  expect(render(undefined, [row], live).html).not.toContain('直接回复实施')
+  const { html } = render(undefined, [{ ...row, status: 'done' }], live)
+  expect(html).not.toContain('请确认排期')
+  expect(html).not.toContain('待回复')
+})
+
+test('重载后沿用提问时的临时权限，有引用时不静默排队', () => {
+  const row = turn('x', '产品经理', '执行', {
+    status: 'running',
+    result: '',
+    actor: { name: '产品经理', version: 0, approval: 'user' },
+  })
+  const footer = (draft: Draft) =>
+    render(undefined, [row], { x: { userInput } }, [room], '', false, '', false, draft)
+      .html.split('<footer').at(-1)!
+  const text = '周二'
+  const plain = footer({ text })
+  expect(plain).toContain('aria-label="执行权限 产品经理 请求批准"')
+  expect(plain).toContain('aria-description="直接回复产品经理"')
+  expect(plain).not.toContain('排队发送')
+  const quoted = footer({ text, quote: { entryId: 'x', version: 1, part: 'text', text: '执行' } })
+  expect(quoted).toContain('请先移除引用')
+  expect(quoted).toMatch(/<button[^>]*aria-label="发送"[^>]*disabled/)
+  expect(quoted).not.toContain('排队发送')
+})
+
+test('群内委派的提问只接收明确发给提问者的答复，不拦截群负责人或多人消息', () => {
+  const group: Room = { ...room, kind: 'group', participants: members.map(m => m.id) }
+  const row = turn('x', '实施', '执行', {
+    status: 'running',
+    result: '',
+    actor: { name: '实施', version: 0, approval: 'auto_review' },
+    sender: { memberId: '产品经理', name: '产品经理', entryId: 'lead' },
+  })
+  const footer = (draft: Draft) =>
+    render(undefined, [row], { x: { userInput } }, [group], '', false, '', false, draft)
+      .html.split('<footer').at(-1)!
+  const one = { memberId: '实施', start: 0, end: 3, version: 0 }
+  const two = { memberId: '验收', start: 4, end: 7, version: 0 }
+  expect(footer({ text: '周二' })).not.toContain('直接回复')
+  expect(footer({ text: '@实施 周二', mentions: [one] })).toContain('直接回复实施')
+  expect(footer({ text: '@实施 @验收 周二', mentions: [one, two] })).not.toContain('直接回复')
+})
+
+test('已答复的问答保留在同一条消息中，位于最终输出上方', () => {
+  const row = turn('x', '实施', '执行', {
+    inputs: [{ question: '何时发布？', answer: '周二上午' }],
+    result: '已安排',
+  })
+  const { html, ids } = render(undefined, [row])
+  expect(ids).toEqual(['x'])
+  expect(html).toMatch(/何时发布？.*?我的答复.*?周二上午.*?已安排/s)
+  expect(html).not.toContain('答复并继续')
 })
 
 test('公开思考摘要在当前成员的执行过程里显示，不成为单独的群消息', () => {

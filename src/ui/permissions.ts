@@ -19,13 +19,14 @@ export function permissionRows(scope:string, recipients:Member[], owner:Member|u
 
 export function rememberPermission(current:PermissionMemory,row:PermissionRow,option:ApprovalOption): PermissionMemory {
   const next=new Map(current)
-  if(option.id===roleApproval(row.member)) next.delete(row.key)
-  else next.set(row.key,{version:row.member.persona?.version??0,option})
+  // Explicitly returning to the default can still change the mode of a
+  // pending reply. A reloaded window has no explicit selection at all.
+  next.set(row.key,{version:row.member.persona?.version??0,option})
   return next
 }
 
 export function explicitApprovals(rows:PermissionRow[]) {
-  const items=rows.flatMap(({member,override})=>override
+  const items=rows.flatMap(({member,override})=>override && override.id !== roleApproval(member)
     ? [{memberId:member.id,version:member.persona?.version??0,approval:override.id}] : [])
   return items.length ? items : undefined
 }

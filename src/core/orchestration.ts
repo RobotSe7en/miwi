@@ -148,49 +148,9 @@ export function enqueueBatch(
   return attach(state, caller, rows, waitForReply)
 }
 
-export function askUser(state: Snapshot, caller: Entry, question: string, at: number) {
-  if (caller.blindBatchId) throw Error('独立评审期间不能向用户提问')
-  if (
-    latestInBatch(state.entries, caller.id).length >= MAX_WAIT_SLOTS ||
-    committedSteps(state.entries, caller) + 1 + Number(!caller.waitingBatchId) > MAX_CHAIN_STEPS
-  )
-    throw Error('等待数量或步数已达上限')
-  const room = state.rooms.find((r) => r.id === caller.roomId)!
-  const member = recipient(state.members, caller.memberId)
-  const id = crypto.randomUUID()
-  const row = messageEntry(room, member, id, question, at, state.entries, {
-    waitingUser: true,
-    rootId: root(caller),
-    parentId: caller.id,
-    batchId: caller.id,
-    slotId: id,
-    depth: caller.depth,
-    sender: { entryId: caller.id, memberId: member.id, name: member.name },
-    paired: caller.paired,
-    readOnly: true,
-  })
-  return attach(state, caller, [row], true)
-}
 function narrowerScope(current: Entry['paired'], incoming: Entry['paired']): Entry['paired'] {
   return current === 'main' || incoming === 'main' ? 'main' : (current ?? incoming)
 }
-export function answerQuestion(
-  state: Snapshot,
-  entry: Entry,
-  text: string,
-  at: number,
-  paired?: Entry['paired'],
-) {
-  if (!entry.waitingUser) throw Error('问题已处理')
-  requireStatus(entry, 'queued')
-  const next = {
-    ...update(entry, at, 'done', { result: text }),
-    waitingUser: false,
-    paired: narrowerScope(entry.paired, paired),
-  }
-  return settleAndWake(patch(state, next), next, at)
-}
-
 function wake(state: Snapshot, caller: Entry, at: number): Snapshot {
   if (!suspended(caller, state.entries)) return state
   const slots = latestInBatch(state.entries, caller.id)
@@ -236,13 +196,11 @@ function cancelChildren(state: Snapshot, entry: Entry, at: number) {
     state = patch(state, {
       ...next,
       waitingBatchId: undefined,
-      waitingUser: next.waitingUser ? false : next.waitingUser,
     })
   }
   return patch(state, { ...entry, waitingBatchId: undefined })
 }
 export function stopTree(state: Snapshot, entry: Entry, at: number) {
-  if (entry.waitingUser) throw Error('请停止提问者或答复问题')
   if (!suspended(entry, state.entries)) requireStatus(entry, 'queued', 'running')
   const next = entry.status === 'running' ? stop(entry, at) : update(entry, at, 'stopped')
   return cancelChildren(patch(state, next), next, at)
@@ -262,7 +220,6 @@ export function retryMode(entry: Entry, state: Snapshot) {
   if (
     !['failed', 'stopped'].includes(entry.status) ||
     entry.absent ||
-    entry.waitingUser != null ||
     replacedDelivery(entry, entries)
   )
     return
@@ -326,7 +283,6 @@ export function retryEntry(
 }
 export function skipEntry(state: Snapshot, entry: Entry, at: number) {
   if (
-    entry.waitingUser != null ||
     (!entry.batchId && !entry.blindBatchId) ||
     entry.absent ||
     replacedDelivery(entry, state.entries)
@@ -337,7 +293,6 @@ export function skipEntry(state: Snapshot, entry: Entry, at: number) {
   const next = {
     ...update(entry, at, entry.status === 'running' ? 'stopping' : 'stopped'),
     absent: 'skipped' as const,
-    waitingUser: undefined,
   }
   const changed = patch(state, next)
   return next.status === 'stopping' ? changed : settleAndWake(changed, next, at)

@@ -23,7 +23,8 @@ export async function copilot(
   const mode = job?.approval
   if (mode !== undefined && !validApproval('copilot',mode))
     throw new CopilotSessionError('此程序不支持所选审批方式')
-  const { CopilotClient, RuntimeConnection, acceptAssistedApproval } = await import('@microsoft/copilot-sdk')
+  const { CopilotClient, RuntimeConnection, acceptAssistedApproval, createAttributedResult } =
+    await import('@microsoft/copilot-sdk')
   signal?.throwIfAborted()
   // Keep native CLI authentication. An explicit path selects spawned stdio,
   // with the SDK's --no-auto-update flag, instead of the optional FFI runtime.
@@ -38,6 +39,8 @@ export async function copilot(
     }),
   })
   let session: CopilotSession | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const pending = new Map<string, AbortController>()
   const cancel = () => {
     void (session?.abort() ?? client.forceStop()).catch(() => {})
   }
@@ -63,15 +66,58 @@ export async function copilot(
     const inputs = new Map<string, { name?: string; json: string }>()
     let response = 0
     const actions = leadActions(job.tools)
+    const { onUserInput } = job
+    // sendAndWait's own timeout includes time spent waiting for a person and cannot be paused.
+    let failRun: (error: CopilotSessionError) => void
+    const failed = new Promise<never>((_, reject) => { failRun = reject })
+    const startTimer = () => {
+      timer = setTimeout(() => failRun(new CopilotSessionError('Copilot 等待回复超时')), 300_000)
+    }
     const options: SessionOptionsBase = {
       model,
       ...(job.effort && { reasoningEffort: job.effort }),
       ...(job.publicActivity && { reasoningSummary: 'detailed' as const }),
       workingDirectory: job.cwd,
+      interaction: onUserInput ? {
+        async onUserInputRequest({ question, choices, allowFreeform, requestId = '' }, invocation) {
+          if (!session || invocation.sessionId !== session.sessionId || pending.has(requestId))
+            throw Error('提问已失效')
+          signal?.throwIfAborted()
+          const options = choices?.map(label => ({ label }))
+          const controller = new AbortController()
+          const revoked = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+          pending.set(requestId, controller)
+          clearTimeout(timer)
+          const reply = await onUserInput({
+            canSteer: allowFreeform === false,
+            questions: [{ id: '0', question, options, allowText: allowFreeform !== false }],
+          }, revoked).finally(() => {
+            if (pending.delete(requestId) && !pending.size) startTimer()
+          })
+          revoked.throwIfAborted()
+          if (reply.kind === 'text') {
+            const sent = await session.send({ mode: 'immediate', prompt: reply.text }).catch(() => undefined)
+            if (!sent) {
+              const error = new CopilotSessionError('Copilot 未确认本回合的追加消息，请核对执行情况')
+              failRun(error)
+              throw error
+            }
+            // This SDK has no cancel result. End the prompt without inventing a selection.
+            throw Error('用户已通过会话正文回复')
+          }
+          const answer = reply.kind === 'answers' && reply.answers['0']?.[0]
+          if (!answer) throw Error('用户未答复')
+          return createAttributedResult(
+            { answer, wasFreeform: !choices?.includes(answer) },
+            { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' },
+          )
+        },
+      } : undefined,
       tools: {
         ...(job.readOnly && {
           availableTools: [
             'builtin:view', 'builtin:grep', 'builtin:glob',
+            ...(onUserInput ? ['builtin:ask_user'] : []),
             ...actions.map(action => 'custom:' + action.name),
           ],
         }),
@@ -93,6 +139,7 @@ export async function copilot(
         streaming: true,
         onEvent(event) {
           if (signal?.aborted || event.agentId) return
+          if (event.type === 'user_input.completed') pending.get(event.data.requestId)?.abort()
           if (
             (event.type === 'assistant.message' || event.type === 'assistant.usage') &&
             event.data.model
@@ -187,13 +234,18 @@ export async function copilot(
       throw new CopilotSessionError('Copilot 未恢复指定会话，消息未发送')
     job.onNative?.({ sessionId: session.sessionId, state: 'inProgress' })
     job.onSession?.(session.sessionId)
-    const message = await session.sendAndWait({ prompt: job.text }, 300000)
+    startTimer()
+    const message = await Promise.race([session.sendAndWait({ prompt: job.text }, Infinity), failed])
     signal?.throwIfAborted()
     notes.flush()
     if (!message) throw new Error('Copilot 未返回最终消息')
     job.onNative?.({ state: 'completed' })
     return message.data.content
   } finally {
+    session = undefined
+    clearTimeout(timer)
+    for (const controller of pending.values()) controller.abort()
+    pending.clear()
     signal?.removeEventListener('abort', cancel)
     await client.stop()
   }

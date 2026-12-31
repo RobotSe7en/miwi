@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
+import { testRoom } from '../fixtures/agents.ts'
 import { RoomEngine } from '../src/app/engine.ts'
 import type { Harness } from '../src/app/ports.ts'
 import type { Command } from '../src/app/public.ts'
@@ -197,13 +198,13 @@ test('在用户思考期间不替程序做审批决定，保留用户的明确�
     const { requestId } = live.mock.calls.find(([e]) => e.type === 'permission')![0]
     await vi.advanceTimersByTimeAsync(600_000)
     expect(store.load().entries[0]?.status).toBe('running')
-    runtime.permissions.replay()
+    runtime.interactions.replay()
     expect(live).toHaveBeenLastCalledWith(
       expect.objectContaining({ type: 'permission', requestId }),
     )
-    runtime.permissions.answer('first', true, requestId)
+    runtime.interactions.answer('first', true, requestId)
     await vi.waitFor(() => expect(store.load().entries[0]?.status).toBe('done'))
-    expect(() => runtime.permissions.answer('first', true, requestId)).toThrow('已结束')
+    expect(() => runtime.interactions.answer('first', true, requestId)).toThrow('已结束')
     send('decline', command)
     await vi.waitFor(() =>
       expect(live).toHaveBeenCalledWith(
@@ -213,7 +214,7 @@ test('在用户思考期间不替程序做审批决定，保留用户的明确�
     const decline = live.mock.calls.find(
       ([e]) => e.type === 'permission' && e.entryId === 'decline',
     )![0]
-    runtime.permissions.answer('decline', false, decline.requestId)
+    runtime.interactions.answer('decline', false, decline.requestId)
     await vi.waitFor(() => expect(store.load().entries[1]?.status).toBe('failed'))
     expect(store.load().entries[1]?.error).toContain('已拒绝本次授权')
     send('next', command)
@@ -276,6 +277,7 @@ test('只读 ACP 缺少沙箱时保留只读提醒，异步启动期间的笔记
       readOnly: false,
       text: expect.stringContaining('本轮只读'),
     })
+    expect(run.mock.calls[0]![0].onUserInput).toBeUndefined()
     expect(run.mock.calls[0]![0].text).toContain('启动版本')
     expect(run.mock.calls[1]![0].text).toContain('刚编辑的新版本')
   } finally {
@@ -322,6 +324,118 @@ test('助理停止后重试、重试失败后追问，都把同一个原生会�
     expect(sessions).toEqual([undefined, 'session-first', 'session-first'])
     expect(last().continuation).toBe('restored')
   } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('原生答复留在同一轮，输入框补充走原会话，继续聊天沿用该句柄', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wim-input-'))
+  const path = join(root, 'room.db')
+  const store = new SQLiteStore(path)
+  const live = vi.fn()
+  const prompt = { questions: [{ id: 'day', question: '哪天发版？', allowText: true }] }
+  const replies: unknown[] = []
+  const run = vi.fn<Harness['run']>(async (job) => {
+    job.onSession?.('native')
+    if (job.id === 'next') return '沿用'
+    replies.push(await job.onUserInput!(prompt))
+    replies.push(await job.onUserInput!({ ...prompt, canSteer: true }))
+    return '已确认'
+  })
+  const runtime = new Runtime(root, store, new GitWorkspaces(), () => ({ run }), live, change => engine.record(change))
+  const engine = new RoomEngine(store, vi.fn(), runtime)
+  const roomId = 'coordinator'
+  const send = (requestId: string, command: Command) => engine.dispatch({ requestId, command })
+  const chat = { type: 'chat', roomId, memberId: 'agent', text: '安排发版' } as const
+  try {
+    engine.start()
+    send('agent', { type: 'addMember', driver: 'claude', name: '产品', canWrite: true, executable: process.execPath })
+    send('lead', { type: 'setLead', roomId, memberId: 'agent' })
+    send('one', chat)
+    for (const text of ['周五', '改成周一']) {
+      await vi.waitFor(() => expect(live).toHaveBeenCalledWith(expect.objectContaining({ type: 'userInput' })))
+      const { requestId } = live.mock.calls.find(([e]) => e.type === 'userInput')![0]
+      expect(store.load().entries).toMatchObject([{ id: 'one', status: 'running' }])
+      runtime.interactions.respond('one', { kind: 'text', text }, requestId)
+      live.mockClear()
+    }
+    await vi.waitFor(() => expect(store.load().entries[0]?.status).toBe('done'))
+    expect(replies).toEqual([{ kind: 'answers', answers: { day: ['周五'] } }, { kind: 'text', text: '改成周一' }])
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(await run.mock.calls[0]![0].onUserInput!(prompt)).toEqual({ kind: 'cancel' })
+    send('next', chat)
+    await vi.waitFor(() => expect(store.load().entries[1]?.status).toBe('done'))
+    expect(run.mock.calls[1]![0].sessionId).toBe('native')
+    const persisted = new SQLiteStore(path)
+    try {
+      expect(persisted.load().entries[0]?.inputs).toEqual([
+        { question: '哪天发版？', answer: '周五' }, { question: '哪天发版？', answer: '改成周一' },
+      ])
+    } finally {
+      persisted.close()
+    }
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test.each(['答复', '停止'])('受托成员等用户%s期间保留上游等待，超时不跳过，收尾只执行一次', async action => {
+  const root = mkdtempSync(join(tmpdir(), 'wim-delegate-'))
+  const store = new SQLiteStore(':memory:')
+  const setup = testRoom()
+  setup.rooms[0]!.team = setup.members.map(({ id }) => ({ memberId: id }))
+  setup.members.forEach(m => { m.driver = 'claude' })
+  store.transact('setup', () => ({ ...setup, revision: 1 }))
+  const live = vi.fn()
+  const run = vi.fn<Harness['run']>(async (job) => {
+    if (job.id === 'root') {
+      job.onSession!('parent')
+      await job.tools!.call('send_message', { to: ['coder'], text: '确认范围', waitForReply: true })
+      return '等待成员'
+    }
+    if (job.memberId === 'coder') {
+      const reply = await job.onUserInput!({ questions: [{ id: 'scope', question: '涉及哪些文件？' }] })
+      return reply.kind === 'answers' ? '检查' + reply.answers.scope![0] : ''
+    }
+    return '已汇总'
+  })
+  const runtime = new Runtime(root, store, new GitWorkspaces(), () => ({ run }), live, change => engine.record(change))
+  const engine = new RoomEngine(store, vi.fn(), runtime)
+  const entries = () => store.load().entries
+  vi.useFakeTimers()
+  try {
+    engine.start()
+    engine.dispatch({
+      requestId: 'root',
+      command: { type: 'chat', roomId: 'home', memberId: 'planner', text: '组织检查' },
+    })
+    await vi.waitFor(() => expect(live).toHaveBeenCalledWith(expect.objectContaining({ type: 'userInput' })))
+    const { entryId, requestId } = live.mock.calls.find(([e]) => e.type === 'userInput')![0]
+    await vi.advanceTimersByTimeAsync(660_000)
+    expect(entries()).toMatchObject([
+      { id: 'root', status: 'done', waitingBatchId: 'root' },
+      { id: entryId, status: 'running', parentId: 'root' },
+    ])
+    const reply = () => runtime.interactions.respond(entryId, { kind: 'answers', answers: { scope: ['全部'] } }, requestId)
+    if (action === '停止') {
+      engine.dispatch({ requestId: 'stop', command: {
+        type: 'stop', roomId: 'home', entryId: 'root', version: entries()[0]!.version,
+      } })
+      await vi.waitFor(() => expect(entries().map(e => e.status)).toEqual(['stopped', 'stopped']))
+      expect(entries()[1]?.inputs).toBeUndefined()
+    } else {
+      reply()
+      await vi.waitFor(() => expect(entries()[2]?.status).toBe('done'))
+      expect(entries()).toHaveLength(3)
+      expect(entries()[2]?.resumesEntryId).toBe('root')
+      expect(run.mock.calls[2]![0]).toMatchObject({ sessionId: 'parent', text: expect.stringContaining('检查全部') })
+    }
+    expect(reply).toThrow('已结束')
+    expect(live.mock.calls.filter(([e]) => e.type === 'inputClosed')).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
     store.close()
     rmSync(root, { recursive: true, force: true })
   }

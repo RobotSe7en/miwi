@@ -5,11 +5,12 @@ import { isIP } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import { join, extname } from 'node:path'
 import QRCode from 'qrcode'
-import { parseRequest } from '../app/requests.ts'
+import { parseRequest, parseUserInputReply } from '../app/requests.ts'
 import {
   projectKey,
   withoutPaths,
   type Command,
+  type UserInputReply,
   type LiveEvent,
   type ExecutionStep,
   type PhoneAction,
@@ -57,7 +58,7 @@ export function phoneCommand(
     command.roomId === roomId &&
     !(command.type === 'chat' && command.approvals) &&
     !(command.type === 'retry' && command.confirmAccess) &&
-    ['chat', 'skipEntry', 'stop', 'retry', 'resolve', 'answerQuestion'].includes(command.type)
+    ['chat', 'skipEntry', 'stop', 'retry', 'resolve'].includes(command.type)
   )
 }
 
@@ -106,6 +107,9 @@ export function redact(
         ...e,
         text,
         result: clean(e.result),
+        inputs: e.inputs?.map(({ question, answer }) => ({
+          question: clean(question), answer: clean(answer),
+        })),
         error: clean(e.error),
         mentions: text === e.text ? e.mentions : undefined,
         quote: e.quote && { ...e.quote, text: clean(e.quote.text) },
@@ -141,6 +145,20 @@ function phoneStep(step: ExecutionStep) {
 export function phoneLive(event: LiveEvent, root?: string): LiveEvent {
   const clean = (value: string) => withoutPaths(value, root, 'phone')
   if (event.type === 'text') return { ...event, delta: clean(event.delta) }
+  if (event.type === 'userInput') {
+    const { prompt } = event
+    return { ...event, prompt: {
+      ...prompt,
+      message: prompt.message && clean(prompt.message),
+      questions: prompt.questions.map((q, index) => ({
+        ...q, id: String(index), question: clean(q.question), header: q.header && clean(q.header),
+        options: q.options?.map(({ label, description }, i) => ({
+          label: label === clean(label) ? label : (i + 1) + '. ' + clean(label),
+          description: description && clean(description),
+        })),
+      })),
+    } }
+  }
   if (event.type === 'permission') return { ...event, description: clean(event.description) }
   if (event.type === 'activity') return { ...event, label: clean(event.label) }
   if (event.type === 'step') return { ...event, step: phoneStep(event.step) }
@@ -152,6 +170,28 @@ export function phoneLive(event: LiveEvent, root?: string): LiveEvent {
       steps: event.steps.map(phoneStep),
     }
   return event
+}
+
+type InputEvent = Extract<LiveEvent, { type: 'userInput' }>
+type PhoneEntry = {
+  roomId: string
+  paired?: 'main' | 'all'
+  input?: { original: InputEvent; visible: InputEvent }
+}
+
+export function phoneReply({ original, visible }: NonNullable<PhoneEntry['input']>, reply: UserInputReply): UserInputReply {
+  if (reply.kind !== 'answers') return reply
+  const answers = Object.entries(reply.answers).map(([id, values]) => {
+    const index = visible.prompt.questions.findIndex(q => q.id === id)
+    const question = original.prompt.questions[index]
+    if (!question) throw Error('问题已更新，请重新答复')
+    const options = visible.prompt.questions[index]!.options
+    return [question.id, values.map(value => {
+      const i = options?.findIndex(o => o.label === value)
+      return i == null || i < 0 ? value : question.options![i]!.label
+    })]
+  })
+  return { kind: 'answers', answers: Object.fromEntries(answers) }
 }
 
 type Api = (action: HostAction) => Promise<unknown>
@@ -183,7 +223,7 @@ export class PhoneServer {
   private events?: ServerResponse
   private heartbeat?: NodeJS.Timeout
   private rooms: Snapshot['rooms'] = []
-  private entries = new Map<string, string>()
+  private entries = new Map<string, PhoneEntry>()
   private opening?: AbortController
   private readonly dir: string
   private readonly invoke: Api
@@ -223,12 +263,15 @@ export class PhoneServer {
     if (removed.length) {
       view.removedRooms = removed.map((r) => r.id)
       for (const [id, target] of this.entries)
-        if (view.removedRooms.includes(target)) this.entries.delete(id)
+        if (view.removedRooms.includes(target.roomId)) this.entries.delete(id)
     }
     if (!state.delta) this.entries.clear()
     const deleted = state.removedEntries?.filter((id) => this.entries.delete(id))
     if (deleted?.length) view.removedEntries = deleted
-    for (const row of view.entries) this.entries.set(row.id, row.roomId)
+    for (const row of view.entries) this.entries.set(row.id, {
+      roomId: row.roomId, paired: row.paired,
+      input: row.status === 'running' ? this.entries.get(row.id)?.input : undefined,
+    })
     if (
       view.rooms.length ||
       view.entries.length ||
@@ -239,9 +282,13 @@ export class PhoneServer {
       this.send('room', view)
   }
   live(event: LiveEvent) {
-    const roomId = this.entries.get(event.entryId)
-    if (!roomId) return
-    this.send('live', phoneLive(event, this.rooms.find((r) => r.id === roomId)?.project?.root))
+    const row = this.entries.get(event.entryId)
+    if (!row) return
+    if (event.type === 'userInput' && row.paired !== (this.info.includeContacts ? 'all' : 'main')) return
+    const visible = phoneLive(event, this.rooms.find((r) => r.id === row.roomId)?.project?.root)
+    if (event.type === 'userInput' && visible.type === 'userInput') row.input = { original: event, visible }
+    if (event.type === 'inputClosed' && row.input?.original.requestId === event.requestId) row.input = undefined
+    this.send('live', visible)
   }
   stop() {
     this.opening?.abort()
@@ -433,12 +480,8 @@ export class PhoneServer {
       if (!paired() || !('roomId' in cmd) || !this.rooms.some((r) => r.id === cmd.roomId))
         return reject()
       if (!phoneCommand(cmd, cmd.roomId, this.entries)) return reject()
-      if ('entryId' in cmd && this.entries.get(cmd.entryId) !== cmd.roomId) return reject()
-      if (
-        request.command.type === 'chat' ||
-        request.command.type === 'retry' ||
-        request.command.type === 'answerQuestion'
-      )
+      if ('entryId' in cmd && this.entries.get(cmd.entryId)?.roomId !== cmd.roomId) return reject()
+      if (request.command.type === 'chat' || request.command.type === 'retry')
         request.command.paired = this.info.includeContacts ? 'all' : 'main'
       await this.invoke({ type: 'dispatch', request })
       return reply({ ok: true })
@@ -448,6 +491,16 @@ export class PhoneServer {
       if (!paired() || !this.entries.has(entryId)) return reject()
       const steps = (await this.invoke({ type: 'steps', entryId })) as ExecutionStep[]
       return reply(steps.map(phoneStep))
+    }
+    if (route === '/api/respond') {
+      const { entryId, reply: raw, requestId } = await input(req)
+      const current = this.entries.get(entryId)?.input
+      if (!paired() || !current || current.original.requestId !== requestId) return reject()
+      await this.invoke({
+        type: 'respond', entryId, requestId, reply: phoneReply(current, parseUserInputReply(raw)),
+        paired: this.info.includeContacts ? 'all' : 'main',
+      })
+      return reply({ ok: true })
     }
     if (route === '/api/answer') {
       const { entryId, allow, requestId } = await input(req)

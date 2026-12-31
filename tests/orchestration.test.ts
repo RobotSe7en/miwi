@@ -9,8 +9,6 @@ import {
   settleAndWake,
   skipEntry,
   stopTree,
-  askUser,
-  answerQuestion,
 } from '../src/core/orchestration.ts'
 import { sessionKeyFor } from '../src/core/sessions.ts'
 import { messageEntry } from '../src/core/chat.ts'
@@ -162,16 +160,6 @@ test('失败与停止只级联等待树，未知状态保持待核对', () => {
     'queued',
   ])
 })
-test('向用户提问保留父等待，收到用户回复后只续接提问者', () => {
-  let s = send(base, first)
-  const child = s.entries[1]!
-  s = askUser(s, child, '哪些文件？', 3)
-  s = end(end(s, first), child)
-  expect(s.entries).toHaveLength(3)
-  s = answerQuestion(s, s.entries[2]!, '全部', 4)
-  expect(s.entries[3]?.resumesEntryId).toBe(child.id)
-  expect(end(s, s.entries[3]!).entries[4]?.resumesEntryId).toBe(first.id)
-})
 test('会话在运行、等待、换权限、强制 fresh 时隔离，fresh 的完成记录可续接', () => {
   const e = { ...first, status: 'done' as const }
   const next = { ...e, id: 'next' }
@@ -244,12 +232,6 @@ test('跨设备重试不能将原聊天权限扩大到项目单聊', () => {
   const s = retryEntry({ ...base, entries: [stopped] }, stopped, 'another', 3, 'all')
   expect(s.entries[1]?.paired).toBe('main')
 })
-test('等待父回合已结束时，旧问题不能再次跳过或重试', () => {
-  const s = askUser(base, first, '继续吗？', 2)
-  expect(() => skipEntry(s, s.entries[1]!, 3)).toThrow()
-  const cancelled = stopTree(s, s.entries[0]!, 4)
-  expect(() => retryEntry(cancelled, cancelled.entries[1]!, 'retry', 5)).toThrow()
-})
 test('重试消耗同一条协作链的预算', () => {
   let s = end(base, first, 'failed')
   for (let i = 0; i < 24; i++) {
@@ -305,7 +287,6 @@ test('同一条链预留内外两次续接，拒绝挤掉汇总的最后一次�
   const current = s.entries[1]!
   expect(() => send(s, current, ['third'], rooms[2], false, false)).toThrow(/步数/)
   expect(() => send(s, current, ['third'], rooms[2])).toThrow(/步数/)
-  expect(() => askUser(s, current, '继续吗？', 5)).toThrow(/步数/)
   s = end(end(s, current), s.entries.at(-1)!)
   s = end(s, s.entries.at(-1)!)
   expect(s.entries.at(-1)).toMatchObject({ resumesEntryId: first.id, status: 'queued' })

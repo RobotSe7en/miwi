@@ -36,6 +36,8 @@ const api: RoomAPI = {
   subscribe: (receive) => subscribe('room:changed', receive),
   subscribeLive: (receive) => subscribe('room:live', receive),
   steps: (entryId) => ipcRenderer.invoke('room:steps', entryId),
+  respond: (entryId, reply, requestId) =>
+    ipcRenderer.invoke('room:respond', entryId, reply, requestId),
   answer: (entryId, allow, requestId) =>
     ipcRenderer.invoke('room:answer', entryId, allow, requestId),
   probe: (memberId) => ipcRenderer.invoke('room:probe', memberId),

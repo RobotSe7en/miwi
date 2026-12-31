@@ -1,7 +1,8 @@
 import { lstatSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
+import { z } from 'zod'
 import { requests, type Protocol, type Frame } from './stdio.ts'
-import { approvals } from './approvals.ts'
+import { prompts } from './prompts.ts'
 import { accountHint } from './inspection.ts'
 import { reportUsage } from '../shared/usage.ts'
 import { publicNotes } from '../shared/notes.ts'
@@ -22,6 +23,15 @@ const kinds: Record<string, StepUpdate['kind']> = {
   functionCallOutput: 'tool',
   sleep: 'tool',
 }
+
+const userQuestions = z.array(z.object({
+  id: z.string().min(1),
+  header: z.string().optional(),
+  question: z.string().min(1),
+  isSecret: z.literal(false).optional(),
+  isOther: z.boolean().optional(),
+  options: z.array(z.object({ label: z.string().min(1), description: z.string().optional() })).nullish(),
+})).min(1).refine(qs => new Set(qs.map(q => q.id)).size === qs.length)
 
 // A requestApproval frame alone does not identify the files being edited.
 function targets(
@@ -134,7 +144,34 @@ export const codex: Protocol = (wire, member, job) => {
     job?.onNative?.({ turnId: id })
   }
   const pendingFiles = new Map<string, { names?: string }>()
-  const questions = approvals(job?.onPermission)
+  const questions = prompts(job)
+  const steering = new Map<string | number, { id: string; item: string }>()
+  function requestInput(id: string | number, p: Frame) {
+    if (steering.has(id)) return
+    const answer = (answers: Record<string, string[]> = {}) => wire.send({
+      id, result: { answers: Object.fromEntries(
+        Object.entries(answers).map(([key, values]) => [key, { answers: values }]),
+      ) },
+    })
+    if (!job?.onUserInput || !turnId || p?.threadId !== threadId || p.turnId !== turnId ||
+        typeof p.itemId !== 'string' || !p.itemId) return answer()
+    const parsed = userQuestions.safeParse(p.questions)
+    if (!parsed.success) return answer()
+    questions.input(id, p.itemId, {
+      canSteer: true,
+      questions: parsed.data.map(({ id, header, question, options, isOther }) => ({
+        id, header, question, options: options ?? undefined, allowText: !options?.length || !!isOther,
+      })),
+    }, reply => {
+      if (reply.kind !== 'text') return answer(reply.kind === 'answers' ? reply.answers : {})
+      // Keep the tool pending until the new message reaches this exact turn.
+      const requestId = crypto.randomUUID()
+      steering.set(id, { id: requestId, item: p.itemId })
+      wire.send({ id: requestId, method: 'turn/steer', params: {
+        threadId, expectedTurnId: turnId, input: [{ type: 'text', text: reply.text, text_elements: [] }],
+      } })
+    })
+  }
   function begin(id: string, name?: string) {
     if (!job || !id || (resume && id !== resume)) return wire.fail('Codex 未恢复指定会话')
     if (member.model && member.model !== name)
@@ -159,6 +196,8 @@ export const codex: Protocol = (wire, member, job) => {
   else request(1, 'initialize', { clientInfo: { name: 'wim', version: '0.3.0' } })
   return {
     cancel() {
+      questions.close()
+      steering.clear()
       if (!threadId) return
       const interrupt = () => request(5, 'turn/interrupt', { threadId, turnId })
       if (turnId) interrupt()
@@ -188,6 +227,7 @@ export const codex: Protocol = (wire, member, job) => {
     },
     receive({ method, id, error, params: p, result: r }) {
       if (method && id != null) {
+        if (method === 'item/tool/requestUserInput') return requestInput(id, p)
         const decide = (allow: boolean) =>
           wire.send({ id, result: { decision: allow ? 'accept' : 'decline' } })
         if (method === 'item/commandExecution/requestApproval') {
@@ -253,6 +293,17 @@ export const codex: Protocol = (wire, member, job) => {
         }
         return wire.send({ id, error: { code: -32601, message: 'Unsupported request' } })
       }
+      if (!method && typeof id === 'string')
+        for (const [requestId, steer] of steering) {
+          if (steer.id !== id) continue
+          steering.delete(requestId)
+          if (error || r?.turnId !== turnId) {
+            questions.close()
+            steering.clear()
+            return wire.fail('Codex 未确认本回合的追加消息，请核对执行情况')
+          }
+          return wire.send({ id: requestId, result: { answers: {} } })
+        }
       if (!method && !received(id)) return
       // Retry only an explicit parameter rejection before any turn was started.
       if (error?.code === -32602 && id === 4 && !turnId && detailed && /summar/i.test(error.message)) {
@@ -289,7 +340,10 @@ export const codex: Protocol = (wire, member, job) => {
           ...(resume ? { threadId: resume, excludeTurns: true } : {}),
           cwd: job.cwd,
           model: member.model || undefined,
-          ...(job.mcp ? { config: { mcp_servers: { wim: job.mcp } } } : {}),
+          ...((job.mcp || job.onUserInput) && { config: {
+            ...(job.mcp && { mcp_servers: { wim: job.mcp } }),
+            ...(job.onUserInput && { 'features.default_mode_request_user_input': true }),
+          } }),
         })
       } else if (id === 3 && job) {
         if (job.readOnly && r.sandbox?.type!=='readOnly') return wire.fail('Codex 未采用只读工作区，未发送讨论请求')
@@ -307,9 +361,16 @@ export const codex: Protocol = (wire, member, job) => {
           return wire.fail('Codex 未确认本次回合编号，请核对执行情况')
         started(next)
       } else if (threadId && p?.threadId === threadId) {
-        if (method === 'serverRequest/resolved') return questions.resolved(p.requestId)
+        if (method === 'serverRequest/resolved') {
+          if (p.turnId != null && p.turnId !== turnId) return
+          steering.delete(p.requestId)
+          questions.resolved(p.requestId)
+          return
+        }
         if (method === 'turn/started') started(p.turn.id)
         if (method === 'turn/completed' && turnId && p.turn.id === turnId) {
+          questions.close()
+          steering.clear()
           notes.flush()
           job?.onNative?.({ state: p.turn.status })
           if (p.turn.status !== 'completed')
@@ -377,6 +438,8 @@ export const codex: Protocol = (wire, member, job) => {
           pendingFiles.set(p.itemId, { names: targets(job.cwd, p.changes) })
         }
         if (method === 'item/completed') {
+          for (const [requestId, steer] of steering)
+            if (steer.item === p.item.id) steering.delete(requestId)
           questions.withdraw(p.item.id)
           pendingFiles.delete(p.item.id)
         }

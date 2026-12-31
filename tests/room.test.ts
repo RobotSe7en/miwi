@@ -1,4 +1,4 @@
-import { enqueueBatch, askUser } from '../src/core/orchestration.ts'
+import { enqueueBatch } from '../src/core/orchestration.ts'
 import { afterEach, test, expect, vi } from 'vitest'
 import { testRoom } from '../fixtures/agents.ts'
 import { RoomEngine } from '../src/app/engine.ts'
@@ -227,26 +227,6 @@ test.each(['失败', '手动停止', '结果未知', '无需等待'])(
     expect(entries()).toHaveLength(2)
   },
 )
-
-test('等待用户答复可跨引擎重启，答复重放仅续接一次', async () => {
-  const { engine, db, send, finish, entries } = setup()
-  send('one')
-  engine.record((s) => askUser(s, s.entries[0]!, '如何处理？', 2))
-  await finish('one')
-  const run = vi.fn(() => new Promise<RunReport>(() => {}))
-  const restarted = new RoomEngine(db, vi.fn(), { run })
-  restarted.start()
-  expect(run).not.toHaveBeenCalled()
-  const command: Command = { type: 'answerQuestion', ...ref(entries()[1]!), text: '继续' }
-  restarted.dispatch({ requestId: 'answer', command })
-  restarted.dispatch({ requestId: 'answer', command })
-  expect(run).toHaveBeenCalledOnce()
-  expect(entries()[2]).toMatchObject({
-    resumesEntryId: 'one',
-    sessionKey: entries()[0]!.sessionKey,
-  })
-  expect(() => restarted.dispatch({ requestId: 'again', command })).toThrow()
-})
 
 test.each([true, false])('恢复跳过中的 ACP 回合，原生只读保护 %s', (protectedRun) => {
   const { db, send, entries } = setup(true)

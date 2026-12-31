@@ -34,7 +34,7 @@ const rpc = async (path: string, frames: object[]) => {
 
 afterEach(() => vi.unstubAllEnvs())
 
-test('负责人复用进程时，空闲期收回工具，下一轮委托和提问只绑定新消息', async () => {
+test('负责人复用进程时，空闲期收回工具，下一轮查询只绑定新消息', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wim-agency-'))
   const first = { definitions, call: vi.fn(async () => 'first') }
   const next = { definitions, call: vi.fn(async () => 'second') }
@@ -44,7 +44,7 @@ test('负责人复用进程时，空闲期收回工具，下一轮委托和提�
   const finished = once(child, 'close')
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   async function query(id: number) {
-    child.stdin.write(JSON.stringify(call(id, 'ask_user', { question: '下周发布？' })) + '\n')
+    child.stdin.write(JSON.stringify(call(id, 'list_chats', {})) + '\n')
     return JSON.parse((await lines.next()).value!)
   }
   try {
@@ -87,7 +87,7 @@ test('只有 3 个静态只读工具，成员编号不出现在定义中', async
   try {
     const [list] = await rpc(bridge.config.args[1]!, [{ id: 1, method: 'tools/list' }])
     const tools = list.result.tools
-    expect(tools).toHaveLength(8)
+    expect(tools).toHaveLength(7)
     expect(
       tools.find((t: { name: string }) => t.name === 'send_message').inputSchema.properties.to.items
         .enum,
@@ -205,7 +205,7 @@ test('没有本轮连接凭据的本机客户端无法调用项目负责人工�
     const port = Number((await readFile(path, 'utf8')).split('\n')[0])
     const socket = createConnection(port, '127.0.0.1')
     const closed = once(socket, 'close')
-    socket.end('wrong-turn\n' + JSON.stringify(call(1, 'ask_user', { question: '未授权' })) + '\n')
+    socket.end('wrong-turn\n' + JSON.stringify(call(1, 'list_chats', {})) + '\n')
     await closed
     expect(lead.call).not.toHaveBeenCalled()
   } finally {

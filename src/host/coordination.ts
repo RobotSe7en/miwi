@@ -1,9 +1,10 @@
 import { nativeReadOnly } from '../core/scheduling.ts'
+import { answeredInputs } from '../core/user-input.ts'
 import { validActor } from '../core/orchestration.ts'
 import { NativeHarness } from '../harnesses/native/index.ts'
 import { SdkHarness } from '../harnesses/sdk/index.ts'
 import { discussionWatch } from './discussion-watch.ts'
-import { Permissions } from './permissions.ts'
+import { Interactions } from './interactions.ts'
 import { mkdir } from 'node:fs/promises'
 import { toolBridge } from './bridge.ts'
 import { refreshProject, observeProject } from '../app/project.ts'
@@ -33,7 +34,7 @@ import type {
 } from '../app/ports.ts'
 import { LiveSessions } from './live-sessions.ts'
 
-type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onStep' | 'onModel'> & {
+type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onStep' | 'onModel' | 'onUserInput'> & {
   onPermission(prompt: string | PermissionPrompt, revoked?: AbortSignal): Promise<boolean>
 }
 type Progress = Omit<Extract<LiveEvent, { type: 'resume' }>, 'entryId' | 'type'>
@@ -47,7 +48,7 @@ interface Records extends Store, SessionMemory {
 
 export class Runtime implements Coordinator {
   readonly readOnlyDrivers = [...NativeHarness.readOnlyDrivers, ...SdkHarness.readOnlyDrivers]
-  readonly permissions: Permissions
+  readonly interactions: Interactions
   private readonly waiting = new LiveSessions()
   private readonly active = new Map<string, Progress>()
   constructor(
@@ -58,7 +59,7 @@ export class Runtime implements Coordinator {
     private live: (event: LiveEvent) => void,
     private record: (change: (state: Snapshot) => Snapshot) => void,
   ) {
-    this.permissions = new Permissions(live)
+    this.interactions = new Interactions(live)
   }
 
   synchronize(state: Snapshot) {
@@ -71,7 +72,7 @@ export class Runtime implements Coordinator {
   replay() {
     for (const [entryId, progress] of this.active)
       this.live({ type: 'resume', entryId, ...progress, steps: progress.steps.slice() })
-    this.permissions.replay()
+    this.interactions.replay()
   }
 
   private async session(
@@ -126,7 +127,7 @@ export class Runtime implements Coordinator {
       const history =
         agent.driver === 'local'
           ? state.entries
-              .filter((e) => e.sessionKey === key && e.status === 'done' && e.waitingUser == null)
+              .filter((e) => e.sessionKey === key && e.status === 'done')
               .slice(-6)
               .flatMap((e) => [
                 { role: 'user', content: e.text },
@@ -191,7 +192,7 @@ export class Runtime implements Coordinator {
       }
     } finally {
       connection?.close()
-      this.permissions.cancel(id)
+      this.interactions.cancel(id)
       if (!parked) await bridge?.close()
     }
   }
@@ -289,10 +290,26 @@ export class Runtime implements Coordinator {
           current.text = replace ? delta : current.text + delta
           this.live({ entryId, type: 'text', delta, replace })
         },
+        onUserInput: entry.blindBatchId ? undefined : async (prompt, revoked) => {
+          if (!accepting()) return { kind: 'cancel' }
+          watch?.pause()
+          const reply = await this.interactions
+            .input(entryId, prompt, signal, revoked)
+            .finally(() => watch?.resume())
+          if (!accepting() || revoked?.aborted) return { kind: 'cancel' }
+          const inputs = answeredInputs(prompt, reply)
+          if (inputs.length) this.record((state) => ({
+            ...state,
+            entries: state.entries.map(row => row.id === entryId
+              ? { ...row, inputs: [...(row.inputs ?? []), ...inputs] }
+              : row),
+          }))
+          return reply
+        },
         onPermission: async (prompt, revoked) => {
           if (!accepting()) return false
           watch?.pause()
-          const allow = await this.permissions
+          const allow = await this.interactions
             .ask(entryId, prompt, signal, revoked)
             .finally(() => watch?.resume())
           if (!allow && !revoked?.aborted && accepting()) permissionNote = '已拒绝本次授权。'

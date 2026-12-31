@@ -25,7 +25,6 @@ function replies(state: Snapshot, entry: Entry, resumed: boolean) {
     ...(original ? ['原始请求\n' + original.text] : []),
     '请根据以下答复继续处理原请求，指出分歧、证据与缺席情况。',
     ...rows.map((e) => {
-      if (e.waitingUser === false) return '你的问题：' + e.text + '\n用户答复：' + e.result
       return (
         (e.actor?.name ?? e.memberId) +
         '\n' +
@@ -51,8 +50,7 @@ export function buildPrompt(
       (e) =>
         e.id !== entry.id &&
         e.sessionKey === entry.sessionKey &&
-        e.status === 'done' &&
-        e.waitingUser == null,
+        e.status === 'done',
     )
   const note = room.note
   const duty = room.team?.find((m) => m.memberId === agent.id)?.duty
@@ -63,7 +61,7 @@ export function buildPrompt(
   const guidance = entry.blindBatchId
     ? '独立只读评审。独立推理，不与其他评审交流，不派发任务或提问。只按需查阅当前聊天。'
     : tools
-      ? '使用 list_chats、list_members 查找明确的聊天和成员编号，read_chat 按需查阅记录。send_message 默认只读，blind 独立评审，fresh 新会话。waitForReply 或 ask_user 后结束本轮，系统将自动续接。负责人可用 manage_chat、manage_member 和 update_note。直接回复用户请写正文。'
+      ? '使用 list_chats、list_members 查找明确的聊天和成员编号，read_chat 按需查阅记录。send_message 默认只读，blind 独立评审，fresh 新会话。waitForReply 后结束本轮，系统将自动续接。负责人可用 manage_chat、manage_member 和 update_note。直接回复用户请写正文。'
       : ''
   return [
     note && (!previous || previous.noteSeenVersion !== note.version) && formatNote(note),
@@ -72,6 +70,7 @@ export function buildPrompt(
       '你的角色是「' + agent.name + '」。\n' + agent.persona.instructions,
     !resumed && duty && '本项目分工为「' + duty + '」。',
     !resumed && guidance,
+    !resumed && !entry.blindBatchId && '需要用户答复时，优先使用程序自带的提问工具。如果不可用，直接在正文提问。',
     entry.sender && !entry.resumesEntryId && '来自「' + entry.sender.name + '」的消息',
     entry.quote && '引用原文\n' + entry.quote.text,
     entry.resumesEntryId ? replies(state, entry, resumed) : message,

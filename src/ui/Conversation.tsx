@@ -25,7 +25,7 @@ import {
   Check,
 } from './icons'
 import { currentActivity, Elapsed, ExecutionDetails } from './ExecutionDetails'
-import { QuestionReply } from './QuestionReply'
+import { UserInput } from './UserInput'
 import { Reply } from './Reply'
 import type { Live } from './live'
 import type { Entry, Member, Status, Room, Quotation } from '../app/public'
@@ -104,7 +104,10 @@ function MemberProgress({
       <Avatar member={member} />
       <strong className="truncate">{name}</strong>
       <span className="member-activity truncate">
-        {running && !live?.permission && <LoaderCircle size={13} className="spin" />}
+        {running && !live?.permission && !live?.userInput && (
+          <LoaderCircle size={13} className="spin" />
+        )}
+        {running && live?.userInput && <MessageCircleQuestion size={14} />}
         {status === 'done' && <Check size={14} />}
         {status === 'queued' && <Clock3 size={13} />}
         <span className="truncate">{action}</span>
@@ -202,10 +205,13 @@ export function Conversation({
     return anchor < 0 ? latest : Math.min(anchor, latest)
   })
   const [anchorId] = useState(() => timeline[anchor]?.id)
-  const permission = lines.findIndex(
-    ({ entry, questionOnly }) => !questionOnly && live[entry.id]?.permission,
+  const firstPrompt = lines.findIndex(
+    ({ entry, questionOnly }) =>
+      !questionOnly &&
+      entry.status === 'running' &&
+      (live[entry.id]?.permission || live[entry.id]?.userInput),
   )
-  const page = permission < 0 ? first : Math.min(first, permission)
+  const page = firstPrompt < 0 ? first : Math.min(first, firstPrompt)
   const start = page
   const links = useMemo(() => executionLinks(snapshot.entries), [snapshot.entries])
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
@@ -268,13 +274,14 @@ export function Conversation({
     if (offset + list.clientHeight > el.clientHeight && offset > 100) el.scrollTop += offset - 100
     setAway(el.scrollHeight - el.scrollTop - el.clientHeight >= 2)
   }, [])
-  const request = lines[permission]?.entry
+  const request = lines[firstPrompt]?.entry
+  const prompt = request && (live[request.id]?.permission ?? live[request.id]?.userInput)
   const [outOfView, setOutOfView] = useState<string>()
   useLayoutEffect(() => {
     if (!request) return
     const target = document
       .getElementById('entry-' + request.id)
-      ?.querySelector('.permission .action-row')
+      ?.querySelector('.permission .action-row, .user-input .action-row')
     if (!target) return
     const observer = new IntersectionObserver(
       ([row]) => {
@@ -284,7 +291,7 @@ export function Conversation({
     )
     observer.observe(target)
     return () => observer.disconnect()
-  }, [request?.id])
+  }, [request?.id, prompt?.requestId])
   const waiting = request && request.id === outOfView ? request : undefined
   const hasMessages = visible.length > 0
   const showSource = useCallback(
@@ -310,15 +317,15 @@ export function Conversation({
     },
     [lines, byId, locate, setDetails, room.kind],
   )
-  // Only explicit navigation takes focus. Receiving help must never interrupt typing.
+  // Only explicit navigation takes focus. New questions never interrupt typing.
   useImperativeHandle(
     ref,
     () => (id: string, details?: boolean, passage?: Passage) => {
       showSource(id, details, passage)
       const article = document.getElementById('entry-' + id)
       if (!passage) {
-        const heading = article?.querySelector<HTMLElement>('.help-reply, .permission strong')
-        const card = heading?.closest('.permission')
+        const heading = article?.querySelector<HTMLElement>('.user-input strong, .permission strong')
+        const card = heading?.closest('.user-input, .permission')
         card?.scrollIntoView({ block: 'center' })
         const target = card?.querySelector('.action-row') ?? heading
         target?.scrollIntoView({ block: 'nearest' })
@@ -404,7 +411,8 @@ export function Conversation({
       )}
       {waiting && (
         <button className="waiting" onClick={() => locate(room.id, waiting.id)}>
-          {members.find((m) => m.id === waiting.memberId)?.name} 请求授权
+          {members.find((m) => m.id === waiting.memberId)?.name}
+          {live[waiting.id]?.permission ? ' 请求授权' : ' 待回复'}
         </button>
       )}
       <div
@@ -467,7 +475,6 @@ export function Conversation({
                   access={retryAccess(entry, members)}
                   waiting={suspended(entry, snapshot.entries)}
                   skippable={
-                    entry.waitingUser == null &&
                     !!(entry.blindBatchId || entry.batchId) &&
                     !entry.absent &&
                     !replacedDelivery(entry, snapshot.entries)
@@ -548,7 +555,7 @@ const EntryView = memo(function EntryView({
   next?: Entry[]
   readHistory: (list: HTMLElement) => void
 }) {
-  const { id, status, version, text, result } = entry
+  const { id, status, version, result } = entry
   const { run, pending, error } = useAction()
   const [resolve, setResolve] = useState(false)
   const [retryVersion, setRetryVersion] = useState<number>()
@@ -600,7 +607,7 @@ const EntryView = memo(function EntryView({
   )
   return (
     <article tabIndex={-1} id={'entry-' + id} data-entry-id={id} data-status={status}>
-      {show && entry.waitingUser == null && (
+      {show && (
         <Question entry={entry} canOpenQuote={canOpenQuote} showSource={showSource} />
       )}
       <div className="answer">
@@ -629,27 +636,13 @@ const EntryView = memo(function EntryView({
             <span className={'status ' + status}>{label}</span>
           )}
         </div>
-        {entry.waitingUser != null && (
-          <div className="member-question">
-            <MessageCircleQuestion size={15} />
-            <span>{text}</span>
-            {entry.waitingUser && (
-              <QuestionReply
-                entry={entry}
-                question={text}
-                sender={authorName(member, entry)}
-                dispatch={dispatch}
-              />
-            )}
-          </div>
-        )}
         {execution}
         {status === 'running' && live?.activity === discussionReminder && (
           <p className="note warning" role="status">
             {discussionReminder}
           </p>
         )}
-        {!entry.waitingUser && (status === 'queued' || status === 'stopped') && (
+        {(status === 'queued' || status === 'stopped') && (
           <div className="delivery-state">
             {status === 'queued' ? <Clock3 size={14} /> : <CircleStop size={14} />}
             {owner && ownerMember ? (
@@ -682,6 +675,18 @@ const EntryView = memo(function EntryView({
             )}
           </div>
         )}
+        {entry.inputs?.map(({ question, answer }, index) => (
+          <div key={index} className="input-history">
+            <p>
+              <MessageCircleQuestion size={15} />
+              {question}
+            </p>
+            <p>
+              <span>我的答复</span>
+              {answer}
+            </p>
+          </div>
+        ))}
         {output && (
           <div data-quote-part={status === 'done' ? 'result' : undefined}>
             <Reply text={output} />
@@ -697,13 +702,20 @@ const EntryView = memo(function EntryView({
               >
                 <ArrowRight size={14} />
                 <span>
-                  {row.actor?.name} · {row.waitingUser ? '待回复' : labels[row.status]}
+                  {row.actor?.name} · {labels[row.status]}
                 </span>
               </button>
             ))}
           </div>
         )}
         {entry.recovery && <div className="note wrap">{entry.recovery}</div>}
+        {live?.userInput && status === 'running' && (
+          <UserInput
+            key={live.userInput.requestId}
+            request={live.userInput}
+            sender={authorName(member, entry)}
+          />
+        )}
         {live?.permission && status === 'running' && (
           <div key={live.permission.requestId} role="alert" className="permission">
             <strong tabIndex={-1}>

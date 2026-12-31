@@ -82,7 +82,7 @@ export function messageBlocker(
 }
 function waiting(entries: Entry[]) {
   return entries
-    .filter((e) => e.status === 'queued' && !e.waitingUser)
+    .filter((e) => e.status === 'queued')
     .sort((a, b) => a.updatedAt - b.updatedAt)
 }
 const parallelReplies = 4

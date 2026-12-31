@@ -693,7 +693,7 @@ test('ACP 的跨角色工具在授权和执行步骤中正确标明动作，不�
   const { receive } = open(acp, { onStep, onPermission })
   receive({ id: 2, result: { sessionId: 'current' } })
   for (const [name, label] of Object.entries({
-    ask_user:'向你提问',send_message:'发送消息',read_chat:'查阅聊天记录',update_note:'更新置顶笔记',
+    send_message:'发送消息',read_chat:'查阅聊天记录',update_note:'更新置顶笔记',
   })) {
     const title = 'MCP Tool ' + name
     receive({

@@ -1,7 +1,8 @@
 import { requests, type Protocol, type Frame } from './stdio.ts'
 import { choices, effortOption, modelOption, modeChoices, modeOption } from './models.ts'
 import { permissionLabel } from '../shared/lead-tools.ts'
-import { approvals } from './approvals.ts'
+import { prompts } from './prompts.ts'
+import { formInput } from './elicitation.ts'
 import { reportUsage } from '../shared/usage.ts'
 import { publicNotes, publicReply } from '../shared/notes.ts'
 import { publicText, stepsFor } from '../shared/steps.ts'
@@ -92,6 +93,8 @@ export const acp: Protocol = (wire, member, job) => {
   let model: string | undefined
   let restore: 'session/resume' | 'session/load' | undefined
   let streaming = false
+  let promptId: number | string = 4
+  const followUps: string[] = []
   let info = ''
   let answer = ''
   let currentPlan = ''
@@ -113,7 +116,7 @@ export const acp: Protocol = (wire, member, job) => {
   }
   // ACP may supply arguments only on the earlier tool update.
   const pendingInput = new Map<string, unknown>()
-  const questions = approvals(job?.onPermission)
+  const questions = prompts(job)
   // An AGY invoke_subagent completion acknowledges a launch,
   // not the final result. Never open another agent's private history files.
   const tools = new Map<string, { launch: boolean; finished: boolean; kind?: string }>()
@@ -150,7 +153,7 @@ export const acp: Protocol = (wire, member, job) => {
       process.platform === 'darwin' && job.approval !== 'turbo'
       ? '本轮只读。如需查看项目，请用 read_file、目录浏览和内置搜索工具。终端沙箱不可嵌套，请勿调用 run_command。\n\n' + reply.prompt
       : reply.prompt
-    request(4, 'session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    request(promptId, 'session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
   }
   function configured(result: Frame, step: number) {
     modelConfig = modelOption(result) ?? modelConfig
@@ -213,20 +216,37 @@ export const acp: Protocol = (wire, member, job) => {
   } else request(1, 'initialize', {
     protocolVersion: 1,
     clientInfo: { name: 'wim', version: '0.3.0' },
-    clientCapabilities: {},
+    clientCapabilities: job?.onUserInput ? { elicitation: { form: {} } } : {},
   })
   return {
     cancel() {
       if (!streaming) return
+      questions.cancelAll()
+      followUps.length = 0
       rpc({ method: 'session/cancel', params: { sessionId } })
       return ({ id, method, result }) => {
-        if (method || id !== 4 || result?.stopReason !== 'cancelled') return false
+        if (method || id !== promptId || result?.stopReason !== 'cancelled') return false
         job?.onNative?.({ state: 'interrupted' })
         return true
       }
     },
     receive({ id, method, params, error, result }) {
       if (method && id != null) {
+        if (method === 'elicitation/create') {
+          const item = params?.toolCallId
+          const invalid = () => rpc({ id, error: { code: -32602, message: 'Unsupported form' } })
+          if (!job?.onUserInput || !streaming || params?.mode !== 'form' ||
+              params.sessionId !== sessionId || params.requestId != null || params.url != null ||
+              (item != null && (typeof item !== 'string' || !item))) return invalid()
+          if (followUps.length || tools.get(item)?.finished) return rpc({ id, result: { action: 'cancel' } })
+          const form = formInput(params.message, params.requestedSchema)
+          if (!form) return invalid()
+          questions.input(id, item, form.prompt, reply => {
+            if (reply.kind === 'text') followUps.push(reply.text)
+            rpc({ id, result: form.result(reply) })
+          })
+          return
+        }
         if (method === 'session/request_permission') {
           const cancel = () => rpc({ id, result: { outcome: { outcome: 'cancelled' } } })
           if (!job || !streaming || !job.onPermission || params.sessionId !== sessionId)
@@ -251,6 +271,7 @@ export const acp: Protocol = (wire, member, job) => {
         }
         return rpc({ id, error: { code: -32601, message: 'Unsupported request' } })
       }
+      if (method === '$/cancel_request') return questions.cancel(params?.requestId)
       if (method === 'session/update') {
         const update = params.update
         // session/load can replay the entire session. Do not append old answers.
@@ -349,6 +370,10 @@ export const acp: Protocol = (wire, member, job) => {
         return
       }
       if (!received(id)) return
+      if (id === promptId) {
+        streaming = false
+        questions.close()
+      }
       if (error && id===2 && resume) job?.onResumeRejected?.()
       if (error)
         return wire.fail(
@@ -398,7 +423,7 @@ export const acp: Protocol = (wire, member, job) => {
         configured(result, 2)
       } else if (id === 3 || id === 8 || id === 9) {
         configured(result, id)
-      } else if (id === 4) {
+      } else if (id === promptId) {
         endNote()
         pendingInput.clear()
         if (
@@ -407,6 +432,16 @@ export const acp: Protocol = (wire, member, job) => {
         ) {
           job?.onNative?.({ state: 'unconfirmed' })
           return wire.fail('ACP 回合已结束，但缺少工具或子任务最终状态，请在原程序核对。')
+        }
+        // ACP serializes prompts even on clients without session/resume.
+        // Release the form first, then append on this same live connection.
+        if (followUps.length && ['end_turn', 'cancelled'].includes(result.stopReason)) {
+          const prompt = followUps.splice(0).map(text => ({ type: 'text', text }))
+          tools.clear()
+          streaming = true
+          promptId = crypto.randomUUID()
+          if (answer) { answer += '\n\n'; reply.push('\n\n') }
+          return request(promptId, 'session/prompt', { sessionId, prompt })
         }
         job?.onNative?.({
           state:

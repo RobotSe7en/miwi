@@ -28,6 +28,21 @@ export const modelName = z
   .regex(/^(?!-)[^\r\n]+$/)
 const paired = z.enum(['main', 'all']).optional()
 const text = z.string().trim().min(1).max(120000)
+const inputReply = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('text'), text }),
+  z.strictObject({ kind: z.literal('answers'), answers: z.record(
+    z.string().min(1), z.array(z.string().max(120000).refine(value => !!value.trim())),
+  ) }),
+  z.strictObject({ kind: z.literal('decline') }),
+  z.strictObject({ kind: z.literal('cancel') }),
+])
+
+export function parseUserInputReply(raw: unknown) {
+  const reply = inputReply.safeParse(raw)
+  if (!reply.success) throw Error('请检查答复内容')
+  return reply.data
+}
+
 const version = z.number().int().positive()
 const personaVersion = z.number().int().nonnegative()
 export const approval = z
@@ -187,12 +202,6 @@ export const commandSchema = z.discriminatedUnion('type', [
     baseVersion: personaVersion,
     body: z.string().max(8000),
     locked: z.string().max(4000).optional(),
-  }),
-  z.strictObject({
-    type: z.literal('answerQuestion'),
-    paired,
-    ...ref,
-    text: z.string().trim().min(1).max(4000),
   }),
   z.strictObject({ type: z.literal('skipEntry'), ...ref }),
   z.strictObject({ type: z.literal('stop'), ...ref }),

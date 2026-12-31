@@ -7,6 +7,7 @@ import {
   threadTopic as topic,
 } from '../app/public.ts'
 import { draftKey, type draftIndicators } from './drafts.ts'
+import type { Live } from './live.ts'
 export { heading, threadTopic as topic } from '../app/public.ts'
 import type { Entry, Member, Room, ProjectInfo } from '../app/public'
 import { approvalLabel, approvalProvider, staticApprovals } from '../app/public'
@@ -86,11 +87,11 @@ function unstartedChat(t: Thread) {
   return hasConfiguredChat(t.room) && t.room.kind === 'chat' && !t.room.title && !t.main
 }
 
-function recordActivity(summary: ChatActivity, entry: Entry, time: number) {
+function recordActivity(summary: ChatActivity, entry: Entry, time: number, needsReply: boolean) {
   summary.hasEntries = true
   summary.timestamp = Math.max(summary.timestamp, time)
   if (entry.status === 'unknown') summary.needsCheck = true
-  if (entry.waitingUser) {
+  if (needsReply) {
     summary.needsReply ??= entry.id
     return
   }
@@ -99,7 +100,12 @@ function recordActivity(summary: ChatActivity, entry: Entry, time: number) {
     summary.active = ongoingStatus(summary.active, status)
 }
 
-export function threadGroups(rooms: Room[], entries: Entry[], members: Member[] = []) {
+export function threadGroups(
+  rooms: Room[],
+  entries: Entry[],
+  members: Member[] = [],
+  live?: Record<string, Live>,
+) {
   const threads = new Map<string, Thread>()
   for (const room of rooms)
     threads.set(room.id, {
@@ -112,8 +118,9 @@ export function threadGroups(rooms: Room[], entries: Entry[], members: Member[] 
     const thread = threads.get(entry.roomId)
     if (!thread) continue
     const time = latestMessageTime(entry)
-    recordActivity(thread, entry, time)
-    recordActivity((thread.main ??= { timestamp: thread.room.createdAt }), entry, time)
+    const needsReply = entry.status === 'running' && !!live?.[entry.id]?.userInput
+    recordActivity(thread, entry, time, needsReply)
+    recordActivity((thread.main ??= { timestamp: thread.room.createdAt }), entry, time, needsReply)
     if (
       thread.room.kind !== 'dm' &&
       !thread.defaultTitle &&
@@ -213,9 +220,9 @@ export function timelineView(entries: Entry[], group = false) {
     const key = entry.sender ? entry.id : (entry.rootId ?? entry.id)
     const show = !entry.resumesEntryId && !seen.has(key)
     seen.add(key)
-    if (!entry.waitingUser && ['running', 'queued', 'stopping'].includes(entry.status))
+    if (['running', 'queued', 'stopping'].includes(entry.status))
       progress.set(entry.id, entry)
-    const split = group && show && entry.waitingUser == null
+    const split = group && show
     if (split) lines.push({ entry, show: true, questionOnly: true, at: entry.createdAt })
     lines.push({ entry, show: show && !split, questionOnly: false, at: replyTime(entry) })
   }
@@ -247,7 +254,6 @@ export function modelDetails(entry: Entry, model: string) {
 }
 
 export function turnHeading(entry: Entry) {
-  if (entry.waitingUser) return '待回复'
   if (entry.resumesEntryId) return '续接'
   if (entry.blindBatchId) return '独立只读'
   if (entry.sender) return '来自 ' + entry.sender.name

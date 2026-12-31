@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { PhoneServer } from './phone.ts'
 import { pickContext } from './files.ts'
 import { applicationMenu, editMenu, selectionMenu } from './menu.ts'
-import { parseRequest } from '../app/requests.ts'
+import { parseRequest, parseUserInputReply } from '../app/requests.ts'
 import { externalLink, type HostAction, type PhoneAction } from '../app/public.ts'
 
 // The local UI needs no stored credentials. Keep Chromium off the macOS login keychain.
@@ -178,6 +178,9 @@ if (!isolated && !app.requestSingleInstanceLock()) {
     )
     ipcMain.handle('room:models', (event, memberId: string) =>
       invoke(event, { type: 'models', memberId }),
+    )
+    ipcMain.handle('room:respond', (event, entryId: string, reply: unknown, requestId: string) =>
+      invoke(event, { type: 'respond', entryId, reply: parseUserInputReply(reply), requestId }),
     )
     ipcMain.handle('room:answer', (event, entryId: string, allow: boolean, requestId: string) =>
       invoke(event, { type: 'answer', entryId, allow: allow === true, requestId }),

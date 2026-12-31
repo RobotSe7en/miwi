@@ -2,11 +2,10 @@ import { test, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { testRoom } from '../fixtures/agents.ts'
 import { NotePanel } from '../src/ui/NotePanel.tsx'
-import { QuestionReply } from '../src/ui/QuestionReply.tsx'
-import { messageEntry } from '../src/core/chat.ts'
 import { chatSubmission, updateDraft } from '../src/ui/drafts.ts'
+import { merge } from '../src/ui/live.ts'
 
-test('置顶红线和共识独立显示，手机只读，提问可直接答复', () => {
+test('置顶红线和共识独立显示，手机只读', () => {
   const state = testRoom()
   const room = state.rooms[0]!
   room.note = { locked: '不得提交', body: '测试覆盖', version: 1, updatedBy: 'user', updatedAt: 2 }
@@ -17,12 +16,29 @@ test('置顶红线和共识独立显示，手机只读，提问可直接答复',
     expect(html).toContain('测试覆盖')
     expect(html.includes('保存笔记')).toBe(!mobile)
   }
-  const entry = messageEntry(room, state.members[0]!, 'q', '继续吗', 1, [], { waitingUser: true })
-  expect(
-    renderToStaticMarkup(
-      <QuestionReply entry={entry} question={entry.text} sender="甲" dispatch={dispatch} />,
-    ),
-  ).toContain('回复甲')
+})
+
+test('原生提问随运行状态恢复，只关闭指定的请求', () => {
+  const request = {
+    type: 'userInput' as const,
+    entryId: 'turn',
+    requestId: 'second',
+    prompt: { questions: [{ id: 'date', question: '何时交付？' }] },
+  }
+  const asked = merge({}, request)
+  expect(asked.userInput).toEqual(request)
+  const resumed = merge(asked, { type: 'resume', entryId: 'turn', text: '计划', steps: [] })
+  const closed = { type: 'inputClosed' as const, entryId: 'turn', requestId: 'first' }
+  expect(merge(resumed, closed).userInput).toEqual(request)
+  const result = merge(resumed, { ...closed, requestId: 'second' })
+  expect(result.userInput).toBeUndefined()
+  expect(result.text).toBe('计划')
+  // A phone may reconnect after the other device has already answered.
+  const permission = merge(resumed, {
+    type: 'permission', entryId: 'turn', requestId: 'permit', description: '允许修改吗？',
+  })
+  expect(permission.userInput).toBeUndefined()
+  expect(merge(permission, request).permission).toBeUndefined()
 })
 test('多人写入开关不留给单人或后续消息', () => {
   const s = testRoom()

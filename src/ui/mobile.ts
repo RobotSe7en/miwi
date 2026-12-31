@@ -89,6 +89,9 @@ const bridge: RoomAPI = {
   async answer(entryId, allow, requestId) {
     await api('answer', { entryId, allow, requestId })
   },
+  async respond(entryId, reply, requestId) {
+    await api('respond', { entryId, reply, requestId })
+  },
   async disconnect() {
     try {
       await api('disconnect', {})

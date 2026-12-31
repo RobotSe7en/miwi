@@ -1,3 +1,6 @@
+import type { UserInputEvent, UserInputReply } from '../core/user-input.ts'
+export type { NativeQuestion, UserInputPrompt, UserInputReply } from '../core/user-input.ts'
+export { pendingUserInput } from '../core/user-input.ts'
 export const discussionReminder = '已 3 分钟没有新进展，10 分钟无进展将自动跳过'
 export {
   affectedWaits,
@@ -24,7 +27,7 @@ export { newProjectChat } from '../core/projects.ts'
 export { replyBlocks, visibleReply, type ReplyBlock, type ReplyPart } from '../core/message-text.ts'
 export { externalLink } from '../core/reply-links.ts'
 // Only user-facing fields cross the renderer boundary.
-import type { Snapshot, ProjectInfo, Driver, Member } from '../core/model.ts'
+import type { Snapshot, ProjectInfo, Driver, Member, Entry } from '../core/model.ts'
 import { approvalProvider } from '../core/approval.ts'
 import type { ModelCatalog } from '../core/providers.ts'
 export type { ModelCatalog, ModelOption } from '../core/providers.ts'
@@ -88,7 +91,6 @@ const collaborationActions: Record<string, string> = {
   read_chat: '查阅聊天记录',
   manage_chat: '管理聊天',
   send_message: '发送消息',
-  ask_user: '向你提问',
   update_note: '更新置顶笔记',
   list_members: '查看成员',
   manage_member: '管理成员',
@@ -160,6 +162,8 @@ export type LiveEvent = { entryId: string } & (
   | { type: 'activity'; label: string }
   | ({ type: 'permission'; requestId: string } & PermissionPrompt)
   | { type: 'answered' }
+  | UserInputEvent
+  | { type: 'inputClosed'; requestId: string }
 )
 export type WorkspaceShortcut =
   'search' | 'compose' | 'newProject' | 'newThread' | 'openProject' | 'settings'
@@ -222,6 +226,7 @@ export interface RoomAPI {
   subscribe(onChange: (state: RoomUpdate) => void): () => void
   subscribeLive(onEvent: (event: LiveEvent) => void): () => void
   steps(entryId: string): Promise<ExecutionStep[]>
+  respond(entryId: string, reply: UserInputReply, requestId: string): Promise<void>
   answer(entryId: string, allow: boolean, requestId: string): Promise<void>
   probe(memberId: string): Promise<string>
   models?(memberId: string): Promise<ModelCatalog>
@@ -253,6 +258,7 @@ export type HostAction =
   | { type: 'inspect'; path: string }
   | { type: 'probe'; memberId: string }
   | { type: 'models'; memberId: string }
+  | { type: 'respond'; entryId: string; reply: UserInputReply; requestId: string; paired?: Entry['paired'] }
   | { type: 'answer'; entryId: string; allow: boolean; requestId: string }
   | { type: 'context'; roomId: string }
 

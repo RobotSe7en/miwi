@@ -11,6 +11,7 @@ export interface Live {
   steps?: ExecutionStep[]
   activity?: string
   permission?: PermissionPrompt & { requestId: string }
+  userInput?: Extract<LiveEvent, { type: 'userInput' }>
 }
 
 function end(step: ExecutionStep) {
@@ -99,9 +100,13 @@ export function merge(item: Live, event: LiveEvent): Live {
       return { ...item, pendingOutput: [...(item.pendingOutput ?? []).slice(-63), event] }
     }
     case 'permission':
-      return { ...item, permission: event }
+      return { ...item, permission: event, userInput: undefined }
     case 'answered':
       return { ...item, permission: undefined }
+    case 'userInput':
+      return { ...item, userInput: event, permission: undefined }
+    case 'inputClosed':
+      return item.userInput?.requestId === event.requestId ? { ...item, userInput: undefined } : item
   }
 }
 

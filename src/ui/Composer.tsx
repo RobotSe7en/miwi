@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type RefObject, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ArrowUp,
+  CornerUpLeft,
   ChevronRight,
   X,
   Maximize2,
@@ -18,6 +19,7 @@ import { chatSubmission, hasMessage, type Draft } from './drafts'
 import { choices, composingInput, insertMention, editMentions, mentionAt } from './mentions'
 import { isCoordinator, authorName, projectUnavailable } from '../app/public'
 import type { Entry, Member, Room } from '../app/public'
+import type { Live } from './live'
 import {
   useMemberName,
   NameLabel,
@@ -41,6 +43,7 @@ type Props = {
   permissions: PermissionRow[]
   onPermission: PickPermission
   draft: Draft
+  userInput?: Live['userInput']
   contact?: boolean
   toGroup: boolean
   projectRoomId?: string
@@ -67,6 +70,7 @@ export function Composer({
   mentioned,
   groupOwner,
   draft,
+  userInput,
   quoteSource,
   contact,
   toGroup,
@@ -190,7 +194,8 @@ export function Composer({
   }, [cursor, highlighted, menu, query?.end])
   const tooLong = text.length > 120000
   const drafting = hasMessage(draft)
-  const queued = drafting && blocker
+  const replyLabel = userInput && displayed ? '直接回复' + displayed.name : undefined
+  const queued = drafting && !userInput && blocker
   const whenBusy =
     blocker?.status === 'unknown'
       ? '等待核对上次执行结果'
@@ -218,10 +223,11 @@ export function Composer({
     onChange({ ...draft, ...change })
   }
 
-  const addressed = draft.mentions?.length
+  const toNames = draft.mentions?.length
     ? [...new Set(draft.mentions.map((m) => text.slice(m.start, m.end)))].join('、')
     : recipient?.name
-  const toNames = addressed
+  const sendTitle =
+    replyLabel ?? (queued ? '排队发送 · ' + whenBusy : toNames ? '发送给 ' + toNames : '发送')
   const multiple = new Set(draft.mentions?.map((m) => m.memberId)).size >= 2
   const canSend =
     !!(recipient || draft.mentions?.length) &&
@@ -233,15 +239,28 @@ export function Composer({
 
   function send() {
     if (!canSend || query) return
-    const command = chatSubmission(room, recipient, draft, contact, explicitApprovals(permissions))
-    if (!command) return
     const editor = input.current
     void run(async () => {
-      const sent = await dispatch(command).catch((cause) => {
-        if (!onDirectoryError || errorMessage(cause) !== projectUnavailable) throw cause
-        onDirectoryError()
-      })
-      if (!sent) return
+      if (userInput) {
+        const body =
+          draft.mentions?.reduceRight(
+            (value, { start, end }) => value.slice(0, start) + value.slice(end),
+            text,
+          ) ?? text
+        await window.room.respond(
+          userInput.entryId,
+          { kind: 'text', text: body.trim() },
+          userInput.requestId,
+        )
+      } else {
+        const command = chatSubmission(room, recipient, draft, contact, explicitApprovals(permissions))
+        if (!command) return
+        const sent = await dispatch(command).catch((cause) => {
+          if (!onDirectoryError || errorMessage(cause) !== projectUnavailable) throw cause
+          onDirectoryError()
+        })
+        if (!sent) return
+      }
       // A delayed receipt may arrive while another composer shares this ref.
       const stillHere =
         !!editor &&
@@ -369,7 +388,7 @@ export function Composer({
               maxLength={120000}
               aria-controls={open ? 'members' : undefined}
               aria-activedescendant={open && matches[cursor] ? 'member-' + cursor : undefined}
-              placeholder="输入消息"
+              placeholder={replyLabel ?? '输入消息'}
               autoFocus={!window.room.mobile}
               value={text}
               onCompositionStart={() => {
@@ -554,9 +573,9 @@ export function Composer({
                 <button
                   className="primary send"
                   data-queued={queued ? true : undefined}
-                  title={queued ? '排队发送 · ' + whenBusy : toNames ? '发送给 ' + toNames : '发送'}
+                  title={sendTitle}
                   aria-label={queued ? '排队发送' : '发送'}
-                  aria-description={queued ? '将排队，' + whenBusy : toNames}
+                  aria-description={queued ? '将排队，' + whenBusy : replyLabel ?? toNames}
                   disabled={!canSend || !!query}
                   onClick={(e) => {
                     if (e.detail < 2) send()
@@ -567,7 +586,7 @@ export function Composer({
                       排队<span>发送</span>
                     </span>
                   )}
-                  <ArrowUp size={19} />
+                  {userInput ? <CornerUpLeft size={19} /> : <ArrowUp size={19} />}
                 </button>
               )}
             </div>

@@ -1,4 +1,5 @@
 import type { Frame, Protocol } from './stdio.ts'
+import { prompts, sensitive } from './prompts.ts'
 import { publicNotes, publicReply } from '../shared/notes.ts'
 import { stepsFor } from '../shared/steps.ts'
 
@@ -9,11 +10,13 @@ export const pi: Protocol = (wire, _member, job) => {
   const step = stepsFor(job)
   const notes = publicNotes(step)
   const reply = publicReply(job, notes)
+  const questions = prompts(job)
   let summary = 0
   wire.send({ type: 'get_state', id: 'state' })
   return {
     cancel() {
       if (!started || !job) return
+      questions.cancelAll()
       wire.send({ type: 'abort', id: 'cancel' })
       return (event) => {
         if (event.type !== 'agent_settled' || !event.aborted) return false
@@ -22,7 +25,29 @@ export const pi: Protocol = (wire, _member, job) => {
       }
     },
     receive(event) {
-      if (event.type === 'response') {
+      if (event.type === 'extension_ui_request') {
+        const { id, method, title, options, timeout } = event
+        if (!['input', 'select', 'editor', 'confirm'].includes(method) || typeof id !== 'string') return
+        const response = { type: 'extension_ui_response', id }
+        const cancel = () => wire.send({ ...response, cancelled: true })
+        const select = method === 'select'
+        if (!started || !job?.onUserInput || method === 'confirm' || event.prefill ||
+            typeof title !== 'string' || !title.trim() || event.isSecret || sensitive.test(title) ||
+            (select && (!Array.isArray(options) || !options.length ||
+              options.some(label => typeof label !== 'string' || !label.trim())))) return cancel()
+        questions.input(id, undefined, {
+          canSteer: select,
+          questions: [{
+            id: 'value', question: title, allowText: !select,
+            options: select ? options.map((label: string) => ({ label })) : undefined,
+          }],
+        }, reply => {
+          if (reply.kind === 'text') wire.send({ type: 'steer', id: crypto.randomUUID(), message: reply.text })
+          const value = reply.kind === 'answers' ? reply.answers.value?.[0] : undefined
+          if (value === undefined) return cancel()
+          wire.send({ ...response, value })
+        }, Number.isSafeInteger(timeout) && timeout > 0 ? timeout : undefined)
+      } else if (event.type === 'response') {
         if (!event.success) return wire.fail('Pi 拒绝了请求，请检查模型与登录状态')
         if (event.id === 'state') {
           if (started) return
@@ -87,6 +112,7 @@ export const pi: Protocol = (wire, _member, job) => {
           .map((item: Frame) => item.text)
           .join('')
       } else if (event.type === 'agent_settled') {
+        questions.close()
         notes.flush()
         // agent_end may be followed by an automatic retry or compaction.
         job?.onNative?.({ state: event.aborted ? 'interrupted' : failed ? 'failed' : 'completed' })

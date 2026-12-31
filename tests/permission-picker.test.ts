@@ -58,6 +58,16 @@ test('没有审批模式的自定义程序不显示空菜单，已选原生档�
   expect(permissionRows('room',[configured],undefined,new Map())).toHaveLength(1)
 })
 
+test('主动切回默认权限可以和窗口重载区分，不给下一条普通消息加临时权限', () => {
+  const initial = permissionRows('room', [dev], undefined, new Map())
+  expect(initial[0]?.override).toBeUndefined()
+  const choice = { id: 'auto_review', label: '帮我批准' }
+  const selected = rememberPermission(new Map(), initial[0]!, choice)
+  const rows = permissionRows('room', [dev], undefined, selected)
+  expect(rows[0]?.override).toEqual(choice)
+  expect(explicitApprovals(rows)).toBeUndefined()
+})
+
 test('重复打开同一角色的审批菜单与角色设置只读取一次，换角色、改身份和超时后重新读取',async()=>{
   const fetch=vi.fn(async (id:string)=>({models:[],current:id}))
   const read=catalogReader(fetch)

@@ -1,10 +1,10 @@
 import { test, expect, vi } from 'vitest'
-import { Permissions } from '../src/host/permissions.ts'
+import { Interactions } from '../src/host/interactions.ts'
 import type { LiveEvent } from '../src/app/public.ts'
 
 test('重连保留创建高权限角色的确认，后续程序请求仍然只授权一次', async () => {
   const events: LiveEvent[] = []
-  const requests = new Permissions((event) => events.push(event))
+  const requests = new Interactions((event) => events.push(event))
   const { signal } = new AbortController()
   const prompt = { action: 'create_role', description: '为架构师开启完全访问' } as const
   const creation = requests.ask('entry', prompt, signal)
@@ -23,7 +23,7 @@ test('重连保留创建高权限角色的确认，后续程序请求仍然只�
 
 test('重连重放当前权限，两端只能作答一次，旧回复不能授权后一次请求', async () => {
   const events: LiveEvent[] = []
-  const requests = new Permissions((event) => events.push(event))
+  const requests = new Interactions((event) => events.push(event))
   const abort = new AbortController()
   const first = requests.ask('entry', 'first', abort.signal)
   requests.replay()
@@ -42,7 +42,7 @@ test('重连重放当前权限，两端只能作答一次，旧回复不能授�
 test('同一程序并发的原生请求须逐次响应。等待期间均不替用户作答，第一项的重复点击无效', async () => {
   vi.useFakeTimers()
   const events: LiveEvent[] = []
-  const permissions = new Permissions((e) => events.push(e))
+  const permissions = new Interactions((e) => events.push(e))
   const signal = new AbortController().signal
   const current = () =>
     events
@@ -70,7 +70,7 @@ test('同一程序并发的原生请求须逐次响应。等待期间均不替�
 })
 test('程序可以撤回正在展示或仍在排队的请求，不影响其余请求', async () => {
   const events: LiveEvent[] = []
-  const permissions = new Permissions((e) => events.push(e))
+  const permissions = new Interactions((e) => events.push(e))
   const session = new AbortController()
   const revoke = [new AbortController(), new AbortController()]
   const first = permissions.ask('entry', 'first', session.signal, revoke[0]!.signal)
@@ -89,12 +89,14 @@ test('程序可以撤回正在展示或仍在排队的请求，不影响其余�
   expect(await Promise.all([first, second, third])).toEqual([false, false, true])
   expect(events.at(-1)).toEqual({ type: 'answered', entryId: 'entry' })
   expect(await permissions.ask('entry', 'retired', session.signal, revoke[0]!.signal)).toBe(false)
-  expect(permissions.waiting()).toEqual({})
+  const count = events.length
+  permissions.replay()
+  expect(events).toHaveLength(count)
 })
 
 test('停止时取消整个回合的原生请求，不能在下一回合重放', async () => {
   const events: LiveEvent[] = []
-  const permissions = new Permissions((e) => events.push(e))
+  const permissions = new Interactions((e) => events.push(e))
   const controller = new AbortController()
   const both = [permissions.ask('one', 'a', controller.signal), permissions.ask('one', 'b', controller.signal)]
   controller.abort()

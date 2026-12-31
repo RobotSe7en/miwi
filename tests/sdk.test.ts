@@ -11,6 +11,7 @@ const stub = vi.hoisted(() => ({
   create: vi.fn(),
   resume: vi.fn(),
   send: vi.fn(),
+  steer: vi.fn(),
   abort: vi.fn(),
   close: vi.fn(),
   stop: vi.fn(),
@@ -71,6 +72,7 @@ beforeEach(() => {
   const response = {
     sessionId: 'current',
     sendAndWait: stub.send,
+    send: stub.steer,
     abort: stub.abort,
     disconnect: stub.close,
   }
@@ -247,11 +249,11 @@ test('保留用户指定的 Claude 网关，SDK 诊断不会进入会话', async
 })
 
 test.each(['claude', 'copilot'] as const)(
-  '%s 仅主会话有八种协作工具，返回独立交接 ID，停止后拒绝回调',
+  '%s 主会话仅挂载七种协作工具，返回独立交接 ID，停止后拒绝回调',
   async (driver) => {
     const abort = new AbortController()
     let seq = 0
-    const coordination={definitions,call:vi.fn(async(name:string)=>name==='send_message'?String(++seq):name==='ask_user'?'q':'已交付')}
+    const coordination={definitions,call:vi.fn(async(name:string)=>name==='send_message'?String(++seq):'已交付')}
     const harnessed = harness(driver)
     await harnessed.run({...job,tools:coordination}, abort.signal)
     const tools =
@@ -259,13 +261,14 @@ test.each(['claude', 'copilot'] as const)(
         ? stub.server.mock.calls[0]![0].tools
         : stub.resume.mock.calls[0]![1].tools.definitions
     expect(tools.map((t:{name:string})=>t.name)).toEqual(definitions.map(d=>d.name))
+    expect(tools).toHaveLength(7)
+    expect(tools).not.toContainEqual(expect.objectContaining({ name: 'ask_user' }))
     const invoke = async (index: number, input: object) => {
       const reply = await tools[index].handler(input)
       return driver === 'claude' ? reply.content[0].text : reply
     }
     expect(await invoke(3, { text: '设计', memberId: 'A' })).toBe('1')
     expect(await invoke(3, { text: '实施', memberId: 'B' })).toBe('2')
-    expect(await invoke(4, { question: '标题保留版本号吗？' })).toBe('q')
     expect(await invoke(1, {entryId:'2'})).toBe('已交付')
     expect(coordination.call).toHaveBeenCalledWith('read_chat',{entryId:'2'})
     expect(delegate).not.toHaveBeenCalled()
@@ -274,9 +277,156 @@ test.each(['claude', 'copilot'] as const)(
     else expect(stub.query.mock.calls[1]![0].options.mcpServers).toBeUndefined()
     abort.abort()
     await expect(invoke(3, { text: 'late' })).rejects.toThrow()
-    expect(coordination.call).toHaveBeenCalledTimes(4)
+    expect(coordination.call).toHaveBeenCalledTimes(3)
   },
 )
+
+test('Claude 在同一只读会话中用 AskUserQuestion 回传多选和自由文本，不走授权', async () => {
+  const options = [{ label: '甲', description: '一' }, { label: '乙', description: '二' }]
+  const questions = [
+    { question: '检查哪些？', header: '检查', options, multiSelect: true },
+    { question: '备注？', header: '备注', options, multiSelect: false },
+  ]
+  const onPermission = vi.fn(async () => true)
+  const revoked = new AbortController()
+  const onUserInput = vi.fn<NonNullable<Job['onUserInput']>>(async ({ questions }) => ({
+    kind: 'answers',
+    answers: { [questions[0]!.id]: ['甲', '乙'], [questions[1]!.id]: ['自定义'] },
+  }))
+  const replies: unknown[] = []
+  stub.query.mockImplementationOnce(({ options }) => ({
+    close: stub.close,
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'system', subtype: 'init', session_id: options.resume }
+      const ask = () => options.canUseTool('AskUserQuestion', { questions }, { signal: revoked.signal })
+      replies.push(await ask())
+      onUserInput.mockResolvedValueOnce({ kind: 'text', text: '只检查文档，先不改代码。' })
+      replies.push(await ask())
+      onUserInput.mockResolvedValueOnce({ kind: 'cancel' })
+      replies.push(await ask())
+      revoked.abort()
+      replies.push(await ask())
+      yield { type: 'result', subtype: 'success', result: '完成' }
+    },
+  }))
+  await harness('claude').run({ ...job, onPermission, onUserInput, readOnly: true }, new AbortController().signal)
+  const config = stub.query.mock.calls[0]![0].options
+  expect(config.tools).toContain('AskUserQuestion')
+  expect(replies[0]).toEqual({
+    behavior: 'allow',
+    updatedInput: { questions, answers: { '检查哪些？': '甲, 乙', '备注？': '自定义' } },
+  })
+  expect(replies[1]).toEqual({ behavior: 'deny', message: '用户改用正文回复：\n只检查文档，先不改代码。' })
+  expect(replies.slice(2)).toMatchObject([{ behavior: 'deny' }, { behavior: 'deny' }])
+  expect(onUserInput.mock.calls[0]![0].canSteer).toBe(true)
+  expect(onUserInput.mock.calls[0]![0].questions).toMatchObject([
+    { question: '检查哪些？', header: '检查', options, multiple: true, allowText: true },
+    { question: '备注？', allowText: true },
+  ])
+  expect(onUserInput.mock.calls[0]![1]).toBe(revoked.signal)
+  const late = await config.canUseTool('AskUserQuestion', { questions }, { signal: new AbortController().signal })
+  expect(late).toMatchObject({ behavior: 'deny' })
+  expect(onUserInput).toHaveBeenCalledTimes(3)
+  expect(stub.query).toHaveBeenCalledOnce()
+  expect(onPermission).not.toHaveBeenCalled()
+})
+
+test('禁止提问时 SDK 不开放原生提问，Claude 不会误当作授权放行', async () => {
+  const onPermission = vi.fn(async () => true)
+  const signal = new AbortController().signal
+  await harness('claude').run({ ...job, onPermission }, signal)
+  const options = stub.query.mock.calls[0]![0].options
+  expect(options.disallowedTools).toContain('AskUserQuestion')
+  expect(await options.canUseTool('AskUserQuestion', {}, { signal })).toMatchObject({ behavior: 'deny' })
+  expect(onPermission).not.toHaveBeenCalled()
+  await harness('copilot').run(job, signal)
+  expect(stub.resume.mock.calls[0]![1].interaction?.onUserInputRequest).toBeUndefined()
+})
+
+test.each([undefined, 'old'])('Copilot 使用原生提问区分选项与自由文本，并处理撤回，会话 %s', async sessionId => {
+  const onUserInput = vi.fn<NonNullable<Job['onUserInput']>>()
+  const reply = (text: string) => onUserInput.mockImplementationOnce(async ({ questions }) => ({
+    kind: 'answers', answers: { [questions[0]!.id]: [text] },
+  }))
+  const id = sessionId ?? 'current'
+  stub.send.mockImplementationOnce(async () => {
+    const config = sessionId ? stub.resume.mock.calls[0]![1] : stub.create.mock.calls[0]![0]
+    const ask = (allowFreeform: boolean) => config.interaction.onUserInputRequest({
+      requestId: 'choice', question: '哪一天？', choices: ['周一', '周二'], allowFreeform,
+    }, { sessionId: id })
+    expect(config.tools.availableTools).toContain('builtin:ask_user')
+    reply('周一')
+    expect(await ask(false)).toMatchObject({ answer: '周一', wasFreeform: false })
+    expect(onUserInput.mock.calls[0]![0].questions).toMatchObject([{
+      question: '哪一天？', options: [{ label: '周一' }, { label: '周二' }], allowText: false,
+    }])
+    reply('下周再说')
+    expect(await ask(true)).toMatchObject({ answer: '下周再说', wasFreeform: true })
+    onUserInput.mockImplementationOnce((_, revoked) => new Promise(resolve => {
+      revoked!.addEventListener('abort', () => resolve({ kind: 'cancel' }))
+    }))
+    const pending = ask(true)
+    config.events.onEvent({ type: 'user_input.completed', data: { requestId: 'choice' } })
+    expect(onUserInput.mock.calls[2]![1]?.aborted).toBe(true)
+    await expect(pending).rejects.toThrow()
+    return { data: { content: '继续' } }
+  })
+  await expect(harness('copilot').run(
+    { ...job, sessionId, readOnly: true, onUserInput }, new AbortController().signal,
+  )).resolves.toBe('继续')
+  expect(stub.send).toHaveBeenCalledOnce()
+  expect(session).toHaveBeenCalledWith(id)
+  const config = sessionId ? stub.resume.mock.calls[0]![1] : stub.create.mock.calls[0]![0]
+  await expect(config.interaction.onUserInputRequest({ question: '过期？' }, { sessionId: id })).rejects.toThrow()
+  expect(onUserInput).toHaveBeenCalledTimes(3)
+  expect(stub.steer).not.toHaveBeenCalled()
+})
+
+test.each([true, false])('Copilot 只有选项时，正文沿本会话即时追加并检查是否送达 %s', async accepted => {
+  const onUserInput = vi.fn<NonNullable<Job['onUserInput']>>(async () => ({
+    kind: 'text', text: '请先比较这两项',
+  }))
+  if (accepted) stub.steer.mockResolvedValueOnce('admitted')
+  else stub.steer.mockRejectedValueOnce(Error('internal diagnostic'))
+  stub.send.mockImplementationOnce(async () => {
+    const ask = stub.resume.mock.calls[0]![1].interaction.onUserInputRequest
+    await expect(ask(
+      { question: '哪一项？', choices: ['甲', '乙'], allowFreeform: false },
+      { sessionId: 'old' },
+    )).rejects.toThrow()
+    return { data: { content: '比较结果' } }
+  })
+  const run = harness('copilot').run({ ...job, onUserInput }, new AbortController().signal)
+  if (accepted) await expect(run).resolves.toBe('比较结果')
+  else await expect(run).rejects.toThrow('Copilot 未确认本回合的追加消息')
+  expect(onUserInput.mock.calls[0]![0].canSteer).toBe(true)
+  expect(stub.steer.mock.calls).toEqual([[{ mode: 'immediate', prompt: '请先比较这两项' }]])
+  expect(stub.resume).toHaveBeenCalledOnce()
+  expect(stub.create).not.toHaveBeenCalled()
+})
+
+test.each([0, 300_001])('Copilot 等待用户不计入五分钟超时，回答后继续等待 %i ms', async delay => {
+  vi.useFakeTimers()
+  try {
+    const onUserInput: Job['onUserInput'] = async ({ questions }) => {
+      await vi.advanceTimersByTimeAsync(360_000)
+      return { kind: 'answers', answers: { [questions[0]!.id]: ['下午'] } }
+    }
+    stub.send.mockImplementationOnce(async (_, timeout) => {
+      const started = Date.now()
+      const ask = stub.resume.mock.calls[0]![1].interaction.onUserInputRequest
+      const { answer } = await ask({ question: '几点？' }, { sessionId: 'old' })
+      if (Date.now() - started > timeout) throw Error('SDK 等待超时')
+      await vi.advanceTimersByTimeAsync(delay)
+      return { data: { content: answer } }
+    })
+    const run = harness('copilot').run({ ...job, onUserInput }, new AbortController().signal)
+    if (delay) await expect(run).rejects.toThrow('超时')
+    else await expect(run).resolves.toBe('下午')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 test('Copilot 探测返回稳定的身份提示，隐藏用户名及企业地址', async () => {
   const member = harness('copilot')

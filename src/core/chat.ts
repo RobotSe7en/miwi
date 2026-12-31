@@ -187,7 +187,6 @@ type Options = Partial<
     | 'mentions'
     | 'sender'
     | 'approvals'
-    | 'waitingUser'
   >
 >
 export function messageEntry(

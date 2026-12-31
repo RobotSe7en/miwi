@@ -544,10 +544,16 @@ const Steps = memo(function Steps({
   )
 })
 
+function waitingForUser(live?: Live) {
+  if (live?.permission) return '等待授权'
+  if (live?.userInput) return '等待回复'
+}
+
 // The always-visible overview uses activity and public progress only. Detailed
 // commands, tool output and thought text stay in their original execution rows.
 export function currentActivity(live?: Live) {
-  if (live?.permission) return '等待授权'
+  const waiting = waitingForUser(live)
+  if (waiting) return waiting
   const step = live?.steps?.findLast(s => s.state === 'running')
   if (step) {
     if (step.kind === 'summary' || step.kind === 'thinking') return '正在思考'
@@ -578,12 +584,13 @@ export function ExecutionDetails({
     (step.kind === 'tool' && toolLabel(name)) ||
     [kinds[step.kind][0], name].filter(Boolean).join(isNoteKind(step.kind) ? ' · ' : ' ')
   )
-  const showingStep = open && step && !live?.permission && entry.status === 'running'
+  const waiting = waitingForUser(live)
+  const showingStep = open && step && !waiting && entry.status === 'running'
   const action =
     entry.status === 'stopping'
       ? '正在停止'
-      : live?.permission
-        ? '等待授权'
+      : waiting
+        ? waiting
         : step?.kind === 'summary' || step?.kind === 'thinking'
           ? (showingStep ? '正在思考' : latest)
           : step
@@ -591,7 +598,7 @@ export function ExecutionDetails({
               : live?.activity || (live?.text ? '正在回复' : '正在处理')
   const info = (
     <>
-      {active && !showingStep && <LoaderCircle className="spin" size={14} />}
+      {active && !showingStep && !waiting && <LoaderCircle className="spin" size={14} />}
       <span className="truncate">{active ? action : '执行过程'}</span>
       {active ? (
         <Elapsed start={start} />
@@ -641,7 +648,7 @@ export function ExecutionDetails({
           <Steps
             entry={entry}
             current={live?.steps}
-            waiting={!!live?.permission}
+            waiting={!!waiting}
             latest={showingStep ? latest : undefined}
             pin={pin}
             readHistory={readHistory}

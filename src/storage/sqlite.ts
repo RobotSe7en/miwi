@@ -24,6 +24,7 @@ const structured = new Set([
   'mentions',
   'approvals',
   'usage',
+  'inputs',
 ])
 function decode(row: Record<string, unknown>) {
   const record: Record<string, unknown> = {}
@@ -137,10 +138,6 @@ export class SQLiteStore implements Store {
     if (existing.operation && existing.operation !== this.operation(command))
       throw Error('此请求编号对应的内容不同')
     // Compare immutable originals only on duplicate delivery, never on the normal write path.
-    if (existing.operation && command.type === 'answerQuestion') {
-      const row = this.db.prepare('SELECT result FROM entries WHERE id=?').get(command.entryId)
-      if (row && row.result !== command.text) throw Error('此请求编号对应的内容不同')
-    }
     if (
       existing.operation &&
       (command.type === 'chat' || command.type === 'handover' || command.type === 'setScope')

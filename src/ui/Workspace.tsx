@@ -27,6 +27,8 @@ import {
   visibleReply,
   messageBlocker,
   messageProject,
+  pendingUserInput,
+  approvalLabel,
   projectUnavailable,
   queuedBlockers,
   affectedWaits,
@@ -203,9 +205,10 @@ export function Workspace({
   const [permissions, setPermissions] = useState<PermissionMemory>(() => new Map())
   const input = useRef<HTMLTextAreaElement>(null)
   const focusEntry = useRef<(entryId: string, details?: boolean, passage?: Passage) => void>(null)
+  const questions = Object.values(live).some((item) => item.userInput) ? live : undefined
   const grouped = useMemo(
-    () => threadGroups(rooms, snapshot.entries, snapshot.members),
-    [rooms, snapshot.entries, snapshot.members],
+    () => threadGroups(rooms, snapshot.entries, snapshot.members, questions),
+    [rooms, snapshot.entries, snapshot.members, questions],
   )
   const room =
     rooms.find((r) => r.id === selection.id) ??
@@ -328,6 +331,22 @@ export function Workspace({
     () => (mobile ? [] : permissionRows(permissionKey, recipients, undefined, permissions)),
     [mobile, permissionKey, recipients, permissions],
   )
+  const permission = permissionMenu[0]
+  const userInput =
+    questions && room && !source && !toGroup
+      ? pendingUserInput(entries, room, recipients, questions, permission?.override?.id)
+      : undefined
+  const activeMode =
+    userInput?.approval && permission
+      ? { id: userInput.approval, label: approvalLabel(permission.provider, userInput.approval) }
+      : undefined
+  const replyProblem =
+    userInput && draft.quote
+      ? '请先移除引用，再直接回复上方提问。'
+      : userInput?.approvalChanged
+        ? '请在上方答复提问，或将执行权限切回' +
+          (activeMode ? '「' + activeMode.label + '」' : '原设置') + '。'
+        : undefined
   const problem =
     room && (group || target?.id || draft.mentions?.length) && (!master || lead)
       ? draftProblem(draft, room, to, team, !!focus)
@@ -426,7 +445,12 @@ export function Workspace({
   const directoryBlocked =
     !!projectError && !!room?.project && recipients.some((member) => !!messageProject(member, room))
   const quoteSource = draft.quote && entries.find((e) => e.id === draft.quote!.entryId)
-  const firstWaiting = snapshot.entries.find((e) => live[e.id]?.permission && e.roomId !== room?.id)
+  const firstWaiting = snapshot.entries.find(
+    (e) =>
+      e.roomId !== room?.id &&
+      e.status === 'running' &&
+      (live[e.id]?.permission || live[e.id]?.userInput),
+  )
   const waitingName =
     firstWaiting &&
     (byRoom.get(firstWaiting.roomId)?.label ??
@@ -436,19 +460,16 @@ export function Workspace({
     firstWaiting &&
     (firstWaiting.actor?.name || snapshot.members.find((m) => m.id === firstWaiting.memberId)?.name)
   const waitingSource = [waitingName, waitingMember].filter(Boolean).join(' · ')
-  const waitingLabel = waitingSource + ' 请求授权'
+  const waitingAction = firstWaiting && live[firstWaiting.id]?.permission ? ' 请求授权' : ' 待回复'
+  const waitingLabel = waitingSource + waitingAction
   const deliveries = useMemo(() => {
     const byId = new Map(snapshot.entries.map((e) => [e.id, e]))
     return snapshot.entries.flatMap((e) => {
       const root = e.rootId && byId.get(e.rootId)
-      return root && root.roomId !== e.roomId
-        ? [
-            {
-              masterRoomId: root.roomId,
-              status: live[e.id]?.permission ? 'permission' : e.waitingUser ? 'help' : e.status,
-            },
-          ]
-        : []
+      if (!root || root.roomId === e.roomId) return []
+      const active = e.status === 'running' ? live[e.id] : undefined
+      const status = active?.permission ? 'permission' : active?.userInput ? 'userInput' : e.status
+      return [{ masterRoomId: root.roomId, status }]
     })
   }, [snapshot.entries, live])
   const { permissionRooms, permissionTargets } = useMemo(() => {
@@ -1020,7 +1041,7 @@ export function Workspace({
                       · <span className="truncate">{waitingMember}</span>
                     </>
                   )}
-                  <span> 请求授权</span>
+                  <span>{waitingAction}</span>
                 </span>
               </button>
             )}
@@ -1130,11 +1151,12 @@ export function Workspace({
                     input={input}
                     members={team}
                     draft={draft}
+                    userInput={userInput?.request}
                     quoteSource={quoteSource}
                     onDirectoryError={
                       watched && window.room.refresh ? () => retryProject.current?.() : undefined
                     }
-                    directoryBlocked={directoryBlocked}
+                    directoryBlocked={!userInput && directoryBlocked}
                     removeQuote={() => changeDraft({ ...draft, quote: undefined })}
                     onOpen={
                       !master && !mobile && collapsed && !room.project ? enterProject : undefined
@@ -1143,13 +1165,17 @@ export function Workspace({
                     recipient={to}
                     mentioned={mentioned.length === 1 ? mentioned[0] : undefined}
                     groupOwner={owner}
-                    permissions={permissionMenu}
+                    permissions={
+                      activeMode && permission && !permission.override
+                        ? [{ ...permission, override: activeMode }]
+                        : permissionMenu
+                    }
                     onPermission={(row, option) =>
                       setPermissions((previous) => rememberPermission(previous, row, option))
                     }
                     contact={!!focus}
                     toGroup={toGroup}
-                    problem={problem}
+                    problem={problem || replyProblem}
                     onConfirm={
                       problem && !draftBlocker(draft, room, to, team, !!focus)
                         ? () => changeDraft(confirmDraftVersions(draft, room, to, team, !!focus))

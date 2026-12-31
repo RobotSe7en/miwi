@@ -1,12 +1,9 @@
-import { askUser, settleAndWake } from '../src/core/orchestration.ts'
-import { createTools } from '../src/app/tools.ts'
-import { commandSchema } from '../src/app/requests.ts'
 import { messageBlocker } from '../src/app/public.ts'
 import { apply } from '../src/app/commands.ts'
 import { testRoom } from '../fixtures/agents.ts'
 import { once } from 'node:events'
 import { test, expect } from 'vitest'
-import { address, phoneCommand, phoneLive, redact } from '../src/desktop/phone.ts'
+import { address, phoneCommand, phoneLive, phoneReply, redact } from '../src/desktop/phone.ts'
 
 test('配对仅共享本房间及可选的同项目单聊，不能越权写笔记或改变配对范围',()=>{
   const base=testRoom()
@@ -62,6 +59,7 @@ test('手机配对视图同样隐藏引用里的本机路径', () => {
     'cite',
     2,
   )
+  next.entries[0]!.inputs = [{ question: text, answer: text }]
   next.rooms[0]!.note={version:1,body:text,locked:text,updatedBy:'user',updatedAt:3}
   expect(redact(next,'home').rooms[0]?.note?.locked).toBe('notes.md')
   expect(JSON.stringify(redact(next, 'home'))).not.toContain('/private/workspace')
@@ -153,64 +151,15 @@ test('启动共享尚未完成时停止，旧操作不能再次打开监听', as
   }
 })
 
-test('手机可回复当前已配对会话明确提出的求助，不能答复其他会话', () => {
-  const reply = {
-    type: 'answerQuestion',
-    roomId: 'home',
-    entryId: 'help',
-    version: 2,
-    text: '按只读处理',
-  } as const
-  expect(phoneCommand(reply, 'home')).toBe(true)
-  expect(phoneCommand(reply, 'other')).toBe(false)
-})
-
-test.each([true, false])('手机回复桌面提问时约束续接和原生上下文，先答复 %s', async (early) => {
-  const base = testRoom()
-  const roomId = 'home'
-  const caller = apply(
-    base,
-    { type: 'chat', roomId, memberId: 'planner', text: '工作' },
-    'desktop',
-    1,
-  ).entries[0]!
-  caller.status = 'running'
-  let state = askUser({ ...base, entries: [caller] }, caller, '继续吗？', 2)
-  const finish = () => {
-    const done = { ...state.entries[0]!, status: 'done' as const }
-    state = settleAndWake({ ...state, entries: [done, ...state.entries.slice(1)] }, done, 4)
-  }
-  if (!early) finish()
-  const question = state.entries[1]!
-  const command = commandSchema.parse({
-    type: 'answerQuestion',
-    roomId,
-    entryId: question.id,
-    version: question.version,
-    text: '继续',
-    paired: 'main',
-  })
-  expect(phoneCommand(command, roomId)).toBe(false)
-  state = apply(state, command, 'reply', 3)
-  if (early) finish()
-  const wake = state.entries[2]!
-  expect(wake.paired).toBe('main')
-  expect(wake.sessionKey).not.toBe(caller.sessionKey)
-  wake.status = 'running'
-  const tools = createTools(
-    wake.id,
-    () => state,
-    (change) => {
-      state = change(state)
-    },
-    () => {
-      throw Error()
-    },
-  )
-  await expect(tools.call('update_note', { baseVersion: 0, body: '越权编辑' })).rejects.toThrow()
-})
 test('手机实时正文、重连和审批沿用本机路径脱敏', () => {
   for (const event of [
+    phoneLive({
+      type: 'userInput', entryId: 'x', requestId: 'q',
+      prompt: { message: '/Users/example/code', questions: [{
+        id: 'x', question: '查看 /Users/example/code/private.txt', header: '/Users/example/code',
+        options: [{ label: '/Users/example/code/a', description: '/Users/example/code/b' }],
+      }] },
+    }),
     phoneLive({ type: 'text', entryId: 'x', delta: '查看 /Users/example/code/private.txt' }),
     phoneLive({
       type: 'resume',
@@ -226,4 +175,21 @@ test('手机实时正文、重连和审批沿用本机路径脱敏', () => {
     }),
   ])
     expect(JSON.stringify(event)).not.toContain('/Users/example')
+})
+
+test('手机选项隐藏路径后仍能返回原问题及选项，重名时按位置区分', () => {
+  const original = {
+    type: 'userInput' as const, entryId: 'ask', requestId: 'q',
+    prompt: { questions: [{
+      id: '/Users/local/path', question: '选择目录',
+      options: [{ label: '/Users/local/a' }, { label: '/Users/local/b' }],
+    }] },
+  }
+  const visible = phoneLive(original)
+  if (visible.type !== 'userInput') throw Error()
+  expect(JSON.stringify(visible)).not.toContain('/Users/local')
+  const { id, options } = visible.prompt.questions[0]!
+  expect(options![0]!.label).not.toEqual(options![1]!.label)
+  expect(phoneReply({ original, visible }, { kind: 'answers', answers: { [id]: [options![1]!.label] } }))
+    .toEqual({ kind: 'answers', answers: { '/Users/local/path': ['/Users/local/b'] } })
 })

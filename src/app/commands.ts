@@ -19,7 +19,6 @@ import { checkMemberName, checkModel, recipient, retire, savePersona } from '../
 import { reconcile, requireStatus, update } from '../core/turns.ts'
 import {
   settleAndWake,
-  answerQuestion,
   skipEntry,
   retryEntry,
   stopTree,
@@ -254,8 +253,6 @@ export function apply(
   }
   const entry = currentEntry(state, command)
   switch (command.type) {
-    case 'answerQuestion':
-      return answerQuestion(state, entry, command.text, at, command.paired)
     case 'skipEntry':
       return skipEntry(state, entry, at)
     case 'stop':

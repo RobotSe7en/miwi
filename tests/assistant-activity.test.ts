@@ -9,7 +9,7 @@ test('同一角色负责两个助理时，授权和提醒只显示在发起委�
     { room: { id: 'quiet' }, active: undefined },
   ]
   const deliveries = [
-    { masterRoomId: 'first', status: 'help' },
+    { masterRoomId: 'first', status: 'userInput' },
     { masterRoomId: 'second', status: 'permission' },
     { masterRoomId: 'first', status: 'running' },
     { masterRoomId: 'quiet', status: 'done' },
@@ -24,7 +24,7 @@ test('同一角色负责两个助理时，授权和提醒只显示在发起委�
 
 test('助理自己的状态和跨项目交接合并，权限、答复、核对优先于普通进度', () => {
   const rows = [
-    { room: { id: '1' }, active: 'running' as const, needsReply: 'help' },
+    { room: { id: '1' }, active: 'running' as const, needsReply: 'job' },
     { room: { id: '2' }, active: undefined, needsCheck: true },
     { room: { id: '3' }, active: undefined },
     { room: { id: '4' }, active: undefined },

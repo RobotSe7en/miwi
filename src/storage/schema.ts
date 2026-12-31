@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-export const schemaVersion = 9
+export const schemaVersion = 10
 
 // The live schema only contains data used by agent conversations.
 export const columns = {
@@ -12,13 +12,13 @@ export const columns = {
     ),
   entries: (
     'id roomId memberId text status version createdAt updatedAt startedAt result error rootId parentId batchId slotId ' +
-    'resumesEntryId blindBatchId waitingBatchId sessionKey fresh readOnly waitingUser depth absent paired authoritySeq ' +
+    'resumesEntryId blindBatchId waitingBatchId sessionKey fresh readOnly inputs depth absent paired authoritySeq ' +
     'noteSeenVersion firstTextAt continuation capability recovery actor sender quote mentions approvals project usage'
   ).split(' '),
 }
 type Table = keyof typeof columns
 export const tables = Object.keys(columns) as Table[]
-export const boolean = new Set(['canWrite', 'archived', 'fresh', 'readOnly', 'waitingUser'])
+export const boolean = new Set(['canWrite', 'archived', 'fresh', 'readOnly'])
 const integer = new Set([
   ...boolean,
   'createdAt',

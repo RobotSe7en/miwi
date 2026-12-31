@@ -358,10 +358,18 @@ test('目录只展示可用选项，连接失败或不允许高权限时不提�
   expect(f.state.members).toHaveLength(3)
 })
 
-test('8 个静态工具，同一轮创建角色、加入项目、创建群聊和盲审等待', async () => {
+test('协作工具不再提供用户提问，程序可以用原生工具或正文提问', async () => {
+  const f = setup()
+  await expect(f.call('ask_user', { question: '哪个方案？' })).rejects.toThrow(ToolInputError)
+  expect(f.state.entries).toHaveLength(1)
+  const prompt = buildPrompt(f.state, f.state.entries[0]!, false, false)
+  expect(prompt).not.toContain('ask_user')
+  expect(prompt).toContain('正文提问')
+})
+
+test('7 个静态工具，同一轮创建角色、加入项目、创建群聊和盲审等待', async () => {
   const f = setup()
   expect(definitions.map((t) => t.name).sort()).toEqual([
-    'ask_user',
     'list_chats',
     'list_members',
     'manage_chat',
@@ -429,7 +437,6 @@ test('盲审禁写和提问，手机权限受配对范围限制，普通成员�
     await expect(
       f.call('send_message', { chatId: 'other', to: ['three'], text: 'x' }),
     ).rejects.toThrow()
-    if (opts.blindBatchId) await expect(f.call('ask_user', { question: 'hi' })).rejects.toThrow()
   }
   const all = setup({ paired: 'all' })
   expect((await all.call('list_chats', {})).chats).toHaveLength(2)
@@ -884,4 +891,12 @@ test('撤权后删除助理不能使已失效的独立委托重新获得执行�
     4,
   )
   expect(validActor(removed, delegated!)).toBe(false)
+})
+
+test('按发言人查询原生问答，提问属于成员，答复属于用户', async () => {
+  const f = setup({ inputs: [{ question: '哪天发版？', answer: '周五' }] })
+  const read = (from: string) => f.call('read_chat', { entryId: 'start', from }).then(row => row.text)
+  expect(await read('one')).toBe('哪天发版？')
+  expect(await read('user')).toBe('hi\n\n周五')
+  expect(await read('two')).toBe('')
 })

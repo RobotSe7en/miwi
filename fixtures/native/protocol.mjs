@@ -50,6 +50,8 @@ let firstPrompt
 let newSessions = 0
 let turnNumber = 0
 let codexTurn = 't'
+let pendingQuestion
+let steered = false
 
 for await (const line of createInterface({ input: process.stdin })) {
   const m = JSON.parse(line)
@@ -94,6 +96,27 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (driver === 'codex') {
     const notify = (method, extra) =>
       out({ method, params: { threadId: sessionId, turnId: codexTurn, ...extra } })
+    if (m.method === 'turn/steer') {
+      assert.equal(pendingQuestion, 'typed')
+      assert.equal(p.threadId, sessionId)
+      assert.equal(p.expectedTurnId, codexTurn)
+      assert.equal(p.input[0].text, '先把两个方案的成本列出来')
+      steered = true
+      reply({ turnId: codexTurn })
+      continue
+    }
+    if (m.id === 'choose-plan') {
+      assert.ok(pendingQuestion)
+      assert.equal(steered, pendingQuestion === 'typed')
+      assert.deepEqual(m.result.answers, steered ? {} : { plan: { answers: ['采用并行方案'] } })
+      notify('serverRequest/resolved', { requestId: m.id })
+      const text = steered ? '继续比较成本' : '已按用户选择完成汇总'
+      pendingQuestion = undefined
+      steered = false
+      notify('item/completed', { item: { type: 'agentMessage', text, id: 'answer' } })
+      notify('turn/completed', { turn: { id: codexTurn, status: 'completed' } })
+      continue
+    }
     if (m.method === 'turn/interrupt') {
       const turnId = mode==='live-stop' ? 'next' : codexTurn
       assert.deepEqual(p, { threadId: sessionId, turnId })
@@ -189,6 +212,25 @@ for await (const line of createInterface({ input: process.stdin })) {
       if(mode==='auto'){
         const prompt=p.input[0].text
         let text=review(bridge,prompt)
+        if (text?.question || prompt.includes('再确认一次方案')) {
+          pendingQuestion = text?.question ? 'choice' : 'typed'
+          out({ id: 'choose-plan', method: 'item/tool/requestUserInput', params: {
+            threadId: sessionId, turnId: codexTurn, itemId: 'input',
+            questions: [{
+              id: 'plan', header: '方案', question: text?.question ?? '是否调整执行方案？',
+              isSecret: false, isOther: true, options: [
+                { label: '采用并行方案', description: '同时推进两项任务' },
+                { label: '逐项执行', description: '先完成第一项任务' },
+              ],
+            }],
+          } })
+          continue
+        }
+        if (prompt.includes('正文询问上线日期')) text = '哪天上线？'
+        if (prompt.includes('周五上线')) {
+          assert.ok(turnNumber > 1 || resumed)
+          text = '已沿用原会话记录日期'
+        }
         if(prompt.includes('独立验收请求')){
           assert.match(prompt,/逐项核对授权范围/)
           assert.match(prompt,/独立只读评审/)
@@ -441,15 +483,21 @@ for await (const line of createInterface({ input: process.stdin })) {
         }
         if (text.includes('请根据以下答复继续处理原请求')) {
           assert.ok(bridge)
-          assert.match(text,/逐项检查|用户答复/)
+          assert.match(text,/逐项检查/)
           chunk('已汇总 Codex 的核对结果。')
-        } else if (text.includes('请让执行成员') || text.includes('单独确认冻结日期')) {
-          const clarify = text.includes('单独确认冻结日期')
-          const program = process.argv[4]
-          assert.equal(bridge.args[0], program)
-          if(clarify)call(bridge,'ask_user',{question:'周五是否冻结？'})
-          else call(bridge,'send_message',{text:'核对角色矩阵',to:['installed-codex'],waitForReply:true})
-          chunk(clarify ? '等待确认。' : '已请 Codex 核对角色。')
+        } else if (text.includes('单独确认冻结日期')) {
+          out({ id: 'freeze', method: 'elicitation/create', params: {
+            sessionId, mode: 'form', message: '单独确认发布计划',
+            requestedSchema: {
+              type: 'object', required: ['date'],
+              properties: { date: { type: 'string', title: '周五是否冻结？' } },
+            },
+          } })
+          continue
+        } else if (text.includes('请让执行成员')) {
+          assert.equal(bridge.args[0], process.argv[4])
+          call(bridge,'send_message',{text:'核对角色矩阵',to:['installed-codex'],waitForReply:true})
+          chunk('已请 Codex 核对角色。')
         } else if (text.includes('按群聊设置，请分别回答')) {
           assert.equal(currentMode,'auto')
           chunk('收到群聊问题。')
@@ -487,6 +535,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         continue
       }
       reply({ stopReason: 'end_turn' })
+    }
+    if (m.id === 'freeze') {
+      assert.deepEqual(m.result, { action: 'accept', content: { date: '周五冻结' } })
+      chunk('已确认周五冻结。')
+      out({ id: pendingPrompt, result: { stopReason: 'end_turn' } })
     }
     if (m.id === 51) {
       assert.equal(m.result.outcome.outcome, 'cancelled')

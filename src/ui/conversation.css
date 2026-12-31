@@ -136,18 +136,48 @@
 .permission p.code { max-height: min(42dvh,380px); overflow:auto; }
 
 .answer .status { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
-.member-question {
+.input-history, .user-input { margin-block: 12px; overflow-wrap: anywhere; line-height: 1.55; }
+.input-history { border-left: 2px solid var(--line); padding-left: 12px; }
+.input-history p, .user-input :is(p, legend, label) { white-space: pre-wrap; }
+.input-history svg { vertical-align: -.16em; color: var(--muted); margin-right: 6px; }
+.input-history p + p { margin-top: 4px; }
+.input-history span { font-size: 12px; color: var(--muted); margin-right: 8px; }
+.user-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.user-input strong { display: flex; align-items: center; gap: 7px; }
+.user-input fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.user-input legend { max-width: 100%; padding: 0; font-weight: 550; }
+.user-input legend span { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 8px; }
+.user-input small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.user-input label {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  line-height: 1.6;
-  margin: 8px 0;
+  gap: 9px;
+  padding: 7px 10px;
+  margin-top: 4px;
+  border-radius: var(--button-radius);
+  cursor: pointer;
 }
-.member-question > svg { color: var(--warning); align-self: center; }
-.member-question > span { overflow-wrap: anywhere; white-space: pre-wrap; }
-.help-reply { max-width: 100%; overflow-wrap: anywhere; }
-.help-question { max-height: 24dvh; overflow: auto; margin: 0; line-height: 1.6; white-space: pre-wrap; }
+.user-input label:hover { background: var(--hover); }
+.user-input label:has(:checked) { background: var(--tint); }
+.user-input input { margin: 0; cursor: inherit; }
+.user-input textarea {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--button-radius);
+  background: var(--canvas);
+  resize: vertical;
+}
+.user-input .action-row { justify-content: flex-end; }
+.user-input .action-row .subtle { margin-right: auto; }
 
 .messages article:focus-visible .entry-heading strong { text-decoration:underline; text-underline-offset:4px; }
 .history { gap:3px; min-height:24px; }

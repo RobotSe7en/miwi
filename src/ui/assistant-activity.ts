@@ -9,7 +9,7 @@ type Activity = keyof typeof priority
 
 const deliveryActivity = new Map<string, Activity>([
   ['permission', '待授权'],
-  ['help', '待回复'],
+  ['userInput', '待回复'],
   ['unknown', '待核对'],
   ['running', '运行中'],
   ['stopping', '正在停止'],

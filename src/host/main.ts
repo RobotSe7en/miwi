@@ -146,8 +146,12 @@ async function handle(action: HostAction) {
       return adapter(action.memberId).probe?.() ?? '此成员不支持检测'
     case 'models':
       return adapter(action.memberId).models?.() ?? { models: [] }
+    case 'respond':
+      if (action.paired && previous.entries.find(e => e.id === action.entryId)?.paired !== action.paired)
+        throw Error('此问题超出手机配对范围')
+      return runtime.interactions.respond(action.entryId, action.reply, action.requestId)
     case 'answer':
-      return runtime.permissions.answer(action.entryId, action.allow, action.requestId)
+      return runtime.interactions.answer(action.entryId, action.allow, action.requestId)
     case 'context':
       return previous.rooms.find((r) => r.id === action.roomId)?.project?.root
   }
