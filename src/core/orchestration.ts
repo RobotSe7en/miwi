@@ -3,6 +3,7 @@ import { messageEntry } from './chat.ts'
 import { recipient } from './routing.ts'
 import { requireStatus, stop, suspended, update } from './turns.ts'
 import { participants } from './team.ts'
+import { lastTurn } from './sessions.ts'
 
 export const MAX_DEPTH = 4
 export const MAX_CHAIN_STEPS = 24
@@ -314,7 +315,8 @@ export function retryEntry(
       quote,
       mentions,
       resumesEntryId,
-      fresh: true,
+      fresh:
+        room.kind !== 'assistant' || entry.fresh || lastTurn(entry, state.entries)?.id !== entry.id,
       slotId: entry.slotId ?? entry.id,
       rootId: root(entry),
       paired: narrowerScope(entry.paired, paired),
