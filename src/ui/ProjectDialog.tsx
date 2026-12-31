@@ -250,7 +250,6 @@ export function ProjectSettings({
         member={creating}
         members={members}
         dispatch={dispatch}
-        back={back}
         onClose={back}
         saved={selectNew}
       />

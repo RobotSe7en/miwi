@@ -7,7 +7,7 @@ import { checkReading } from './smoke/reading.mjs'
 import { checkButtons } from './smoke/buttons.mjs'
 import { checkEmptyChat, checkProjectDraft, checkProjectHistory } from './smoke/project-history.mjs'
 import { checkPermissions } from './smoke/permissions.mjs'
-import { checkProviders } from './smoke/providers.mjs'
+import { checkProviders, checkRoleCatalog } from './smoke/providers.mjs'
 import { checkAssistants } from './smoke/assistants.mjs'
 import { checkWorkspace } from './smoke/workspace.mjs'
 import { checkManualConnection, checkWelcome, checkNavigation } from './smoke/navigation.mjs'
@@ -27,6 +27,7 @@ try {
     checkManualConnection,
     checkProjectControls,
     checkAssistants,
+    checkRoleCatalog,
     checkProviders,
     checkMentionLayout,
     checkMarkdown,

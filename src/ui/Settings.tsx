@@ -38,7 +38,7 @@ import {
 import { providerGroups } from './providers'
 import { ProviderList, ProviderSettings } from './ProviderSettings'
 import { ProviderForm } from './ProviderForm'
-import { MemberDetails, PersonaEditor } from './MemberDialog'
+import { PersonaEditor } from './MemberDialog'
 import { CreateRole } from './TeamEditor'
 import { CoordinatorSettings } from './CoordinatorSettings'
 import { ProjectMenu } from './ProjectMenu'
@@ -431,11 +431,11 @@ function SettingsSection(
       <>
         <Activity mode={assignment ? 'hidden' : 'visible'}>
           {detail.view === 'role' ? (
-            <MemberDetails
+            <PersonaEditor
+              mode="edit"
               member={detail.member}
               members={snapshot.members}
               reviewUsage={reviewUsage}
-              created={revealCreated}
               dispatch={dispatch}
               onClose={back}
             />
@@ -472,7 +472,6 @@ function SettingsSection(
         members={members}
         dispatch={dispatch}
         onClose={back}
-        back={back}
       />
     )
   const providers = section === 'providers' ? providerGroups(members, catalog) : []

@@ -203,7 +203,6 @@ export function CoordinatorSettings({
         member={newRole}
         members={members}
         dispatch={dispatch}
-        back={() => setNewRole(undefined)}
         onClose={() => setNewRole(undefined)}
         saved={setLead}
       />

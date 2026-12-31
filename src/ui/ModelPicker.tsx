@@ -47,13 +47,14 @@ export function useModelPicker(member: Member, mode: 'create' | 'edit') {
   const [approval, setApproval] = useState(initialApproval)
   const [model, setModel] = useState(member.model || '')
   const [effort, setEffort] = useState(member.persona?.effort || '')
-  const { catalog, failed, retry, loading } = useRoleCatalog(member)
+  const { catalog, failed, retry, loading } = useRoleCatalog(member, true, 'connection')
   const choices = catalog?.models ?? []
   const current = choices.find((m) => m.id === catalog?.current)
   const optionFor = (value: string) => (value ? choices.find((m) => m.id === value) : current)
   const levelsFor = (value: string) => optionFor(value)?.efforts ?? catalog?.efforts ?? []
   const item = optionFor(model)
   const levels = levelsFor(model)
+  const pendingEffort = loading && member.driver !== 'pi' && member.driver !== 'local'
   const missing = !!model && !!choices.length && !item
   const invalid = !!effort && !!catalog && !levels.includes(effort)
   const changed = model !== (member.model || '') || effort !== (member.persona?.effort || '') ||
@@ -115,11 +116,12 @@ export function useModelPicker(member: Member, mode: 'create' | 'edit') {
           </span>
         )}
       </label>
-      {(!!levels.length || !!effort) && (
+      {(pendingEffort || !!levels.length || !!effort) && (
         <label className="field">
           思考强度
           <Select
             aria-label="思考强度"
+            aria-busy={loading}
             disabled={loading}
             value={effort}
             onChange={(e) => setEffort(e.target.value)}
