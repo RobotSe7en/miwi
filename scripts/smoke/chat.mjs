@@ -26,18 +26,25 @@ export async function checkParallelDiscussion({
   })
   const progress = page.getByRole('region', { name: '本轮成员进度' })
   const row = (name) => progress.getByRole('button', { name: '查看 ' + name + ' 的执行进度' })
-  await row('Codex').filter({ hasText: '找到记录' }).waitFor()
   await row('Antigravity')
     .filter({ hasText: /思考|步/ })
     .waitFor()
-  const replies = (await snapshot()).entries.filter((e) => e.blindBatchId)
+  // Without native ACP protection, Antigravity holds the workspace until it finishes.
+  const { entries, readOnlyDrivers } = await snapshot()
+  const parallel = readOnlyDrivers.includes('acp')
+  const replies = entries.filter((e) => e.blindBatchId)
   assert.deepEqual(
     replies.map((e) => e.status),
-    ['running', 'running'],
+    ['running', parallel ? 'running' : 'queued'],
   )
-  assert.ok(replies.every((e) => e.project?.root === project))
-  assert.equal(await page.locator('.queue-owner').count(), 0)
-  assert.doesNotMatch(await progress.innerText(), /等待 |PRIVATE_BLOCK/)
+  assert.ok(replies.every((e) => e.readOnly && e.project?.root === project))
+  await row('Codex')
+    .filter({ hasText: parallel ? '找到记录' : '等待 Antigravity' })
+    .waitFor()
+  assert.equal(await page.locator('.queue-owner').count(), parallel ? 0 : 1)
+  const summary = await progress.innerText()
+  assert.doesNotMatch(summary, /PRIVATE_BLOCK/)
+  if (parallel) assert.doesNotMatch(summary, /等待 /)
   await capture('independent-reviews')
   await page.setViewportSize({ width: 840, height: 600 })
   await row('Antigravity').click()
@@ -52,11 +59,18 @@ export async function checkParallelDiscussion({
       }),
     )
   }
-  await writeFile(join(project, '.finish-codex'), '')
+  const [first, last] = parallel ? ['codex', 'acp'] : ['acp', 'codex']
+  const finish = (driver) => writeFile(join(project, '.finish-' + driver), '')
+  await finish(first)
   await page.locator('article[data-status=done]').first().waitFor()
+  if (!parallel)
+    await page
+      .locator('article[data-status=running] .progress-line')
+      .filter({ hasText: '找到记录' })
+      .waitFor()
   assert.equal(await page.locator('article[data-status=running]').count(), 1)
   await capture('parallel-one-finished')
-  await writeFile(join(project, '.finish-acp'), '')
+  await finish(last)
   await page.locator('article[data-status=done]').nth(1).waitFor()
   assert.equal((await snapshot()).entries.length, 2)
   assert.equal(await progress.count(), 0)
