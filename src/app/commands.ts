@@ -16,7 +16,7 @@ import { createCoordinator, deleteCoordinator, isCoordinator, setScope } from '.
 import { changeTeam, switchLead, teamFor } from '../core/team.ts'
 import type { Command, Entry, Member, ProjectInfo, Request, Room, Snapshot } from './public.ts'
 import { checkMemberName, checkModel, recipient, retire, savePersona } from '../core/routing.ts'
-import { requireStatus, update } from '../core/turns.ts'
+import { reconcile, requireStatus, update } from '../core/turns.ts'
 import {
   settleAndWake,
   answerQuestion,
@@ -255,7 +255,7 @@ export function apply(
   const entry = currentEntry(state, command)
   switch (command.type) {
     case 'answerQuestion':
-      return answerQuestion(state, entry, command.text, at)
+      return answerQuestion(state, entry, command.text, at, command.paired)
     case 'skipEntry':
       return skipEntry(state, entry, at)
     case 'stop':
@@ -269,10 +269,7 @@ export function apply(
       const row =
         command.type === 'resolve'
           ? update(entry, at, 'stopped')
-          : {
-              ...update(entry, at, facts.finished && !facts.active ? 'done' : 'unknown'),
-              recovery: facts.recovery,
-            }
+          : reconcile(entry, at, facts.recovery!, !!facts.finished && !facts.active)
       return settleAndWake(replaceEntry(state, row), row, at)
     }
     case 'retry':

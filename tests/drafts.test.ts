@@ -328,3 +328,23 @@ test('尚未设置项目负责人时仍可点名单个收件人，转为群聊�
   expect(chatSubmission(empty, undefined, draft)?.memberId).toBe(dev.id)
   expect(draftProblem(draft, empty, lead, [dev, lead])).toContain('项目负责人')
 })
+
+test('新草稿首次点名群外角色也须确认加入，换人后重新确认', () => {
+  const third = { ...dev, id: 'third', name: '设计' }
+  const fourth = { ...dev, id: 'fourth', name: '开发' }
+  const members = [lead, dev, third, fourth]
+  const group = { ...room, kind: 'group' as const, participants: [lead.id, dev.id], chatVersion: 1 }
+  const draft = editDraft(group, lead, {
+    text: '@设计 看看',
+    mentions: [{ memberId: third.id, start: 0, end: 3, version: 2 }],
+  })
+  expect(draftProblem(draft, group, lead, members)).toMatch(/设计.*加入群/)
+  const confirmed = confirmDraftVersions(draft, group, lead, members)
+  expect(draftProblem(confirmed, group, lead, members)).toBeUndefined()
+  const other = {
+    ...confirmed,
+    text: '@开发 看看',
+    mentions: [{ memberId: fourth.id, start: 0, end: 3, version: 2 }],
+  }
+  expect(draftProblem(other, group, lead, members)).toMatch(/开发.*加入群/)
+})

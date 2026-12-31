@@ -2,7 +2,7 @@ import type { Entry, Room, Snapshot } from './model.ts'
 import { messageEntry } from './chat.ts'
 import { recipient } from './routing.ts'
 import { requireStatus, stop, suspended, update } from './turns.ts'
-import { participants, teamIds } from './team.ts'
+import { participants } from './team.ts'
 
 export const MAX_DEPTH = 4
 export const MAX_CHAIN_STEPS = 24
@@ -33,6 +33,17 @@ export function visibleHistory(entries: Entry[], caller: Entry) {
   return entries.filter((e) => !e.blindBatchId || !sealed.has(e.blindBatchId))
 }
 export function validActor(state: Snapshot, e: Entry) {
+  // A delegated turn must not outlive a revoked grant in a different room.
+  for (let child = e; child.parentId;) {
+    const parent = state.entries.find((row) => row.id === child.parentId)
+    if (!parent) return false
+    if (
+      parent.roomId !== child.roomId &&
+      state.rooms.find((r) => r.id === parent.roomId)?.authoritySeq !== parent.authoritySeq
+    )
+      return false
+    child = parent
+  }
   const room = state.rooms.find((r) => r.id === e.roomId)
   const member = state.members.find((m) => m.id === e.memberId && !m.archived)
   return (
@@ -40,16 +51,20 @@ export function validActor(state: Snapshot, e: Entry) {
     !!member &&
     room.authoritySeq === e.authoritySeq &&
     (member.persona?.version ?? 0) === (e.actor?.version ?? 0) &&
-    (room.kind === 'chat' || participants(room).includes(member.id) || teamIds(room).has(member.id))
+    (room.kind === 'chat' || participants(room).includes(member.id))
   )
 }
 const root = (e: Entry) => e.rootId ?? e.id
-function steps(entries: Entry[], caller: Entry) {
-  return entries.filter(
-    (e) =>
-      root(e) === root(caller) &&
-      (e.parentId || e.resumesEntryId || (e.slotId && e.slotId !== e.id)),
-  ).length
+// Each outstanding batch needs exactly one more entry, even when several sends
+// share the batch. A nested request cannot spend its caller's last resume.
+function committedSteps(entries: Entry[], caller: Entry) {
+  const chain = entries.filter((e) => root(e) === root(caller))
+  let count = 0
+  for (const e of chain) {
+    if (e.parentId || e.resumesEntryId || (e.slotId && e.slotId !== e.id)) count++
+    if (e.waitingBatchId && (e.status !== 'done' || suspended(e, chain))) count++
+  }
+  return count
 }
 export function canSendWait(
   entries: Entry[],
@@ -59,7 +74,10 @@ export function canSendWait(
   wait: boolean,
 ) {
   if (caller.depth >= MAX_DEPTH) throw Error('协作深度已达上限')
-  if (steps(entries, caller) + to.length + Number(wait) > MAX_CHAIN_STEPS)
+  if (
+    committedSteps(entries, caller) + to.length + Number(wait && !caller.waitingBatchId) >
+    MAX_CHAIN_STEPS
+  )
     throw Error('协作步数已达上限')
   if (wait && latestInBatch(entries, caller.id).length + to.length > MAX_WAIT_SLOTS)
     throw Error('等待人数已达上限')
@@ -133,7 +151,7 @@ export function askUser(state: Snapshot, caller: Entry, question: string, at: nu
   if (caller.blindBatchId) throw Error('独立评审期间不能向用户提问')
   if (
     latestInBatch(state.entries, caller.id).length >= MAX_WAIT_SLOTS ||
-    steps(state.entries, caller) + 2 > MAX_CHAIN_STEPS
+    committedSteps(state.entries, caller) + 1 + Number(!caller.waitingBatchId) > MAX_CHAIN_STEPS
   )
     throw Error('等待数量或步数已达上限')
   const room = state.rooms.find((r) => r.id === caller.roomId)!
@@ -152,10 +170,23 @@ export function askUser(state: Snapshot, caller: Entry, question: string, at: nu
   })
   return attach(state, caller, [row], true)
 }
-export function answerQuestion(state: Snapshot, entry: Entry, text: string, at: number) {
+function narrowerScope(current: Entry['paired'], incoming: Entry['paired']): Entry['paired'] {
+  return current === 'main' || incoming === 'main' ? 'main' : (current ?? incoming)
+}
+export function answerQuestion(
+  state: Snapshot,
+  entry: Entry,
+  text: string,
+  at: number,
+  paired?: Entry['paired'],
+) {
   if (!entry.waitingUser) throw Error('问题已处理')
   requireStatus(entry, 'queued')
-  const next = { ...update(entry, at, 'done', { result: text }), waitingUser: false }
+  const next = {
+    ...update(entry, at, 'done', { result: text }),
+    waitingUser: false,
+    paired: narrowerScope(entry.paired, paired),
+  }
   return settleAndWake(patch(state, next), next, at)
 }
 
@@ -166,7 +197,7 @@ function wake(state: Snapshot, caller: Entry, at: number): Snapshot {
   if (
     !slots.some((e) => e.status === 'done') ||
     !validActor(state, caller) ||
-    steps(state.entries, caller) >= MAX_CHAIN_STEPS
+    committedSteps(state.entries, caller) > MAX_CHAIN_STEPS
   ) {
     return patch(state, {
       ...update(caller, at, 'stopped', { error: '没有可用答复、权限已变更或达到协作上限' }),
@@ -184,7 +215,7 @@ function wake(state: Snapshot, caller: Entry, at: number): Snapshot {
     depth: caller.depth,
     readOnly: caller.readOnly,
     approvals: caller.approvals,
-    paired: caller.paired,
+    paired: slots.reduce((scope, row) => narrowerScope(scope, row.paired), caller.paired),
   })
   return { ...state, entries: [...state.entries, row] }
 }
@@ -192,8 +223,9 @@ function wake(state: Snapshot, caller: Entry, at: number): Snapshot {
 function cancelChildren(state: Snapshot, entry: Entry, at: number) {
   if (!entry.waitingBatchId) return state
   for (const row of latestInBatch(state.entries, entry.waitingBatchId)) {
-    if (isSettled(row) || row.status === 'unknown') continue
+    if (isSettled(row)) continue
     state = cancelChildren(state, row, at)
+    if (row.status === 'unknown') continue
     const next =
       row.status === 'running'
         ? stop(row, at)
@@ -224,12 +256,8 @@ export function settleAndWake(state: Snapshot, entry: Entry, at: number): Snapsh
 export function replacedDelivery(entry: Entry, entries: Entry[]) {
   return entries.findLast((e) => (e.slotId ?? e.id) === (entry.slotId ?? entry.id))?.id !== entry.id
 }
-export function retryMode(
-  entry: Entry,
-  room: Room,
-  members: Snapshot['members'],
-  entries: Entry[],
-) {
+export function retryMode(entry: Entry, state: Snapshot) {
+  const { entries } = state
   if (
     !['failed', 'stopped'].includes(entry.status) ||
     entry.absent ||
@@ -242,7 +270,7 @@ export function retryMode(
     !entries.some((e) => e.id === entry.parentId && e.waitingBatchId === entry.batchId)
   )
     return
-  if (!validActor({ members, rooms: [room], entries, revision: 0 }, entry)) return 'edit'
+  if (!validActor(state, entry)) return 'edit'
   return 'retry'
 }
 export function retryEntry(
@@ -253,9 +281,9 @@ export function retryEntry(
   paired?: Entry['paired'],
 ) {
   const room = state.rooms.find((r) => r.id === entry.roomId)!
-  if (retryMode(entry, room, state.members, state.entries) !== 'retry')
+  if (retryMode(entry, state) !== 'retry')
     throw Error('此消息已重试或角色与分工已更改，请编辑后发送')
-  if (steps(state.entries, entry) >= MAX_CHAIN_STEPS) throw Error('协作步数已达上限')
+  if (committedSteps(state.entries, entry) >= MAX_CHAIN_STEPS) throw Error('协作步数已达上限')
   const {
     parentId,
     batchId,
@@ -289,7 +317,7 @@ export function retryEntry(
       fresh: true,
       slotId: entry.slotId ?? entry.id,
       rootId: root(entry),
-      paired: entry.paired === 'main' ? 'main' : (paired ?? entry.paired),
+      paired: narrowerScope(entry.paired, paired),
     },
   )
   return { ...state, entries: [...state.entries, retry] }

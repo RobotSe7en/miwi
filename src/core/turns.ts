@@ -30,6 +30,21 @@ export function finish(
   return update(entry, at, 'done', outcome)
 }
 
+export function reconcile(entry: Entry, at: number, recovery: string, finished: boolean) {
+  // The native status probe confirms completion, but does not retrieve the answer.
+  if (
+    finished &&
+    (entry.batchId || entry.blindBatchId) &&
+    !entry.waitingBatchId &&
+    !entry.result.trim()
+  )
+    return {
+      ...update(entry, at, 'stopped'),
+      recovery: recovery + ' 未保存答复，请核对后重试或跳过。',
+    }
+  return { ...update(entry, at, finished ? 'done' : 'unknown'), recovery }
+}
+
 export function needsRecovery(entry: Entry) {
   return entry.status === 'running' || entry.status === 'stopping'
 }

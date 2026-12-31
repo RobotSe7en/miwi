@@ -263,3 +263,58 @@ test.each([true, false])('恢复跳过中的 ACP 回合，原生只读保护 %s'
   expect(entries()[0]!.status).toBe(protectedRun ? 'stopped' : 'unknown')
   expect(entries()[0]!.absent).toBe(protectedRun ? 'skipped' : undefined)
 })
+
+test('执行器启动时同步上报进度，其他待执行记录只运行一次', () => {
+  const { db } = setup()
+  const calls: string[] = []
+  const engine = new RoomEngine(db, vi.fn(), {
+    run(entry) {
+      calls.push(entry.id)
+      if (entry.id === 'one')
+        engine.record((s) => ({
+          ...s,
+          entries: s.entries.map((e) => (e.id === entry.id ? { ...e, firstTextAt: 3 } : e)),
+        }))
+      return new Promise<RunReport>(() => {})
+    },
+  })
+  db.transact('queued', (s) => ({
+    ...apply(apply(s, chat, 'one', 1), { ...chat, memberId: 'coder' }, 'two', 2),
+    revision: s.revision + 1,
+  }))
+  const after = engine.start()
+  expect(calls).toEqual(['one', 'two'])
+  expect(after.revision).toBe(db.load().revision)
+  expect(after.entries[0]?.firstTextAt).toBe(3)
+})
+
+test('四个并发位置占满后环形派发，各回合能交出执行位置并且只续接一次', async () => {
+  const { db, send, engine, finish, entries, run } = setup()
+  const ids = ['a', 'b', 'c', 'd']
+  db.transact('group', (s) => ({
+    ...s,
+    revision: s.revision + 1,
+    members: ids.map((id) => ({ ...s.members[0]!, id, name: id })),
+    rooms: [{ ...s.rooms[0]!, kind: 'group', leadId: 'a', participants: ids }],
+  }))
+  for (const memberId of ids)
+    send(memberId, { ...chat, memberId: 'a', mentions: [{ memberId, version: 0 }] })
+  for (const [index, id] of ids.entries())
+    engine.record((s) =>
+      enqueueBatch(
+        s,
+        s.entries.find((e) => e.id === id)!,
+        s.rooms[0]!,
+        { text: '核对', to: [ids[(index + 1) % ids.length]!], waitForReply: true },
+        3,
+      ),
+    )
+  expect(run).toHaveBeenCalledTimes(4)
+  for (const id of ids) await finish(id)
+  for (const child of entries().filter((e) => e.batchId)) await finish(child.id)
+  const resumed = entries().filter((e) => e.resumesEntryId)
+  expect(resumed.map((e) => e.resumesEntryId).sort()).toEqual(ids)
+  for (const row of resumed) await finish(row.id)
+  expect(run).toHaveBeenCalledTimes(12)
+  expect(entries().every((e) => e.status === 'done')).toBe(true)
+})

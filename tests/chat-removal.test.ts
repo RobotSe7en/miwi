@@ -103,3 +103,19 @@ test('删除最后一个聊天保留项目。按版本删除项目清理全部�
     leadId: 'planner',
   })
 })
+
+test('删除对话框打开后，较早的并行回复才落盘，必须重新确认删除', () => {
+  const state = setup()
+  const earlier = { ...state.entries[0]!, id: 'earlier', status: 'running' as const }
+  const before = { ...state, entries: [earlier, ...state.entries] }
+  const request = chatRemoval(before.rooms[0]!, before.entries)
+  const finished = {
+    ...earlier,
+    status: 'done' as const,
+    version: earlier.version + 1,
+    result: '后返回的方案',
+  }
+  const after = { ...state, entries: [finished, ...state.entries] }
+  expect(() => apply(after, request, 'delete', 6)).toThrow('重新确认')
+  expect(() => apply(after, chatRemoval(after.rooms[0]!, after.entries), 'delete', 7)).not.toThrow()
+})

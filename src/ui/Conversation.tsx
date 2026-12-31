@@ -463,7 +463,7 @@ export function Conversation({
                   member={members.find((m) => m.id === entry.memberId)!}
                   dispatch={dispatch}
                   onEdit={onEdit}
-                  retry={retryMode(entry, room, members, snapshot.entries)}
+                  retry={retryMode(entry, snapshot)}
                   access={retryAccess(entry, members)}
                   waiting={suspended(entry, snapshot.entries)}
                   skippable={

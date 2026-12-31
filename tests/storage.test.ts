@@ -1,3 +1,4 @@
+import { askUser, settleAndWake } from '../src/core/orchestration.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -248,4 +249,91 @@ test('删除唯一助理后重启保持空工作区，可从设置新建首个�
   send('new',{type:'createCoordinator',name:'小维',leadId:'dev',projects:[]})
   expect(store.load().rooms).toHaveLength(1)
   expect(store.load().rooms[0]).toMatchObject({id:'new',name:'小维',kind:'assistant',leadId:'dev'})
+})
+
+test('答复重启后保留唯一续接，重复请求不能静默丢掉修改过的答案', () => {
+  let store = open()
+  const roomId = 'home'
+  const chat = { type: 'chat' as const, roomId, memberId: 'planner', text: '等待我的决定' }
+  const setup = apply(testRoom(), chat, 'client', 1)
+  const caller = { ...setup.entries[0]!, status: 'running' as const }
+  const pending = askUser({ ...setup, entries: [caller] }, caller, '采用哪份方案？', 2)
+  const done = { ...pending.entries[0]!, status: 'done' as const }
+  const question = pending.entries[1]!
+  const state = settleAndWake({ ...pending, entries: [done, question] }, done, 3)
+  store.transact('init', (s) => ({ ...state, revision: s.revision + 1 }))
+  const answer = {
+    type: 'answerQuestion' as const,
+    roomId,
+    entryId: question.id,
+    version: question.version,
+    text: '采用甲',
+  }
+  const saved = store.transact('reply', (s) => tick(apply(s, answer, 'reply', 4)), answer)
+  store.close()
+  store = open()
+  expect(
+    store.transact(
+      'reply',
+      () => {
+        throw Error('重复执行')
+      },
+      answer,
+    ).revision,
+  ).toBe(saved.revision)
+  expect(store.load().entries.filter((e) => e.resumesEntryId === caller.id)).toHaveLength(1)
+  expect(() => store.received('reply', { ...answer, text: '改为乙' })).toThrow(/内容不同/)
+  expect(store.load().entries[1]?.result).toBe(answer.text)
+})
+test('v9 只有九张表，置顶与引用正文不进回执，状态变化不写长字段', () => {
+  const store = open()
+  store.transact('init', (s) => ({ ...testRoom(), revision: s.revision + 1 }))
+  const roomId = 'home'
+  const send = (id: string, cmd: Command) =>
+    store.transact(id, (s) => tick(apply(s, cmd, id, 2)), cmd)
+  const chat = { type: 'chat' as const, roomId, memberId: 'planner', text: '引用原文'.repeat(800) }
+  send('source', chat)
+  send('quote', {
+    ...chat,
+    text: '消息正文'.repeat(10000),
+    quote: { entryId: 'source', version: 1, part: 'text', text: chat.text },
+  })
+  send('note', { type: 'updateNote', roomId, locked: '用户红线', body: '置顶正文', baseVersion: 0 })
+  const db = new DatabaseSync(path)
+  try {
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(9)
+    expect(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        .all()
+        .map((row) => row.name),
+    ).toEqual([
+      'attempts',
+      'entries',
+      'execution_steps',
+      'identities',
+      'members',
+      'receipts',
+      'rooms',
+      'sessions',
+      'state',
+    ])
+    expect(
+      db
+        .prepare('SELECT operation FROM receipts')
+        .all()
+        .map((r) => r.operation)
+        .join(''),
+    ).not.toMatch(/引用原文|消息正文|用户红线|置顶正文/)
+    db.exec(
+      "CREATE TRIGGER unchanged BEFORE UPDATE OF text,quote ON entries BEGIN SELECT RAISE(ABORT,'重写正文'); END",
+    )
+    store.transact('start', (s) => ({
+      ...tick(s),
+      entries: s.entries.map((e) => (e.id === 'quote' ? { ...e, status: 'running' } : e)),
+    }))
+    expect(db.prepare("SELECT status FROM entries WHERE id='quote'").get()?.status).toBe('running')
+  } finally {
+    db.close()
+  }
 })

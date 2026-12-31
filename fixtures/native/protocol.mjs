@@ -146,6 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode === 'mcp') assert.equal(p.config.mcp_servers.wim.command, '/tool')
       reply({
         thread: { id: sessionId },
+        model: p.model,
         ...(mode === 'auto' && {
           model: p.model === 'compact' ? 'compact' : 'fixture',
           approvalsReviewer: 'auto_review',
@@ -438,7 +439,11 @@ for await (const line of createInterface({ input: process.stdin })) {
           chunk('正在核对角色。')
           continue
         }
-        if (text.includes('请让执行成员') || text.includes('单独确认冻结日期')) {
+        if (text.includes('请根据以下答复继续处理原请求')) {
+          assert.ok(bridge)
+          assert.match(text,/逐项检查|用户答复/)
+          chunk('已汇总 Codex 的核对结果。')
+        } else if (text.includes('请让执行成员') || text.includes('单独确认冻结日期')) {
           const clarify = text.includes('单独确认冻结日期')
           const program = process.argv[4]
           assert.equal(bridge.args[0], program)
@@ -457,10 +462,6 @@ for await (const line of createInterface({ input: process.stdin })) {
         } else if (text.includes('请分别回答')) {
           assert.equal(currentMode, 'auto')
           chunk('建议先明确权限范围。')
-        } else if (text.includes('请根据以下答复继续处理原请求')) {
-          assert.ok(bridge)
-          assert.match(text,/逐项检查|用户答复/)
-          chunk('已汇总 Codex 的核对结果。')
         } else {
           assert.match(text, /先讨论/)
           chunk('按角色建立权限矩阵，区分查看、编辑和管理权限。')

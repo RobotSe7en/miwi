@@ -1,3 +1,5 @@
+import { apply } from '../src/app/commands.ts'
+import { chatRemoval, deleteChat } from '../src/core/chat-removal.ts'
 import { expect, test } from 'vitest'
 import {
   blindSealed,
@@ -278,4 +280,88 @@ test.each([
     )
   if (!safe) expect(clone).toThrow()
   else expect(clone().members[1]?.persona).toMatchObject({ approval: safe, createdBy: 'owner' })
+})
+
+test('跨房答复在续接排队期间不能删除，交付完成后可以删除', () => {
+  let s = send(base, first, ['worker'], rooms[1])
+  s = end(end(s, first), s.entries[1]!)
+  expect(s.entries[2]?.resumesEntryId).toBe(first.id)
+  const room = rooms[1]!
+  const remove = () => deleteChat(s, room, chatRemoval(room, s.entries), 6)
+  expect(() => remove()).toThrow(/等待/)
+  s = end(s, s.entries[2]!)
+  expect(remove().rooms.some((r) => r.id === room.id)).toBe(false)
+})
+
+test('同一条链预留内外两次续接，拒绝挤掉汇总的最后一次派发', () => {
+  let s = send(base, first)
+  s = end(s, first)
+  const worker = s.entries[1]!
+  for (let i = 0; i < 20; i++) s = send(s, worker, ['third'], rooms[1], false, false)
+  s = send(s, worker, ['third'])
+  const current = s.entries[1]!
+  expect(() => send(s, current, ['third'], rooms[2], false, false)).toThrow(/步数/)
+  expect(() => send(s, current, ['third'], rooms[2])).toThrow(/步数/)
+  expect(() => askUser(s, current, '继续吗？', 5)).toThrow(/步数/)
+  s = end(end(s, current), s.entries.at(-1)!)
+  s = end(s, s.entries.at(-1)!)
+  expect(s.entries.at(-1)).toMatchObject({ resumesEntryId: first.id, status: 'queued' })
+  expect(s.entries.length - 1).toBe(24)
+})
+test('重试也不能占用已承诺的上游续接名额', () => {
+  let s = send(base, first)
+  const child = s.entries[1]!
+  for (let i = 0; i < 22; i++) s = send(s, s.entries[0]!, ['third'], rooms[1], false, false)
+  s = end(end(s, first), child, 'failed')
+  expect(() => retryEntry(s, s.entries[1]!, 'retry', 6)).toThrow(/步数/)
+})
+
+test('核对原生任务完成但未保存答复时，不把空槽位当作成功唤醒', () => {
+  let state = end(send(base, first), first)
+  const child = { ...state.entries[1]!, status: 'unknown' as const }
+  state = { ...state, entries: [state.entries[0]!, child] }
+  const reconcile = {
+    type: 'reconcile' as const,
+    roomId: child.roomId,
+    entryId: child.id,
+    version: child.version,
+  }
+  const facts = { finished: true, active: false, recovery: '任务已完成，原进程已退出' }
+  const result = apply(state, reconcile, 'verify', 8, undefined, facts)
+  expect(result.entries).toHaveLength(2)
+  expect(result.entries[1]).toMatchObject({
+    status: 'stopped',
+    recovery: expect.stringContaining('答复'),
+  })
+  const next = apply(
+    { ...state, entries: [state.entries[0]!, { ...child, result: '已保存的答复' }] },
+    reconcile,
+    'verify',
+    8,
+    undefined,
+    facts,
+  )
+  expect(next.entries[2]?.resumesEntryId).toBe(first.id)
+})
+test('停止上游保留待核对状态，同时撤销其下游等待，之后核对不会重新派发', () => {
+  let state = send(base, first)
+  const child = state.entries[1]!
+  state = send(state, child, ['third'])
+  state = end(end(state, first), child, 'unknown')
+  state = stopTree(state, state.entries[0]!, 6)
+  expect(state.entries[1]?.status).toBe('unknown')
+  expect(state.entries[2]?.status).toBe('stopped')
+  expect(state.entries[1]?.waitingBatchId).toBeUndefined()
+})
+test('手机答复触发权限收窄，即使中途有另一条手机消息也不能复用它的会话', () => {
+  const parent = { ...first, status: 'done' as const, waitingBatchId: first.id }
+  const other = {
+    ...first,
+    status: 'done' as const,
+    id: 'other',
+    paired: 'main' as const,
+    sessionKey: 'mobile',
+  }
+  const resume = { ...other, id: 'resume', resumesEntryId: first.id }
+  expect(sessionKeyFor(resume, [parent, other])).toBe('a_lead_resume')
 })

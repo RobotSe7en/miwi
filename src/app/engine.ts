@@ -7,6 +7,7 @@ import type { Entry, Snapshot } from './public.ts'
 
 /** A single owner per database. Only a committed running row can reach a harness. */
 export class RoomEngine {
+  private starting?: Snapshot
   private readonly active = new Map<string, AbortController>()
 
   constructor(
@@ -70,7 +71,14 @@ export class RoomEngine {
   }
 
   record(change: (state: Snapshot) => Snapshot) {
-    this.publish(this.drain(this.commit(crypto.randomUUID(), change)))
+    this.advance(this.commit(crypto.randomUUID(), change))
+  }
+
+  private advance(state: Snapshot) {
+    // A harness may report progress synchronously while run() is starting.
+    // Let the current scheduling loop consume its commit instead of re-entering.
+    if (this.starting) this.starting = state
+    else this.publish(this.drain(state))
   }
 
   private drain(state: Snapshot): Snapshot {
@@ -97,7 +105,10 @@ export class RoomEngine {
       state = this.commit('start:' + entry.id, (s) => replaceEntry(s, entry))
       const controller = new AbortController()
       this.active.set(entry.id, controller)
+      this.starting = state
       void this.execute(entry, controller.signal)
+      state = this.starting
+      this.starting = undefined
       next = nextReady(state.entries, state.members, readOnlyDrivers)
     }
     return readOnlyDrivers ? { ...state, readOnlyDrivers } : state
@@ -136,6 +147,6 @@ export class RoomEngine {
       }
       return settleAndWake(replaceEntry(state, next), next, at)
     })
-    this.publish(this.drain(done))
+    this.advance(done)
   }
 }

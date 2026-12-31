@@ -255,7 +255,10 @@ function listChats(
         participants: participants(r),
         chatVersion: r.chatVersion,
         noteVersion: r.note?.version ?? 0,
-        updatedAt: rows.reduce((v, e) => Math.max(v, e.updatedAt), r.createdAt),
+        updatedAt: rows.reduce(
+          (v, e) => Math.max(v, e.updatedAt),
+          r.note?.updatedAt ?? r.createdAt,
+        ),
         waitingUser: rows.some((e) => e.waitingUser),
       }
     }),
@@ -320,6 +323,17 @@ function roleBase(state: Snapshot, ctx: ReturnType<typeof context>, a: MemberInp
     (!base.persona?.createdBy || base.id === ctx.caller.memberId || inUse(state, base.id))
   )
     return deny('只能修改空闲且由工具创建的其他角色')
+  if (a.action === 'update_role') {
+    const assigned = state.rooms.filter(
+      (r) => teamIds(r).has(base.id) || participants(r).includes(base.id),
+    )
+    if (
+      assigned.length
+        ? assigned.some((r) => !authorizedProject(state, ctx.origin, r))
+        : base.persona?.createdBy !== ctx.caller.memberId
+    )
+      return deny('此角色超出当前项目管理范围，请在角色库修改或创建独立角色')
+  }
   return base
 }
 function manageMember(
@@ -331,7 +345,8 @@ function manageMember(
   const create = a.action === 'create_role'
   if (create || a.action === 'update_role') {
     const base = roleBase(state, ctx, a)
-    if (checked && base !== checked) return deny('角色已变更，请重新读取')
+    if (checked && base.persona?.version !== checked.persona?.version)
+      return deny('角色已变更，请重新读取')
     if (!(a.model ?? base.model)) return deny('请先选择明确的基础模型')
     const memberId = create ? crypto.randomUUID() : base.id
     state = savePersona(
@@ -406,7 +421,8 @@ export function createTools(
             .models?.()
             .catch(() => undefined)
           const model = catalog?.models.find((m) => m.id === a.model)
-          if (!model || (a.effort && !model.efforts.includes(a.effort)))
+          const effort = a.effort ?? checked.persona?.effort
+          if (!model || (effort && !model.efforts.includes(effort)))
             return deny('模型或思考强度不在该连接的目录中')
         }
         return write((s, c) => manageMember(s, c, a, checked))
@@ -424,6 +440,11 @@ export function createTools(
           const room = c.lead ? c.manage(a.chatId) : c.target(a.chatId)
           if (!c.lead && room.id !== c.origin.id) return deny()
           const allowed = c.lead ? teamIds(room) : new Set(participants(room))
+          if (
+            (room.kind === 'dm' || room.kind === 'group') &&
+            a.to.some((id) => !participants(room).includes(id))
+          )
+            return deny('收件人不在目标聊天中，请先选择对应单聊或将成员加入群聊')
           if (a.to.some((id) => !allowed.has(id))) return deny('请选择授权范围内的收件人')
           const next = enqueueBatch(s, c.caller, room, a, Date.now())
           return {

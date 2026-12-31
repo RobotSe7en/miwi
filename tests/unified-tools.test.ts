@@ -1,3 +1,4 @@
+import {validActor} from '../src/core/orchestration.ts'
 import { test, expect, vi } from 'vitest'
 import { createTools, definitions } from '../src/app/tools.ts'
 import { ToolInputError } from '../src/app/ports.ts'
@@ -316,4 +317,262 @@ test('归档单聊成员后保留单聊边界和历史归属', () => {
   const state = { ...f.state, rooms: f.state.rooms.map((r) => ({ ...r, team: undefined })) }
   const archived = apply(state, { type: 'archive', memberId: 'two', version: 0 }, 'archive', 3)
   expect(archived.rooms[1]).toMatchObject({ kind: 'dm', dmMemberId: 'two', authoritySeq: 1 })
+})
+
+test('负责人不能通过向单聊或未入群成员投递来授予聊天历史读取权', async () => {
+  const f = setup()
+  const send = (chatId: string, to: string) =>
+    f.call('send_message', { chatId, to: [to], text: '讨论' })
+  await expect(send('other', 'three')).rejects.toThrow(ToolInputError)
+  await send('other', 'two')
+  const { chatId } = await f.call('manage_chat', {
+    action: 'create',
+    memberIds: ['one', 'two'],
+    title: '专组',
+  })
+  await expect(send(chatId, 'three')).rejects.toThrow(ToolInputError)
+  await f.call('manage_chat', {
+    action: 'update',
+    chatId,
+    expectedVersion: 1,
+    memberIds: ['one', 'two', 'three'],
+  })
+  await send(chatId, 'three')
+})
+test('移出项目同步撤销群内成员资格，保留单聊历史，但不再允许自动派发', async () => {
+  const f = setup()
+  await f.call('manage_member', { action: 'remove_from_project', memberId: 'two' })
+  expect(f.state.rooms[0]).toMatchObject({
+    participants: ['one', 'three'],
+    chatVersion: 2,
+    authoritySeq: 1,
+  })
+  expect(f.state.rooms[1]).toMatchObject({ kind: 'dm', dmMemberId: 'two' })
+  const origin = f.state.rooms[0]!
+  const member = setup({ memberId: 'three', authoritySeq: origin.authoritySeq }, origin)
+  await expect(member.call('send_message', { to: ['two'], text: '已移出' })).rejects.toThrow()
+})
+test('单个项目负责人不能改写另一项目或跨项目共享的角色', async () => {
+  const f = setup()
+  const { memberId } = await f.call('manage_member', role)
+  const update = {
+    action: 'update_role',
+    memberId,
+    expectedVersion: 1,
+    instructions: '改写共享职责',
+    model: 'new',
+  }
+  const other = { ...room, id: 'else', projectKey: 'else', team: [{ memberId }], leadId: memberId }
+  f.state.rooms.push(other)
+  await expect(f.call('manage_member', update)).rejects.toThrow(ToolInputError)
+  await f.call('manage_member', { action: 'add_to_project', memberId })
+  await expect(f.call('manage_member', update)).rejects.toThrow(ToolInputError)
+  expect(f.models).not.toHaveBeenCalled()
+  expect(f.state.members.at(-1)?.persona?.version).toBe(1)
+})
+test('助理撤销项目授权后，跨房间排队的委托不可再以项目负责人身份启动', async () => {
+  const f = setup(
+    {},
+    {
+      id: 'custom',
+      kind: 'assistant',
+      name: '助理',
+      createdAt: 1,
+      authoritySeq: 0,
+      leadId: 'one',
+      chatVersion: 1,
+      coordinated: ['other'],
+    },
+  )
+  const target = f.state.rooms[1]!
+  target.kind = 'chat'
+  target.dmMemberId = undefined
+  await f.call('send_message', { chatId: 'other', to: ['one'], text: '分析', waitForReply: true })
+  const delivery = f.state.entries.at(-1)!
+  expect(validActor(f.state, delivery)).toBe(true)
+  const removed = apply(f.state, { type: 'setScope', roomId: 'custom', projects: [] }, 'remove', 2)
+  expect(validActor(removed, delivery)).toBe(false)
+  const restored = apply(
+    removed,
+    { type: 'setScope', roomId: 'custom', projects: ['other'] },
+    'restore',
+    3,
+  )
+  expect(validActor(restored, delivery)).toBe(false)
+})
+test('群聊不能缩减成其他人的单聊，已有私密笔记也不能原地公开', () => {
+  const f = setup()
+  const command = {
+    type: 'setChat' as const,
+    roomId: room.id,
+    memberId: 'two',
+    participants: ['two'],
+    version: 1,
+  }
+  expect(() => apply(f.state, command, 'one', 2)).toThrow()
+  const dm = f.state.rooms[1]!
+  const updated = apply(
+    f.state,
+    { type: 'updateNote', roomId: dm.id, body: '私密内容', baseVersion: 0 },
+    'note',
+    2,
+  )
+  expect(() =>
+    apply(
+      updated,
+      { ...command, roomId: dm.id, memberId: 'one', participants: ['one', 'two'] },
+      'two',
+      3,
+    ),
+  ).toThrow()
+})
+
+test('手机受限重试不能通过汇总提示词读到未共享单聊的答复', () => {
+  const f = setup()
+  const caller = { ...f.state.entries[0]!, status: 'done' as const }
+  const reply = {
+    ...caller,
+    id: 'secret',
+    roomId: 'other',
+    parentId: caller.id,
+    batchId: caller.id,
+    result: '未共享的答复',
+  }
+  const wake = { ...caller, id: 'retry', resumesEntryId: caller.id, paired: 'main' as const }
+  const state = { ...f.state, entries: [caller, reply, wake] }
+  expect(buildPrompt(state, wake, false, true)).not.toContain('未共享的答复')
+  expect(buildPrompt(state, { ...wake, paired: 'all' }, false, true)).toContain('未共享的答复')
+})
+
+test('模型目录确认以角色版本为准，同版本重载可创建，变更后拒绝', async () => {
+  for (const changed of [false, true]) {
+    const f = setup()
+    const request = f.call('manage_member', { ...role, baseMemberId: 'two', model: 'new' })
+    const base = f.state.members[1]!
+    f.state.members = [...f.state.members]
+    f.state.members[1] = {
+      ...base,
+      persona: changed ? { version: 1, instructions: '更新', originalName: 'two' } : base.persona,
+    }
+    if (changed) await expect(request).rejects.toThrow(ToolInputError)
+    else await expect(request).resolves.toMatchObject({ model: 'new' })
+  }
+})
+test('选择新模型不能继承其不支持的思考强度', async () => {
+  const f = setup()
+  f.state.members = f.state.members.map((m) =>
+    m.id === 'two'
+      ? { ...m, persona: { version: 1, instructions: '分析', effort: 'max', originalName: 'two' } }
+      : m,
+  )
+  const role = { action: 'create_role', baseMemberId: 'two', name: '新角色', instructions: '复核' }
+  await expect(f.call('manage_member', { ...role, model: 'new' })).rejects.toThrow(ToolInputError)
+  expect(f.state.members).toHaveLength(3)
+  await expect(
+    f.call('manage_member', { ...role, model: 'new', effort: 'high' }),
+  ).resolves.toMatchObject({ model: 'new', effort: 'high' })
+})
+test('置顶更新同步目录时间', async () => {
+  const f = setup()
+  await f.call('update_note', { baseVersion: 0, body: '目标' })
+  const updated = f.state.rooms[0]!.note!
+  expect((await f.call('list_chats', {})).chats[0]).toMatchObject({
+    updatedAt: updated.updatedAt,
+    noteVersion: 1,
+  })
+})
+test('按 UTF-8 限制整段注入，超限保留原笔记且不截断红线', async () => {
+  const f = setup()
+  await f.call('update_note', { baseVersion: 0, body: '目标' })
+  const updated = f.state.rooms[0]!.note!
+  const change = {
+    type: 'updateNote' as const,
+    roomId: room.id,
+    baseVersion: 1,
+    locked: 'a'.repeat(4000),
+  }
+  expect(() => apply(f.state, { ...change, body: 'b'.repeat(8000) }, 'ok', 2)).not.toThrow()
+  expect(() => apply(f.state, { ...change, body: '文'.repeat(3000) }, 'oversize', 2)).toThrow(
+    /12 ?KB/,
+  )
+  await expect(f.call('update_note', { baseVersion: 1, body: '文'.repeat(5000) })).rejects.toThrow(
+    ToolInputError,
+  )
+  expect(f.state.rooms[0]?.note).toEqual(updated)
+})
+
+test('重建续接会话时保留原问题的引用，原生会话仍可用时不重复注入', () => {
+  const f = setup()
+  const parent = {
+    ...f.state.entries[0]!,
+    text: '请按这段内容处理',
+    status: 'done' as const,
+    quote: { entryId: 'source', version: 1, part: 'result' as const, text: '必须保留的前提' },
+  }
+  const resume = {
+    ...parent,
+    quote: undefined,
+    id: 'wake',
+    resumesEntryId: parent.id,
+    text: '汇总答复',
+  }
+  const state = { ...f.state, entries: [parent, resume] }
+  expect(buildPrompt(state, resume, false, true)).toContain('必须保留的前提')
+  expect(buildPrompt(state, resume, true, true)).not.toContain('必须保留的前提')
+})
+test('盲审重试期间目录和正文均不泄露任一槽位，结算后按最新尝试解封', async () => {
+  const f = setup()
+  const row = { ...f.state.entries[0]!, roomId: 'other', blindBatchId: 'batch', fresh: true }
+  const first = {
+    ...row,
+    id: 'first',
+    slotId: 'first',
+    text: '独立方案',
+    status: 'done' as const,
+    result: '甲的回复',
+  }
+  const failed = { ...row, id: 'second', slotId: 'second', status: 'failed' as const }
+  const retry = { ...failed, id: 'retry', status: 'running' as const }
+  f.state.entries.push(first, failed, retry)
+  expect(JSON.stringify(await f.call('list_chats', {}))).not.toContain('独立方案')
+  await expect(f.call('read_chat', { chatId: 'other', entryId: 'first' })).rejects.toThrow(
+    ToolInputError,
+  )
+  expect((await f.call('read_chat', { chatId: 'other', query: '甲' })).entries).toHaveLength(0)
+  f.state.entries[f.state.entries.length - 1] = { ...retry, status: 'done', result: '乙的回复' }
+  expect((await f.call('read_chat', { chatId: 'other', entryId: 'first' })).text).toContain(
+    '甲的回复',
+  )
+})
+
+test('撤权后删除助理不能使已失效的独立委托重新获得执行资格', async () => {
+  const owner: Room = {
+    id: 'custom',
+    kind: 'assistant',
+    name: '助理',
+    createdAt: 1,
+    authoritySeq: 0,
+    leadId: 'one',
+    chatVersion: 1,
+    coordinated: ['other'],
+  }
+  const f = setup({}, owner)
+  await f.call('send_message', { chatId: 'other', to: ['two'], text: '分析', waitForReply: false })
+  const [parent, delegated] = f.state.entries
+  const completed = { ...f.state, entries: [{ ...parent!, status: 'done' as const }, delegated!] }
+  expect(validActor(completed, delegated!)).toBe(true)
+  const revoked = apply(
+    completed,
+    { type: 'setScope', roomId: owner.id, projects: [] },
+    'revoke',
+    3,
+  )
+  expect(validActor(revoked, delegated!)).toBe(false)
+  const removed = apply(
+    revoked,
+    { type: 'deleteCoordinator', roomId: owner.id, name: owner.name },
+    'remove',
+    4,
+  )
+  expect(validActor(removed, delegated!)).toBe(false)
 })

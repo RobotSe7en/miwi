@@ -1,10 +1,16 @@
+import { canRead } from '../core/project-history.ts'
 import type { Entry, Snapshot } from '../core/model.ts'
 import { formatNote } from '../core/note.ts'
 import { latestInBatch } from '../core/orchestration.ts'
 import { visibleReply } from '../core/message-text.ts'
 
 function replies(state: Snapshot, entry: Entry, resumed: boolean) {
-  const rows = latestInBatch(state.entries, entry.resumesEntryId!)
+  const origin = state.rooms.find((r) => r.id === entry.roomId)!
+  const rows = latestInBatch(state.entries, entry.resumesEntryId!).filter((row) => {
+    if (!entry.paired || row.roomId === entry.roomId) return true
+    const target = state.rooms.find((r) => r.id === row.roomId)
+    return target && canRead(state, origin, entry, target)
+  })
   let original: Entry | undefined
   if (!resumed) {
     original = state.entries.find((e) => e.id === entry.resumesEntryId)
@@ -15,6 +21,7 @@ function replies(state: Snapshot, entry: Entry, resumed: boolean) {
   }
   if (rows.some((e) => e.blindBatchId)) rows.sort((a, b) => a.id.localeCompare(b.id))
   return [
+    ...(original?.quote ? ['引用原文\n' + original.quote.text] : []),
     ...(original ? ['原始请求\n' + original.text] : []),
     '请根据以下答复继续处理原请求，指出分歧、证据与缺席情况。',
     ...rows.map((e) => {

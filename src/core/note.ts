@@ -18,6 +18,8 @@ export function updateNote(
     updatedBy: by,
     updatedAt: at,
   }
+  if (new TextEncoder().encode(formatNote(note)).byteLength > 12 * 1024)
+    throw Error('置顶笔记与红线合计超过 12 KB，请精简后保存')
   return { ...state, rooms: state.rooms.map((r) => (r.id === room.id ? { ...r, note } : r)) }
 }
 export function formatNote(note: RoomNote) {

@@ -1,3 +1,6 @@
+import { askUser, settleAndWake } from '../src/core/orchestration.ts'
+import { createTools } from '../src/app/tools.ts'
+import { commandSchema } from '../src/app/requests.ts'
 import { messageBlocker } from '../src/app/public.ts'
 import { apply } from '../src/app/commands.ts'
 import { testRoom } from '../fixtures/agents.ts'
@@ -160,4 +163,67 @@ test('手机可回复当前已配对会话明确提出的求助，不能答复�
   } as const
   expect(phoneCommand(reply, 'home')).toBe(true)
   expect(phoneCommand(reply, 'other')).toBe(false)
+})
+
+test.each([true, false])('手机回复桌面提问时约束续接和原生上下文，先答复 %s', async (early) => {
+  const base = testRoom()
+  const roomId = 'home'
+  const caller = apply(
+    base,
+    { type: 'chat', roomId, memberId: 'planner', text: '工作' },
+    'desktop',
+    1,
+  ).entries[0]!
+  caller.status = 'running'
+  let state = askUser({ ...base, entries: [caller] }, caller, '继续吗？', 2)
+  const finish = () => {
+    const done = { ...state.entries[0]!, status: 'done' as const }
+    state = settleAndWake({ ...state, entries: [done, ...state.entries.slice(1)] }, done, 4)
+  }
+  if (!early) finish()
+  const question = state.entries[1]!
+  const command = commandSchema.parse({
+    type: 'answerQuestion',
+    roomId,
+    entryId: question.id,
+    version: question.version,
+    text: '继续',
+    paired: 'main',
+  })
+  expect(phoneCommand(command, roomId)).toBe(false)
+  state = apply(state, command, 'reply', 3)
+  if (early) finish()
+  const wake = state.entries[2]!
+  expect(wake.paired).toBe('main')
+  expect(wake.sessionKey).not.toBe(caller.sessionKey)
+  wake.status = 'running'
+  const tools = createTools(
+    wake.id,
+    () => state,
+    (change) => {
+      state = change(state)
+    },
+    () => {
+      throw Error()
+    },
+  )
+  await expect(tools.call('update_note', { baseVersion: 0, body: '越权编辑' })).rejects.toThrow()
+})
+test('手机实时正文、重连和审批沿用本机路径脱敏', () => {
+  for (const event of [
+    phoneLive({ type: 'text', entryId: 'x', delta: '查看 /Users/example/code/private.txt' }),
+    phoneLive({
+      type: 'resume',
+      entryId: 'x',
+      text: '查看 /Users/example/code/private.txt',
+      steps: [],
+    }),
+    phoneLive({
+      type: 'permission',
+      entryId: 'x',
+      description: '授权 /Users/example/code/private.txt',
+      requestId: 'p',
+    }),
+  ])
+    expect(JSON.stringify(event)).not.toContain('/Users/example')
 })

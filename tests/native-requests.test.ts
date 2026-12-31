@@ -1324,3 +1324,33 @@ test('原生思考不从模型名、服务器名或非公开回合推断，排�
   thought('公开内容', { annotations: { audience: ['user'] } })
   expect(onStep.mock.lastCall?.[0]).toMatchObject({ kind: 'summary', detail: '公开内容' })
 })
+
+test('指定 Codex 模型时，缺少模型确认或复用连接模型不符均不发送正文', () => {
+  const client = open(codex, {}, 'astra')
+  client.receive({ id: 3, result: thread })
+  expect(client.fail).toHaveBeenCalledWith(expect.stringContaining('模型'))
+  expect(client.sent.some((frame) => frame.method === 'turn/start')).toBe(false)
+  const send = vi.fn(),
+    fail = vi.fn()
+  codex(
+    {
+      cwd: tmpdir(),
+      attached: { sessionId: 'session', model: 'other' },
+      send,
+      ready: vi.fn(),
+      finish: vi.fn(),
+      fail,
+    },
+    {
+      id: 'peer',
+      name: 'Codex',
+      description: '',
+      driver: 'codex',
+      canWrite: false,
+      model: 'astra',
+    },
+    { id: 'new', roomId: 'home', memberId: 'peer', text: '继续', sessionId: 'session' },
+  )
+  expect(fail).toHaveBeenCalledWith(expect.stringContaining('模型'))
+  expect(send).not.toHaveBeenCalled()
+})

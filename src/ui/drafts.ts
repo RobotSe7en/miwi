@@ -11,6 +11,7 @@ export type Draft = {
   recipientId?: string
   recipientVersion?: number
   assigned?: boolean
+  confirmedJoins?: string[]
 }
 export type Address = { focus?: string; selected?: string }
 export type ComposeState = {
@@ -306,8 +307,9 @@ export function draftProblem(
     draft.chatVersion !== undefined &&
     draft.chatVersion !== room.chatVersion
   ) {
-    const joining = draft.mentions?.find((m) => !room.participants?.includes(m.memberId))
-    if (joining && !contact && !multipleRecipients(draft)) {
+    const joining =
+      !contact && draft.mentions?.find((m) => !room.participants?.includes(m.memberId))
+    if (joining && !multipleRecipients(draft)) {
       const name = members?.find((m) => m.id === joining.memberId)?.name || '点名的成员'
       return '群成员已变更，发送会将' + name + '加入群聊，请确认'
     }
@@ -327,6 +329,16 @@ export function draftProblem(
     )
   )
     return '点名的角色已更新，请确认后再发送'
+  if (room.participants && !contact) {
+    const joining = draft.mentions?.filter(
+      (m) =>
+        !room.participants!.includes(m.memberId) && !draft.confirmedJoins?.includes(m.memberId),
+    )
+    if (joining?.length) {
+      const names = [...new Set(joining.map((m) => draft.text.slice(m.start + 1, m.end)))]
+      return '发送会将' + names.join('、') + '加入群聊，请确认'
+    }
+  }
 }
 
 export function confirmDraftVersions(
@@ -341,6 +353,7 @@ export function confirmDraftVersions(
     ...draft,
     recipientId: member?.id,
     recipientVersion: version(member),
+    confirmedJoins: room.participants && draft.mentions?.map((m) => m.memberId),
     chatVersion: needsChatVersion(room, draft, member, contact) ? room.chatVersion : undefined,
     mentions: members
       ? draft.mentions?.map((token) => ({

@@ -190,6 +190,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('answerQuestion'),
+    paired,
     ...ref,
     text: z.string().trim().min(1).max(4000),
   }),

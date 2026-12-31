@@ -97,7 +97,8 @@ export function changeTeam(
     )
       throw Error('不能移除还有未完成消息的成员')
     const changed = r.leadId !== leadId
-    let group = r.participants
+    const reduced = !!r.participants?.some((id) => removed.includes(id))
+    let group = reduced ? r.participants!.filter((id) => !removed.includes(id)) : r.participants
     if (group && changed) {
       if (!leadId) throw Error('项目仍有群聊，请指定项目负责人')
       if (!group.includes(leadId)) group = [leadId, ...group]
@@ -106,8 +107,9 @@ export function changeTeam(
     return {
       ...r,
       ...config,
-      participants: group,
-      chatVersion: r.chatVersion + Number(changed),
+      kind: group && group.length < 2 ? ('chat' as const) : r.kind,
+      participants: group && group.length >= 2 ? group : undefined,
+      chatVersion: r.chatVersion + Number(changed || reduced),
       authoritySeq: r.authoritySeq + Number((!!r.leadId && changed) || removed.length > 0),
     }
   })

@@ -4,7 +4,11 @@ import { isCoordinator, setScope } from './rooms.ts'
 import { busy } from './turns.ts'
 
 export function chatRemoval(room: Room, entries: Entry[]) {
-  const latest = entries.findLast((e) => e.roomId === room.id)
+  // A parallel reply can finish after the last inserted entry. A confirmation
+  // opened during that work must expire when the reply is saved.
+  const latest =
+    entries.findLast((e) => e.roomId === room.id && busy(e, entries)) ??
+    entries.findLast((e) => e.roomId === room.id)
   return {
     type: 'deleteChat' as const,
     roomId: room.id,
@@ -19,7 +23,14 @@ function removeRooms(state: Snapshot, ids: Set<string>, retained?: Room) {
   if (deleted.some((e) => busy(e, state.entries)))
     throw Error('请先停止正在进行的工作，确认中断的执行结果')
   const batches = new Set(deleted.map((e) => e.batchId).filter(Boolean))
-  if (state.entries.some((e) => batches.has(e.id) && !ids.has(e.roomId) && busy(e, state.entries)))
+  if (
+    state.entries.some(
+      (e) =>
+        (batches.has(e.id) || (e.resumesEntryId && batches.has(e.resumesEntryId))) &&
+        !ids.has(e.roomId) &&
+        busy(e, state.entries),
+    )
+  )
     throw Error('还有跨聊天的等待，请先停止')
   if (!retained)
     for (const master of state.rooms) {

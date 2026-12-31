@@ -35,15 +35,16 @@ export function configureChat(
   edit: { version: number; memberId: string; participants?: string[] },
 ): Snapshot {
   if (room.kind === 'assistant') throw Error('助理不能加入项目群聊')
-  if (room.kind === 'dm' && state.entries.some((e) => e.roomId === room.id))
-    throw Error('请新建聊天，保留原单聊记录')
   if (room.chatVersion !== edit.version) throw Error('聊天成员已更新，请确认后再设置')
   const ids = edit.participants ?? [edit.memberId]
   if (!ids.length || ids.length > 64 || new Set(ids).size !== ids.length)
     throw Error('请选择不同的聊天成员')
   for (const id of ids) recipient(state.members, id)
   const group = ids.length >= 2
-  if (group && (!room.leadId || !ids.includes(room.leadId) || room.leadId !== edit.memberId))
+  if (
+    (group || room.kind === 'group') &&
+    (!room.leadId || !ids.includes(room.leadId) || room.leadId !== edit.memberId)
+  )
     throw Error('群负责人必须是项目负责人，不能单独更换或移出群聊')
   const removed = participants(room).filter((id) => !ids.includes(id))
   if (
@@ -54,6 +55,8 @@ export function configureChat(
   )
     throw Error('不能移除还有未完成消息的成员')
   const dm = !group && ids[0] !== room.leadId
+  if ((room.kind === 'dm' || dm) && (room.note || state.entries.some((e) => e.roomId === room.id)))
+    throw Error('请新建聊天，保留原单聊记录')
   const next: Room = {
     ...room,
     kind: group ? 'group' : dm ? 'dm' : 'chat',

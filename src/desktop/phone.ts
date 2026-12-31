@@ -45,9 +45,10 @@ export function phoneCommand(
   roomId: string,
   shared?: Pick<ReadonlySet<string>, 'has'>,
 ) {
+  if ('paired' in command && command.paired) return false
   if (command.type === 'chat') {
     if (command.newChatId) return false
-    if (command.paired || command.allowWrite) return false
+    if (command.allowWrite) return false
     if (command.quote && shared && !shared.has(command.quote.entryId)) return false
   }
   if ('entryId' in command && shared && !shared.has(command.entryId)) return false
@@ -55,7 +56,7 @@ export function phoneCommand(
     'roomId' in command &&
     command.roomId === roomId &&
     !(command.type === 'chat' && command.approvals) &&
-    !(command.type === 'retry' && (command.confirmAccess || command.paired)) &&
+    !(command.type === 'retry' && command.confirmAccess) &&
     ['chat', 'skipEntry', 'stop', 'retry', 'resolve', 'answerQuestion'].includes(command.type)
   )
 }
@@ -137,9 +138,19 @@ function phoneStep(step: ExecutionStep) {
   return visible
 }
 
-export function phoneLive(event: LiveEvent): LiveEvent {
+export function phoneLive(event: LiveEvent, root?: string): LiveEvent {
+  const clean = (value: string) => withoutPaths(value, root, 'phone')
+  if (event.type === 'text') return { ...event, delta: clean(event.delta) }
+  if (event.type === 'permission') return { ...event, description: clean(event.description) }
+  if (event.type === 'activity') return { ...event, label: clean(event.label) }
   if (event.type === 'step') return { ...event, step: phoneStep(event.step) }
-  if (event.type === 'resume') return { ...event, steps: event.steps.map(phoneStep) }
+  if (event.type === 'resume')
+    return {
+      ...event,
+      text: clean(event.text),
+      activity: event.activity && clean(event.activity),
+      steps: event.steps.map(phoneStep),
+    }
   return event
 }
 
@@ -228,8 +239,9 @@ export class PhoneServer {
       this.send('room', view)
   }
   live(event: LiveEvent) {
-    if (!this.entries.has(event.entryId)) return
-    this.send('live', phoneLive(event))
+    const roomId = this.entries.get(event.entryId)
+    if (!roomId) return
+    this.send('live', phoneLive(event, this.rooms.find((r) => r.id === roomId)?.project?.root))
   }
   stop() {
     this.opening?.abort()
@@ -422,7 +434,11 @@ export class PhoneServer {
         return reject()
       if (!phoneCommand(cmd, cmd.roomId, this.entries)) return reject()
       if ('entryId' in cmd && this.entries.get(cmd.entryId) !== cmd.roomId) return reject()
-      if (request.command.type === 'chat' || request.command.type === 'retry')
+      if (
+        request.command.type === 'chat' ||
+        request.command.type === 'retry' ||
+        request.command.type === 'answerQuestion'
+      )
         request.command.paired = this.info.includeContacts ? 'all' : 'main'
       await this.invoke({ type: 'dispatch', request })
       return reply({ ok: true })
