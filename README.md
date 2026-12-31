@@ -61,6 +61,8 @@ Use **⌘ N** or **Ctrl N** to start fresh with the same team. An empty chat cre
 
 wim scans for the listed executables at startup. [Roles](docs/images/wim-role.png) let you use the same installation for different jobs, each with its own instructions and conversation history. For example, create a developer and a reviewer from one Codex installation.
 
+You can ask an assistant to create a role without granting access to any project. Specify a connected provider or account, a model, reasoning effort, and an approval mode. Full access and Turbo require your confirmation before wim saves the role. Adding the role to a project or assigning work still requires permission for that project.
+
 During group discussions, up to four members can review a project in parallel. The chat shows each member’s activity, step count, and elapsed time. Codex uses its read-only sandbox. Claude Code, GitHub Copilot, and Pi use restricted tools. ACP agents use sandbox-exec on macOS or Bubblewrap on Linux. When that protection is unavailable, ACP retains its original file permissions. wim asks it to avoid writes and gives it exclusive use of the directory. This fallback cannot enforce read-only access.
 
 Session resumption, approval controls, and delegation depend on the provider and version. Pi supports direct messages. The Ollama integration offers conversation tools for compatible models and has no repository access tools.

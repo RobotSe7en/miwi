@@ -1,6 +1,38 @@
-import { approvalProvider } from './approval.ts'
+import { approvalProvider, type ApprovalOption } from './approval.ts'
 import type { Member, Snapshot } from './model.ts'
-import { inUse, recipient } from './routing.ts'
+import { concreteModel, inUse, recipient } from './routing.ts'
+
+export interface ModelOption {
+  id: string
+  label: string
+  efforts: string[]
+  preferred?: string
+}
+export interface ModelCatalog {
+  approvals?: ApprovalOption[]
+  approvalCurrent?: string
+  current?: string
+  models: ModelOption[]
+  efforts?: string[]
+}
+
+export function selectRoleModel(
+  base: Member,
+  choice: { model?: string; effort?: string; approval?: string },
+  catalog: ModelCatalog,
+) {
+  if (choice.approval && !catalog.approvals?.some((a) => a.id === choice.approval)) return
+  const model = choice.model ?? base.model ?? catalog.current
+  if (!model || !concreteModel(model)) return
+  const inherited = !choice.model && !!base.model
+  if (inherited && !choice.effort) return model
+  const levels =
+    inherited && !catalog.models.length
+      ? catalog.efforts
+      : catalog.models.find((m) => m.id === model)?.efforts
+  const effort = choice.effort ?? base.persona?.effort
+  if (levels && (!effort || levels.includes(effort))) return model
+}
 
 type Connection = Pick<Member, 'driver' | 'executable' | 'args' | 'home' | 'canWrite'>
 type Reference = { memberId: string; version: number }

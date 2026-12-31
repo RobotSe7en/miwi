@@ -1,7 +1,8 @@
 import {validActor} from '../src/core/orchestration.ts'
 import { test, expect, vi } from 'vitest'
 import { createTools, definitions } from '../src/app/tools.ts'
-import { ToolInputError } from '../src/app/ports.ts'
+import { ToolInputError, type Job } from '../src/app/ports.ts'
+import type { ModelCatalog } from '../src/app/public.ts'
 import { messageEntry } from '../src/core/chat.ts'
 import { buildPrompt } from '../src/app/prompts.ts'
 import { apply } from '../src/app/commands.ts'
@@ -27,7 +28,7 @@ const room: Room = {
   participants: ['one', 'two', 'three'],
   team: members.map(({ id }) => ({ memberId: id })),
 }
-function setup(options: Partial<Entry> = {}, origin = room) {
+function setup(options: Partial<Entry> = {}, origin = room, ask?: Job['onPermission']) {
   const entry = {
     ...messageEntry(origin, members[0]!, 'start', 'hi', 1, []),
     status: 'running' as const,
@@ -42,20 +43,23 @@ function setup(options: Partial<Entry> = {}, origin = room) {
     entries: [entry],
     revision: 1,
   }
-  const models = vi.fn(async () => ({
+  const models = vi.fn(async (): Promise<ModelCatalog> => ({
     models: [{ id: 'new', label: 'new', efforts: ['high'] }],
     current: 'auto',
   }))
+  const adapter = vi.fn((_id: string) => ({ models, run: vi.fn() }))
   const tools = createTools(
     entry.id,
     () => state,
     (change) => {
       state = change(state)
     },
-    () => ({ models, run: vi.fn() }),
+    adapter,
+    ask,
   )
   return {
     models,
+    adapter,
     tools,
     call: async (name: string, args: unknown) => JSON.parse(await tools.call(name, args)),
     get state() {
@@ -64,6 +68,203 @@ function setup(options: Partial<Entry> = {}, origin = room) {
   }
 }
 const role = { action: 'create_role', baseMemberId: 'one', name: '审阅', instructions: '审核' }
+const assistant: Room = {
+  id: 'coordinator',
+  kind: 'assistant',
+  name: '助理',
+  createdAt: 0,
+  leadId: 'one',
+  authoritySeq: 0,
+  chatVersion: 1,
+  coordinated: [],
+}
+const catalog = {
+  models: [
+    { id: 'first', label: 'First', efforts: ['low'] },
+    { id: 'chosen', label: 'Chosen', efforts: ['high'] },
+  ],
+  current: 'chosen',
+  approvals: [
+    { id: 'user', label: '请求批准' },
+    { id: 'full_access', label: '完全访问' },
+  ],
+}
+const options = { action: 'role_options', baseMemberId: 'two' }
+
+test.each(['coordinator', 'custom'])('未授权项目的助理 %s 可以创建独立角色', async (id) => {
+  const f = setup({}, { ...assistant, id })
+  f.state.members = members.map((m) => ({ ...m, model: undefined }))
+  f.models.mockResolvedValue(catalog)
+  const created = await f.call('manage_member', role)
+  expect(created).toMatchObject({ model: 'chosen', provider: 'codex', createdBy: 'one' })
+  expect(f.state.members.at(-1)?.model).toBe('chosen')
+  const { memberId } = created
+  for (const change of [
+    { action: 'update_role', memberId, instructions: '改写', expectedVersion: 1 },
+    { action: 'add_to_project', memberId, chatId: 'other' },
+    { action: 'remove_from_project', memberId: 'two', chatId: 'other' },
+  ])
+    await expect(f.call('manage_member', change)).rejects.toThrow(ToolInputError)
+  await expect(
+    f.call('send_message', { chatId: 'other', to: ['two'], text: '派发' }),
+  ).rejects.toThrow(ToolInputError)
+  expect(f.state.rooms[1]?.team).toEqual(room.team)
+  expect(f.state.entries).toHaveLength(1)
+  expect(f.models).toHaveBeenCalledOnce()
+})
+
+test('助理按供应商区分使用相同 ACP 协议的不同账号', async () => {
+  const f = setup({}, assistant)
+  f.state.members = [
+    members[0]!,
+    { ...members[1]!, driver: 'acp', name: '个人', description: 'OpenCode' },
+    { ...members[2]!, driver: 'acp', name: '工作', description: 'DeepSeek Harness' },
+  ]
+  const { baseConnections } = await f.call('list_members', {})
+  expect(baseConnections).toMatchObject([
+    { provider: 'codex' },
+    { memberId: 'two', provider: 'opencode', name: '个人' },
+    { memberId: 'three', provider: 'dsh', name: '工作' },
+  ])
+  expect(f.models).not.toHaveBeenCalled()
+})
+
+test('助理按连接查询公开选项，按指定账号创建 AGY 角色', async () => {
+  const f = setup({}, assistant)
+  const connection = {
+    driver: 'acp' as const,
+    executable: '/private/agy',
+    args: ['acp'],
+    model: undefined,
+  }
+  f.state.members = members.map((m) => ({ ...m, ...connection, home: '/private/' + m.id }))
+  const agy = {
+    ...catalog,
+    approvals: [
+      { id: 'default', label: 'Request Review' },
+      { id: 'turbo', label: 'Turbo' },
+    ],
+  }
+  f.models.mockResolvedValue(agy)
+  const list = await f.call('list_members', {})
+  expect(list.baseConnections[1]).toMatchObject({ memberId: 'two', provider: 'agy', approval: 'auto' })
+  expect(f.models).not.toHaveBeenCalled()
+  const result = await f.call('manage_member', options)
+  expect(result).toMatchObject({ provider: 'agy', ...agy })
+  expect(result.approvals).toMatchObject([
+    { id: 'default', requiresConfirmation: false },
+    { id: 'turbo', requiresConfirmation: true },
+  ])
+  expect(JSON.stringify([result, list])).not.toContain('/private/')
+  expect(f.adapter).toHaveBeenCalledWith('two')
+  expect(f.state.members).toHaveLength(3)
+  const create = { ...role, baseMemberId: 'two' }
+  await expect(f.call('manage_member', create)).resolves.toMatchObject({ model: 'chosen' })
+  const choice = { model: 'first', effort: 'low', approval: 'default' }
+  const created = await f.call('manage_member', { ...create, ...choice, name: '二审' })
+  expect(created).toMatchObject(choice)
+  expect(f.state.members.at(-1)).toMatchObject({
+    ...connection,
+    home: '/private/two',
+    model: 'first',
+    persona: { approval: 'default', effort: 'low', createdBy: 'one' },
+  })
+})
+
+test('无具体当前模型时不猜测，目录外的思考强度和审批方式均拒绝', async () => {
+  const ask = vi.fn(async () => true)
+  const f = setup({}, room, ask)
+  f.state.members = members.map((m) => ({ ...m, model: undefined }))
+  for (const current of [undefined, 'missing', 'auto', 'gpt-6-luna', '-flag']) {
+    const models = [...catalog.models]
+    if (current && current !== 'missing') models.push({ id: current, label: current, efforts: [] })
+    f.models.mockResolvedValueOnce({ current, models })
+    await expect(f.call('manage_member', role)).rejects.toThrow(ToolInputError)
+  }
+  f.state.members = members.map((m) => ({ ...m, model: 'first' }))
+  f.models.mockResolvedValue(catalog)
+  for (const choice of [{ effort: 'high' }, { approval: 'auto_review' }, { approval: 'turbo' }])
+    await expect(f.call('manage_member', { ...role, ...choice })).rejects.toThrow(ToolInputError)
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.state.members).toHaveLength(3)
+  await expect(f.call('manage_member', { ...role, effort: 'low' })).resolves.toMatchObject({
+    model: 'first',
+    effort: 'low',
+  })
+})
+
+test('高权限创建需逐次确认，克隆已确认的角色不继承高权限', async () => {
+  const ask = vi.fn(async (_description: string) => true).mockResolvedValueOnce(false)
+  const f = setup({}, assistant, ask)
+  f.models.mockResolvedValue(catalog)
+  const high = { ...role, baseMemberId: 'two', model: 'chosen', effort: 'high', approval: 'full_access' }
+  await expect(f.call('manage_member', high)).rejects.toThrow(ToolInputError)
+  expect(f.state.members).toHaveLength(3)
+  for (const text of ['审阅', 'two', 'chosen', 'high', '完全访问', '后续任务', '其他成员'])
+    expect(ask.mock.calls[0]?.[0]).toContain(text)
+  await expect(f.call('manage_member', high)).resolves.toMatchObject({ approval: 'full_access' })
+  expect(ask).toHaveBeenCalledTimes(2)
+  const memberId = f.state.members.at(-1)!.id
+  const inherited = await f.call('manage_member', { ...role, baseMemberId: memberId, name: '继承' })
+  expect(inherited).toMatchObject({ model: 'chosen', approval: 'user' })
+  expect(f.models).toHaveBeenCalledTimes(2)
+})
+
+const updatedBase = {
+  ...members[1]!,
+  persona: { version: 1, originalName: 'two', instructions: '更新' },
+}
+test.each(['角色版本', '助理授权'])('等待用户确认时%s变更，旧审批不能创建角色', async (change) => {
+  const ask = vi.fn(async () => {
+    if (change === '助理授权') f.state.rooms[0]!.authoritySeq++
+    else f.state.members = members.map((m) => m.id === 'two' ? updatedBase : m)
+    return true
+  })
+  const f = setup({}, { ...assistant }, ask)
+  f.models.mockResolvedValue(catalog)
+  const request = { ...role, baseMemberId: 'two', approval: 'full_access' }
+  await expect(f.call('manage_member', request)).rejects.toThrow(ToolInputError)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.state.members).toHaveLength(3)
+})
+
+test('查询模型期间角色更新时，不能返回旧目录或发起授权', async () => {
+  const ask = vi.fn(async () => true)
+  for (const request of [options, { ...role, baseMemberId: 'two', approval: 'full_access' }]) {
+    const f = setup({}, room, ask)
+    f.models.mockResolvedValue(catalog)
+    const pending = f.call('manage_member', request)
+    f.state.members = members.map((m) => m.id === 'two' ? updatedBase : m)
+    await expect(pending).rejects.toThrow(ToolInputError)
+    expect(f.state.members).toHaveLength(3)
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+test('目录只展示可用选项，连接失败或不允许高权限时不提示、不保存', async () => {
+  const ask = vi.fn(async () => true)
+  const f = setup({}, assistant, ask)
+  const alias = { id: 'auto', label: 'Auto', efforts: [] }
+  const restricted = {
+    current: 'auto',
+    models: [alias, ...catalog.models],
+    approvals: [{ id: 'user', label: '请求批准', home: '/private/role' }],
+    executable: '/private/codex',
+  }
+  f.models.mockResolvedValue(restricted)
+  const choices = await f.call('manage_member', options)
+  expect(choices.models).toEqual(catalog.models)
+  expect(choices.current).toBeUndefined()
+  expect(JSON.stringify(choices)).not.toContain('/private/')
+  const high = { ...role, approval: 'full_access' }
+  await expect(f.call('manage_member', high)).rejects.toThrow(ToolInputError)
+  f.models.mockRejectedValue(Error('/private/codex failed'))
+  await expect(f.call('manage_member', high)).rejects.toThrow(ToolInputError)
+  await expect(f.call('manage_member', options)).rejects.not.toThrow('/private/')
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.state.members).toHaveLength(3)
+})
+
 test('8 个静态工具，同一轮创建角色、加入项目、创建群聊和盲审等待', async () => {
   const f = setup()
   expect(definitions.map((t) => t.name).sort()).toEqual([
@@ -130,6 +331,8 @@ test('盲审禁写和提问，手机权限受配对范围限制，普通成员�
     const f = setup(opts)
     await expect(f.call('read_chat', { chatId: 'other' })).rejects.toThrow()
     await expect(f.call('manage_member', role)).rejects.toThrow()
+    await expect(f.call('manage_member', options)).rejects.toThrow(ToolInputError)
+    expect(f.models).not.toHaveBeenCalled()
     await expect(
       f.call('send_message', { chatId: 'other', to: ['three'], text: 'x' }),
     ).rejects.toThrow()
@@ -216,9 +419,21 @@ test('未授权的角色更改不探测模型，版本冲突不改动原有角�
   expect(f.models).not.toHaveBeenCalled()
   const { memberId } = await f.call('manage_member', role)
   const update = { action: 'update_role', memberId, expectedVersion: 1, instructions: '新要求' }
+  await expect(f.call('manage_member', { ...update, approval: 'user' })).rejects.toThrow(ToolInputError)
   await f.call('manage_member', update)
   await expect(f.call('manage_member', update)).rejects.toThrow()
   expect(f.state.members.at(-1)?.persona).toMatchObject({ createdBy: 'one', version: 2 })
+})
+test('更新旧角色不能自动改用目录中的当前模型', async () => {
+  const f = setup()
+  f.state.members = [...members, {
+    ...members[0]!, id: 'empty', name: '旧角色', model: undefined,
+    persona: { createdBy: 'one', version: 1, originalName: '旧角色', instructions: '' },
+  }]
+  f.models.mockResolvedValue(catalog)
+  const update = { action: 'update_role', memberId: 'empty', expectedVersion: 1, name: '改名' }
+  await expect(f.call('manage_member', update)).rejects.toThrow(ToolInputError)
+  expect(f.models).not.toHaveBeenCalled()
 })
 test('无持久会话续接时补上原始问题，不注入无关的聊天或工具历史', () => {
   const f = setup()

@@ -3,6 +3,7 @@ import {
   latestMessageTime,
   replyTime,
   projectLeadId,
+  providerKey,
   threadTopic as topic,
 } from '../app/public.ts'
 import { draftKey, type draftIndicators } from './drafts.ts'
@@ -173,16 +174,9 @@ export function recentTeam(room: Room, groups: ReturnType<typeof threadGroups>, 
   if (recent?.room.team) return { leadId: recent.room.leadId, team: recent.room.team }
 }
 
-export function memberBrand(member: Pick<Member, 'id' | 'driver' | 'description'>) {
-  if (member.driver !== 'acp') return member.driver
-  for (const [key, label] of Object.entries({
-    agy: 'Antigravity',
-    opencode: 'OpenCode',
-    grok: 'Grok Build',
-    dsh: 'DeepSeek Harness',
-  }))
-    if (member.id === 'installed-' + key || member.description === label) return key
-  return 'terminal'
+export function memberBrand(member: Parameters<typeof providerKey>[0]) {
+  const key = providerKey(member)
+  return key === 'acp' ? 'terminal' : key
 }
 
 export { repositoryLabels } from '../app/public.ts'

@@ -6,12 +6,21 @@ import { isCoordinator } from '../core/rooms.ts'
 import { participants, teamFor, teamIds, changeTeam } from '../core/team.ts'
 import { configureChat, renameChat } from '../core/chat.ts'
 import { newProjectChat } from '../core/projects.ts'
-import { checkModel, inUse, recipient, savePersona } from '../core/routing.ts'
+import { checkMemberName, concreteModel, inUse, recipient, savePersona } from '../core/routing.ts'
+import {
+  approvalLabel,
+  approvalProvider,
+  expandedAccess,
+  roleApproval,
+  validApproval,
+} from '../core/approval.ts'
+import { selectRoleModel, type ModelCatalog } from '../core/providers.ts'
 import { askUser, enqueueBatch, validActor, visibleHistory } from '../core/orchestration.ts'
 import { updateNote } from '../core/note.ts'
-import { modelName } from './requests.ts'
+import { approval, modelName } from './requests.ts'
+import { providerKey } from './public.ts'
 import { page } from './page.ts'
-import { ToolInputError, type Harness, type WimTools } from './ports.ts'
+import { ToolInputError, type Harness, type Job, type WimTools } from './ports.ts'
 
 const id = z.string().trim().min(1).max(100)
 const ids = z
@@ -87,34 +96,32 @@ const schemas = {
   list_members: z.strictObject({ chatId }),
   manage_member: z
     .strictObject({
-      action: z.enum(['create_role', 'update_role', 'add_to_project', 'remove_from_project']),
+      action: z.enum([
+        'role_options',
+        'create_role',
+        'update_role',
+        'add_to_project',
+        'remove_from_project',
+      ]),
       baseMemberId: id.optional(),
       memberId: id.optional(),
       ...fields,
+      approval: approval.optional(),
       expectedVersion: index.optional(),
       chatId,
       duty: role.optional(),
     })
     .refine((a) => {
-      if (a.action === 'create_role')
-        return (
-          !!a.baseMemberId &&
-          !!a.name &&
-          !!a.instructions &&
-          !a.memberId &&
-          !a.chatId &&
-          !a.duty &&
-          a.expectedVersion === undefined
-        )
-      if (!a.memberId || a.baseMemberId) return false
+      const hasProfile = !!(a.name || a.instructions || a.model || a.effort)
+      if (a.action === 'role_options' || a.action === 'create_role') {
+        if (!a.baseMemberId || a.memberId || a.chatId || a.duty || a.expectedVersion !== undefined)
+          return false
+        return a.action === 'create_role' ? !!a.name && !!a.instructions : !hasProfile && !a.approval
+      }
+      if (!a.memberId || a.baseMemberId || a.approval) return false
       if (a.action === 'update_role')
-        return (
-          !a.chatId &&
-          !a.duty &&
-          a.expectedVersion !== undefined &&
-          !!(a.name || a.instructions || a.model || a.effort)
-        )
-      return !a.name && !a.instructions && !a.model && !a.effort && a.expectedVersion === undefined
+        return !a.chatId && !a.duty && a.expectedVersion !== undefined && hasProfile
+      return !hasProfile && a.expectedVersion === undefined
     }),
 }
 type Name = keyof typeof schemas
@@ -128,9 +135,13 @@ const help: Record<Name, string> = {
     '向 to 指定的成员发消息。默认只读。blind 独立评审，fresh 新会话，waitForReply 后结束本轮等待自动续接。',
   ask_user: '向用户提问并结束本轮，收到答案后自动续接。',
   update_note: '用 baseVersion 和完整 body 更新置顶笔记，保留用户红线。',
-  list_members: '查看连接、角色、项目团队和聊天成员的编号与版本。',
+  list_members: '查看连接、角色、供应商、审批方式、项目团队和聊天成员的编号与版本。',
   manage_member:
-    'create_role 用 baseMemberId、name 和 instructions 创建角色。update_role 需 memberId 和 expectedVersion。add_to_project 或 remove_from_project 用 memberId 调整项目分工。',
+    '从 list_members 的 baseConnections 选择供应商账号，用 memberId 作为 baseMemberId。' +
+    'role_options 用 baseMemberId 查询模型、思考强度和审批选项。' +
+    '助理或负责人用 create_role、baseMemberId、name、instructions 创建独立角色，无需项目授权，不传 chatId。' +
+    '可选 model、effort、approval。省略模型时沿用已保存模型或目录中的 current。扩大权限需用户确认。' +
+    'update_role 需 memberId 和 expectedVersion。add_to_project 或 remove_from_project 用 memberId 调整项目分工。',
 }
 export const definitions = (Object.keys(schemas) as Name[]).map((name) => ({
   name,
@@ -157,10 +168,7 @@ function context(state: Snapshot, entryId: string) {
     if (!lead || !authorizedProject(state, origin, room)) return deny()
     return room
   }
-  function manageRoles() {
-    if (!lead || (isCoordinator(origin) && !origin.coordinated?.length)) deny()
-  }
-  return { caller, origin, lead, target, manage, manageRoles }
+  return { caller, origin, lead, target, manage }
 }
 
 function readChat(
@@ -214,11 +222,30 @@ function summary(m: Member) {
     memberId: m.id,
     name: m.name,
     driver: m.driver,
+    provider: providerKey(m),
     model: m.model,
     effort: m.persona?.effort,
+    approval: roleApproval(m),
     version: m.persona?.version ?? 0,
     createdBy: m.persona?.createdBy,
     canWrite: m.canWrite,
+  }
+}
+function roleOptions(base: Member, catalog: ModelCatalog) {
+  const provider = approvalProvider(base)
+  const models = catalog.models
+    .filter(({ id }) => concreteModel(id) && modelName.safeParse(id).data === id)
+    .map(({ id, label, efforts, preferred }) => ({ id, label, efforts, preferred }))
+  const approvals = catalog.approvals
+    ?.filter(({ id }) => validApproval(provider, id))
+    .map(({ id, label }) => ({ id, label, requiresConfirmation: expandedAccess(provider, id) }))
+  return {
+    ...summary(base),
+    models,
+    current: models.find((m) => m.id === catalog.current)?.id,
+    efforts: catalog.efforts,
+    approvals,
+    approvalCurrent: approvals?.find((a) => a.id === catalog.approvalCurrent)?.id,
   }
 }
 function listMembers(state: Snapshot, room: Room, lead: boolean) {
@@ -316,38 +343,33 @@ function manageChat(
 }
 type MemberInput = z.infer<typeof schemas.manage_member>
 function roleBase(state: Snapshot, ctx: ReturnType<typeof context>, a: MemberInput) {
-  ctx.manageRoles()
+  if (!ctx.lead) return deny()
   const base = recipient(state.members, (a.baseMemberId ?? a.memberId)!, a.expectedVersion)
-  if (
-    a.action === 'update_role' &&
-    (!base.persona?.createdBy || base.id === ctx.caller.memberId || inUse(state, base.id))
-  )
+  if (a.action !== 'update_role') return base
+  if (isCoordinator(ctx.origin) && !ctx.origin.coordinated?.length) return deny()
+  if (!base.persona?.createdBy || base.id === ctx.caller.memberId || inUse(state, base.id))
     return deny('只能修改空闲且由工具创建的其他角色')
-  if (a.action === 'update_role') {
-    const assigned = state.rooms.filter(
-      (r) => teamIds(r).has(base.id) || participants(r).includes(base.id),
-    )
-    if (
-      assigned.length
-        ? assigned.some((r) => !authorizedProject(state, ctx.origin, r))
-        : base.persona?.createdBy !== ctx.caller.memberId
-    )
-      return deny('此角色超出当前项目管理范围，请在角色库修改或创建独立角色')
-  }
+  const assigned = state.rooms.filter(
+    (r) => teamIds(r).has(base.id) || participants(r).includes(base.id),
+  )
+  if (
+    assigned.length
+      ? assigned.some((r) => !authorizedProject(state, ctx.origin, r))
+      : base.persona.createdBy !== ctx.caller.memberId
+  )
+    return deny('此角色超出当前项目管理范围，请在角色库修改或创建独立角色')
+  if (!base.model && !a.model) return deny('请先选择明确的基础模型')
   return base
 }
 function manageMember(
   state: Snapshot,
   ctx: ReturnType<typeof context>,
   a: MemberInput,
-  checked?: Member,
+  confirmedApproval?: string,
 ) {
   const create = a.action === 'create_role'
   if (create || a.action === 'update_role') {
     const base = roleBase(state, ctx, a)
-    if (checked && base.persona?.version !== checked.persona?.version)
-      return deny('角色已变更，请重新读取')
-    if (!(a.model ?? base.model)) return deny('请先选择明确的基础模型')
     const memberId = create ? crypto.randomUUID() : base.id
     state = savePersona(
       state,
@@ -358,9 +380,11 @@ function manageMember(
         instructions: a.instructions ?? base.persona?.instructions ?? '',
         model: a.model,
         effort: a.effort,
+        approval: a.approval,
       },
       create ? memberId : undefined,
       ctx.caller.memberId,
+      confirmedApproval,
     )
     return { state, value: summary(recipient(state.members, memberId)) }
   }
@@ -378,6 +402,7 @@ export function createTools(
   load: () => Snapshot,
   record: (change: (s: Snapshot) => Snapshot) => void,
   adapter: (id: string) => Harness,
+  onPermission?: Job['onPermission'],
 ): WimTools {
   let waiting = false
   async function call(name: string, raw: unknown) {
@@ -413,19 +438,42 @@ export function createTools(
       }
       case 'manage_member': {
         const a = schemas.manage_member.parse(raw)
-        let checked: Member | undefined
-        if (a.model) {
-          checked = roleBase(state, ctx, a)
-          checkModel(a.model)
-          const catalog = await adapter(checked.id)
-            .models?.()
-            .catch(() => undefined)
-          const model = catalog?.models.find((m) => m.id === a.model)
-          const effort = a.effort ?? checked.persona?.effort
-          if (!model || (effort && !model.efforts.includes(effort)))
-            return deny('模型或思考强度不在该连接的目录中')
+        if (a.action === 'add_to_project' || a.action === 'remove_from_project')
+          return write((s, c) => manageMember(s, c, a))
+        const base = roleBase(state, ctx, a)
+        if (a.action !== 'role_options' && base.model && !a.model && !a.effort && !a.approval)
+          return write((s, c) => manageMember(s, c, a))
+        const provider = approvalProvider(base)
+        if (a.model && !concreteModel(a.model)) return deny('请指定明确的模型，禁止自动路由或降级')
+        if (a.approval && !validApproval(provider, a.approval))
+          return deny('该供应商不支持此审批方式，请用 role_options 查询')
+        const expand = expandedAccess(provider, a.approval)
+        if (expand && !onPermission) return deny('无法向用户确认扩大权限')
+        const checked = { ...a, expectedVersion: base.persona?.version ?? 0 }
+        const catalog = await adapter(base.id).models?.().catch(() => undefined)
+        if (!catalog) return deny('无法获取此连接的角色选项')
+        if (a.action === 'role_options' || expand) {
+          const current = load()
+          roleBase(current, context(current, entryId), checked)
+          if (a.action === 'role_options') return roleOptions(base, catalog)
+          checkMemberName(current, a.name!)
         }
-        return write((s, c) => manageMember(s, c, a, checked))
+        const model = selectRoleModel(base, a, catalog)
+        if (!model || modelName.safeParse(model).data !== model)
+          return deny('请用 role_options 查询该连接支持的模型、思考强度和审批方式')
+        if (expand) {
+          const label = approvalLabel(provider, a.approval)
+          const description = [
+            `将「${label}」设为新角色「${a.name}」的默认审批方式？`,
+            '该角色执行后续任务时可以跳过逐次审批，包括其他成员委派的任务。',
+            `连接 ${base.name} · 模型 ${model} · 思考强度 ${a.effort ?? base.persona?.effort ?? '默认'}`,
+            `职责\n${a.instructions}`,
+          ].join('\n')
+          if ((await onPermission?.(description)) !== true) return deny('未获用户授权，未创建角色')
+        }
+        return write((s, c) =>
+          manageMember(s, c, { ...checked, model }, expand ? a.approval : undefined),
+        )
       }
       case 'update_note': {
         const input = schemas.update_note.parse(raw)

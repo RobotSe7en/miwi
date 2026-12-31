@@ -30,7 +30,7 @@ const paired = z.enum(['main', 'all']).optional()
 const text = z.string().trim().min(1).max(120000)
 const version = z.number().int().positive()
 const personaVersion = z.number().int().nonnegative()
-const approval = z
+export const approval = z
   .string()
   .trim()
   .regex(/^(?!-)[a-zA-Z0-9_.-]{1,32}$/)

@@ -2,6 +2,25 @@ import { test, expect, vi } from 'vitest'
 import { Permissions } from '../src/host/permissions.ts'
 import type { LiveEvent } from '../src/app/public.ts'
 
+test('重连保留创建高权限角色的确认，后续程序请求仍然只授权一次', async () => {
+  const events: LiveEvent[] = []
+  const requests = new Permissions((event) => events.push(event))
+  const { signal } = new AbortController()
+  const prompt = { action: 'create_role', description: '为架构师开启完全访问' } as const
+  const creation = requests.ask('entry', prompt, signal)
+  const command = requests.ask('entry', '查看目录', signal)
+  requests.replay()
+  const question = events.at(-1)!
+  expect(question).toMatchObject({ type: 'permission', ...prompt })
+  if (question.type !== 'permission') throw Error()
+  requests.answer('entry', false, question.requestId)
+  expect(await creation).toBe(false)
+  expect(events.at(-1)).toMatchObject({ type: 'permission', description: '查看目录' })
+  expect(events.at(-1)).not.toHaveProperty('action')
+  requests.cancel('entry')
+  expect(await command).toBe(false)
+})
+
 test('重连重放当前权限，两端只能作答一次，旧回复不能授权后一次请求', async () => {
   const events: LiveEvent[] = []
   const requests = new Permissions((event) => events.push(event))

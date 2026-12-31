@@ -24,11 +24,13 @@ export { newProjectChat } from '../core/projects.ts'
 export { replyBlocks, visibleReply, type ReplyBlock, type ReplyPart } from '../core/message-text.ts'
 export { externalLink } from '../core/reply-links.ts'
 // Only user-facing fields cross the renderer boundary.
-import type { Snapshot, ProjectInfo, Driver } from '../core/model.ts'
-import type { ApprovalOption } from '../core/approval.ts'
+import type { Snapshot, ProjectInfo, Driver, Member } from '../core/model.ts'
+import { approvalProvider } from '../core/approval.ts'
+import type { ModelCatalog } from '../core/providers.ts'
+export type { ModelCatalog, ModelOption } from '../core/providers.ts'
+export { approvalProvider }
 export {
   approvalLabel,
-  approvalProvider,
   checkApproval,
   defaultApproval,
   expandedAccess,
@@ -38,7 +40,7 @@ export {
   validApproval,
   type ApprovalProvider,
 } from '../core/approval.ts'
-export type { ApprovalOption }
+export type { ApprovalOption } from '../core/approval.ts'
 import type { Command, Request } from './requests.ts'
 export type { Command, Request }
 export {
@@ -140,6 +142,7 @@ export interface ExecutionStep {
   files?: string[]
   summary?: string
 }
+export type PermissionPrompt = { description: string; action?: 'create_role' }
 export type LiveEvent = { entryId: string } & (
   | { type: 'text'; delta: string; replace?: boolean }
   | { type: 'step'; step: ExecutionStep }
@@ -155,7 +158,7 @@ export type LiveEvent = { entryId: string } & (
   | { type: 'resume'; text: string; steps: ExecutionStep[]; activity?: string; model?: string }
   | { type: 'model'; model: string }
   | { type: 'activity'; label: string }
-  | { type: 'permission'; description: string; requestId: string }
+  | ({ type: 'permission'; requestId: string } & PermissionPrompt)
   | { type: 'answered' }
 )
 export type WorkspaceShortcut =
@@ -187,19 +190,17 @@ export const defaultAgentPresets: [AgentPreset, ...AgentPreset[]] = [
   { key: 'local', name: 'Ollama', driver: 'local' },
 ]
 
-export interface ModelOption {
-  id: string
-  label: string
-  efforts: string[]
-  preferred?: string
+export function providerKey(
+  member: Pick<Member, 'id' | 'driver' | 'description' | 'executable' | 'args'>,
+) {
+  if (member.driver !== 'acp') return member.driver
+  const preset = defaultAgentPresets.find(
+    (p) =>
+      p.driver === 'acp' && (member.id === 'installed-' + p.key || member.description === p.name),
+  )
+  return preset?.key ?? approvalProvider(member)
 }
-export interface ModelCatalog {
-  approvals?: ApprovalOption[]
-  approvalCurrent?: string
-  current?: string
-  models: ModelOption[]
-  efforts?: string[]
-}
+
 export const projectUnavailable = '未找到原项目目录，请恢复目录后重试'
 export type ProjectItem =
   | { kind: 'directory'; entries: { name: string; directory: boolean }[] }

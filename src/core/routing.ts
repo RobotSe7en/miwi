@@ -50,11 +50,12 @@ export function authorName(member: Member, entry: Entry) {
   return entry.actor?.name ?? member.persona?.originalName ?? member.name
 }
 
+export function concreteModel(model: string) {
+  return !!model.trim() && !/(?:^|[^a-z0-9])(?:router|auto|luna)(?:$|[^a-z0-9])/i.test(model)
+}
+
 export function checkModel(model?: string) {
-  if (
-    model !== undefined &&
-    (!model.trim() || /(?:^|[^a-z0-9])(?:router|auto|luna)(?:$|[^a-z0-9])/i.test(model))
-  )
+  if (model !== undefined && !concreteModel(model))
     throw Error('请指定明确的模型，禁止自动路由或降级')
 }
 
@@ -71,6 +72,7 @@ export function savePersona(
   },
   newId?: string,
   createdBy?: string,
+  confirmedApproval?: string,
 ): Snapshot {
   const { memberId: from, name, instructions } = profile
   const base = recipient(state.members, from, profile.version)
@@ -79,7 +81,7 @@ export function savePersona(
   const effort = (profile.effort ?? base.persona?.effort) || undefined
   const approval =
     createdBy && newId
-      ? clonedApproval(base)
+      ? clonedApproval(base, profile.approval, confirmedApproval)
       : (newId ? profile.approval : (profile.approval ?? base.persona?.approval)) || undefined
   checkApproval(approvalProvider(base), approval)
   if (base.driver === 'local' && (!model || model.toLowerCase().includes('cloud')))

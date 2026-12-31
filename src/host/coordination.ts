@@ -14,6 +14,7 @@ import {
   type Entry,
   type ExecutionStep,
   type LiveEvent,
+  type PermissionPrompt,
   type Snapshot,
 } from '../app/public.ts'
 import { createTools } from '../app/tools.ts'
@@ -32,7 +33,9 @@ import type {
 } from '../app/ports.ts'
 import { LiveSessions } from './live-sessions.ts'
 
-type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onPermission' | 'onStep' | 'onModel'>
+type RunEvents = Pick<Job, 'onText' | 'onActivity' | 'onStep' | 'onModel'> & {
+  onPermission(prompt: string | PermissionPrompt, revoked?: AbortSignal): Promise<boolean>
+}
 type Progress = Omit<Extract<LiveEvent, { type: 'resume' }>, 'entryId' | 'type'>
 
 interface Records extends Store, SessionMemory {
@@ -100,6 +103,7 @@ export class Runtime implements Coordinator {
             this.record(change)
           },
           this.adapter,
+          (description) => events.onPermission({ action: 'create_role', description }),
         )
       : undefined
     const native = agent.driver === 'acp' || agent.driver === 'codex'
@@ -285,11 +289,11 @@ export class Runtime implements Coordinator {
           current.text = replace ? delta : current.text + delta
           this.live({ entryId, type: 'text', delta, replace })
         },
-        onPermission: async (description, revoked) => {
+        onPermission: async (prompt, revoked) => {
           if (!accepting()) return false
           watch?.pause()
           const allow = await this.permissions
-            .ask(entryId, description, signal, revoked)
+            .ask(entryId, prompt, signal, revoked)
             .finally(() => watch?.resume())
           if (!allow && !revoked?.aborted && accepting()) permissionNote = '已拒绝本次授权。'
           return allow
