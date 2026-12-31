@@ -138,8 +138,13 @@ export function expandedAccess(provider: ApprovalProvider, mode?: string) {
   }
 }
 
-export function clonedApproval(member: Member) {
+export function clonedApproval(member: Member, choice?: string, confirmed?: string) {
   const provider = approvalProvider(member)
+  if (choice) {
+    if (expandedAccess(provider, choice) && choice !== confirmed)
+      throw Error('扩大角色权限须经用户确认')
+    return choice
+  }
   const mode = roleApproval(member)
   if (!expandedAccess(provider, mode)) return mode
   if (provider === 'acp') throw Error('无法确定该程序的安全审批方式')

@@ -207,6 +207,9 @@ test('置顶版本与用户红线，禁止空模型和自动路由，继承明�
     model: 'gpt-6.3-astra',
     persona: { createdBy: 'lead', approval: 'user' },
   })
+  const expanded = { ...profile, approval: 'full_access' }
+  expect(() => savePersona(privileged, expanded, 'new', 'lead')).toThrow()
+  expect(() => savePersona(privileged, expanded, 'new', 'lead', 'turbo')).toThrow()
 })
 test('只读保护由宿主能力决定，未保护的 ACP 占用目录且崩溃待核对', () => {
   const other = {

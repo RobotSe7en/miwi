@@ -1,10 +1,10 @@
 import {
   defaultAgentPresets,
   providerConnections,
+  providerKey,
   type AgentPreset,
   type Member,
 } from '../app/public'
-import { memberBrand } from './workspace-view'
 
 export type ProviderGroup = { preset: AgentPreset; connections: Member[][] }
 
@@ -15,8 +15,7 @@ export function providerGroups(members: Member[], catalog: AgentPreset[]): Provi
   }))
   for (const linked of providerConnections(members)) {
     const member = linked[0]!
-    const brand = memberBrand(member)
-    const key = brand === 'terminal' ? 'acp' : brand
+    const key = providerKey(member)
     groups.find((g) => g.preset.key === key)!.connections.push(linked)
   }
   return groups.sort((a, b) => Number(!!b.connections.length) - Number(!!a.connections.length))

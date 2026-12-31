@@ -1,7 +1,7 @@
-import type { LiveEvent } from '../app/public.ts'
+import type { LiveEvent, PermissionPrompt } from '../app/public.ts'
 
 type Request = {
-  description: string
+  prompt: PermissionPrompt
   requestId: string
   resolve: (answer: boolean) => void
 }
@@ -15,7 +15,7 @@ export class Permissions {
 
   ask(
     entryId: string,
-    description: string,
+    prompt: string | PermissionPrompt,
     signal: AbortSignal,
     revoked?: AbortSignal,
   ): Promise<boolean> {
@@ -29,7 +29,7 @@ export class Permissions {
         this.requests.set(entryId, inbox)
       }
       const request: Request = {
-        description,
+        prompt: typeof prompt === 'string' ? { description: prompt } : prompt,
         requestId: crypto.randomUUID(),
         resolve(allow) {
           revoked?.removeEventListener('abort', withdraw)
@@ -57,8 +57,8 @@ export class Permissions {
     else this.cancel(entryId)
   }
 
-  private show(entryId: string, { description, requestId }: Request) {
-    this.emit({ entryId, type: 'permission', description, requestId })
+  private show(entryId: string, { prompt, requestId }: Request) {
+    this.emit({ ...prompt, entryId, type: 'permission', requestId })
   }
 
   cancel(entryId: string) {

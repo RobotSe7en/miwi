@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { stepOutputLimit } from '../app/public'
-import type { Entry, ExecutionStep, LiveEvent } from '../app/public'
+import type { Entry, ExecutionStep, LiveEvent, PermissionPrompt } from '../app/public'
 
 type Output = Extract<LiveEvent, { type: 'stepOutput' }>
 
@@ -10,7 +10,7 @@ export interface Live {
   text?: string
   steps?: ExecutionStep[]
   activity?: string
-  permission?: { description: string; requestId: string }
+  permission?: PermissionPrompt & { requestId: string }
 }
 
 function end(step: ExecutionStep) {
