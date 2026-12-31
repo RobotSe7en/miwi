@@ -117,7 +117,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             displayName: 'Fixture',
             isDefault: true,
             defaultReasoningEffort: 'low',
-            supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+            supportedReasoningEfforts: ['low', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort })),
           },
           {
             model: 'compact',

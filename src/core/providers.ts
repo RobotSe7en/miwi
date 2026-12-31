@@ -20,18 +20,20 @@ export function selectRoleModel(
   base: Member,
   choice: { model?: string; effort?: string; approval?: string },
   catalog: ModelCatalog,
+  create: boolean,
 ) {
   if (choice.approval && !catalog.approvals?.some((a) => a.id === choice.approval)) return
-  const model = choice.model ?? base.model ?? catalog.current
-  if (!model || !concreteModel(model)) return
-  const inherited = !choice.model && !!base.model
-  if (inherited && !choice.effort) return model
+  const needsCurrent = create && !choice.model && !base.model
+  const model = needsCurrent ? catalog.current : choice.model ?? base.model
+  if (create && !model) return
+  if (model && !concreteModel(model)) return
+  if (!needsCurrent && !choice.model && !choice.effort) return { model }
   const levels =
-    inherited && !catalog.models.length
+    !needsCurrent && !choice.model && !catalog.models.length
       ? catalog.efforts
-      : catalog.models.find((m) => m.id === model)?.efforts
+      : catalog.models.find((m) => m.id === (model ?? catalog.current))?.efforts
   const effort = choice.effort ?? base.persona?.effort
-  if (levels && (!effort || levels.includes(effort))) return model
+  if (levels && (!effort || levels.includes(effort))) return { model }
 }
 
 type Connection = Pick<Member, 'driver' | 'executable' | 'args' | 'home' | 'canWrite'>

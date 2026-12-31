@@ -21,6 +21,18 @@ export function sendProject(bridge, text) {
 
 export function review(bridge, prompt) {
   const invoke = (name, input = {}) => JSON.parse(call(bridge, name, input))
+  if (prompt.includes('调整架构师')) {
+    const role = invoke('list_members').roles.find(m => m.name === 'Codex 架构师')
+    const update = { action: 'update_role', memberId: role.memberId, expectedVersion: role.version }
+    if (prompt.includes('极高')) {
+      const saved = invoke('manage_member', { ...update, effort: 'xhigh' })
+      assert.equal(saved.approval, role.approval)
+      return '已调整到极高'
+    }
+    const approval = prompt.includes('完全访问') ? 'full_access' : 'user'
+    invoke('manage_member', { ...update, approval })
+    return '已保存审批 ' + approval
+  }
   if (prompt.includes('创建独立架构师')) {
     const { baseConnections } = invoke('list_members')
     const codex = baseConnections.find((m) => m.driver === 'codex')

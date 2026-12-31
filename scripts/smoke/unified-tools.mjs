@@ -24,6 +24,29 @@ export async function checkAssistantRoles({ page, snapshot, capture }) {
   assert.equal(role.persona.effort, 'high')
   assert.equal(role.persona.approval, 'full_access')
   assert.equal(role.persona.createdBy, 'installed-codex')
+  const adjust = async (text) => {
+    await input.fill('调整架构师' + text)
+    await input.press('Enter')
+  }
+  await adjust('的思考强度为极高')
+  await page.getByText('已调整到极高', { exact: true }).waitFor()
+  const edited = await snapshot()
+  assert.deepEqual(edited.members.find(m => m.id === role.id), {
+    ...role,
+    persona: { ...role.persona, effort: 'xhigh', version: role.persona.version + 1 },
+  })
+  await adjust('为请求批准')
+  await page.getByText('已保存审批 user', { exact: true }).waitFor()
+  await adjust('为完全访问')
+  await question.waitFor()
+  assert.match(await question.innerText(), /请求扩大角色权限/)
+  assert.equal((await snapshot()).members.find(m => m.id === role.id).persona.approval, 'user')
+  await capture('assistant-role-update')
+  await question.getByRole('button', { name: '保存并开启', exact: true }).click()
+  await page.getByText('已保存审批 full_access', { exact: true }).waitFor()
+  const final = await snapshot()
+  assert.equal(final.members.find(m => m.id === role.id).persona.approval, 'full_access')
+  assert.deepEqual(final.rooms, before.rooms)
 }
 
 export async function checkUnifiedTools({ page, project, roomId, snapshot, dispatch, capture }) {

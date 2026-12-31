@@ -556,7 +556,7 @@ const EntryView = memo(function EntryView({
   const ownerMember = owner && members.find((m) => m.id === owner.memberId)
   const heading = turnHeading(entry)
   const output = result || (status === 'running' || status === 'stopping' ? live?.text : '')
-  const creatingRole = live?.permission?.action === 'create_role'
+  const roleAction = live?.permission?.action
   function answer(allow: boolean) {
     const question = live?.permission
     if (question) void run(() => window.room.answer(id, allow, question.requestId))
@@ -708,7 +708,8 @@ const EntryView = memo(function EntryView({
           <div key={live.permission.requestId} role="alert" className="permission">
             <strong tabIndex={-1}>
               <ShieldAlert size={17} />
-              {member.name} {creatingRole ? '请求创建高权限角色' : '请求本次授权'}
+              {member.name}{' '}
+              {roleAction === 'create_role' ? '请求创建高权限角色' : roleAction ? '请求扩大角色权限' : '请求本次授权'}
             </strong>
             <p className="wrap code">{live.permission.description}</p>
             <div className="action-row">
@@ -728,7 +729,7 @@ const EntryView = memo(function EntryView({
                   if (e.detail < 2) answer(true)
                 }}
               >
-                {creatingRole ? '创建并开启' : '仅允许本次'}
+                {roleAction === 'create_role' ? '创建并开启' : roleAction ? '保存并开启' : '仅允许本次'}
               </button>
             </div>
           </div>
